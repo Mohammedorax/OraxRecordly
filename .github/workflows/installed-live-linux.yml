@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        recording: [fresh]
+        recording: [fresh, imported]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 65
     steps:
@@ -26,7 +26,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for attempt in {1..60}; do
-            if [[ -n "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/47536648684/artifacts --jq '.artifacts[] | select(.name == "installer-Linux") | .id')" ]]; then exit 0; fi
+            if [[ -n "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/47538256700/artifacts --jq '.artifacts[] | select(.name == "installer-Linux") | .id')" ]]; then exit 0; fi
             sleep 10
           done
           exit 1
@@ -34,7 +34,7 @@ jobs:
         with:
           name: installer-${{ runner.os }}
           path: release
-          run-id: 47536648684
+          run-id: 47538256700
           github-token: ${{ github.token }}
       - name: Package and install Linux
         if: runner.os == 'Linux'
