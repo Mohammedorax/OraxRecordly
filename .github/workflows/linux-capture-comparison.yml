@@ -32,6 +32,7 @@ jobs:
         env:
           QA_SOFTWARE_GPU: ${{ matrix.software }}
         run: |
+          set -o pipefail
           sudo apt-get install -y ./release/*.deb pulseaudio ffmpeg openbox xcompmgr
           pkg=$(dpkg-deb -f release/*.deb Package)
           export INSTALLED_APP=$(dpkg -L "$pkg" | grep -Ei '^/opt/[^/]+/recordly$' | head -1)
