@@ -16,8 +16,9 @@ work = Path(tempfile.mkdtemp(prefix="recordly-installed-qa-")).resolve()
 source = Path(os.environ.get("QA_LIVE_REFERENCE", work / "reference.mp4")).resolve()
 output = work / "output.mp4"
 report = Path(str(output) + ".report.json")
-duration = 300
-markers = [2, 150, 298]
+preroll = int(os.environ.get("QA_REFERENCE_PREROLL_SECONDS", "0"))
+duration = preroll + 300
+markers = [preroll + t for t in (2, 150, 298)]
 flash = "+".join(f"between(t,{t},{t + .25})" for t in markers)
 beep = "+".join(f"between(t,{t},{t + .25})" for t in markers)
 if os.environ.get("QA_LIVE_RECORDING"):
