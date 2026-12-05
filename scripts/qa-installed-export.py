@@ -3,37 +3,44 @@ import json
 import os
 from pathlib import Path
 import re
-import statistics
+import tempfile
+import shutil
 import subprocess
 import time
 
 root = Path("qa-output").resolve()
 root.mkdir(exist_ok=True)
 ffmpeg = str(next(p for p in Path("node_modules/ffmpeg-static").resolve().glob("ffmpeg*") if p.name in {"ffmpeg", "ffmpeg.exe"}))
-source = root / "reference.mp4"
-output = root / "output.mp4"
+work = Path(tempfile.mkdtemp(prefix="recordly-installed-qa-")).resolve()
+source = work / "reference.mp4"
+output = work / "output.mp4"
 report = Path(str(output) + ".report.json")
 duration = 300
 markers = [2, 150, 298]
 flash = "+".join(f"between(t,{t},{t + .25})" for t in markers)
 beep = "+".join(f"between(t,{t},{t + .25})" for t in markers)
 subprocess.run([ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i",
-    f"color=black:s=1920x1080:r=24,drawbox=color=white:t=fill:enable='{flash}'",
+    f"color=0x444444:s=1920x1080:r=24,drawbox=color=white:t=fill:enable='{flash}'",
     "-f", "lavfi", "-i", f"aevalsrc='0.5*sin(2*PI*880*t)*({beep})':s=48000",
     "-t", str(duration), "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(source)], check=True)
-env = dict(os.environ, RECORDLY_SMOKE_EXPORT="1", RECORDLY_SMOKE_EXPORT_INPUT=str(source),
+env = dict(os.environ, RECORDLY_SMOKE_EXPORT="1", RECORDLY_SMOKE_EXPORT_INPUT=str(source), RECORDLY_SMOKE_EXPORT_USE_NATIVE="1", ELECTRON_ENABLE_LOGGING="1",
            RECORDLY_SMOKE_EXPORT_OUTPUT=str(output), RECORDLY_SMOKE_EXPORT_QUALITY="source", RECORDLY_SMOKE_EXPORT_FPS="24")
 with (root / "application.log").open("wb") as log:
     app = subprocess.Popen([env["INSTALLED_APP"]], env=env, stdout=log, stderr=subprocess.STDOUT)
     try:
-        deadline = time.monotonic() + 2700
+        deadline = time.monotonic() + 2400
+        next_log = 0
         while not report.exists():
+            if time.monotonic() >= next_log:
+                next_log = time.monotonic() + 60
+                print((root / "application.log").read_text(errors="replace")[-2000:], flush=True)
             if app.poll() is not None:
                 raise RuntimeError(f"Installed app exited: {app.returncode}")
             if time.monotonic() > deadline:
                 raise TimeoutError("Export report missing after 45 minutes")
             time.sleep(2)
         result = json.loads(report.read_text(encoding="utf8"))
+        shutil.copyfile(report, root / report.name)
         if not result.get("success"):
             raise RuntimeError(result)
     finally:
@@ -45,6 +52,7 @@ with (root / "application.log").open("wb") as log:
                 app.kill()
                 app.wait()
 
+shutil.copyfile(output, root / output.name)
 probe = subprocess.run([ffmpeg, "-i", str(output)], capture_output=True, text=True).stderr
 if not re.search(r"Video:.*1920x1080", probe) or "Audio:" not in probe:
     raise ValueError(probe)
