@@ -4,8 +4,8 @@ import {
 	buildEditedTrackSourceAudioFilter,
 	buildNativeConcatArgs,
 	buildNativeCudaOverlayStaticLayoutArgs,
-	buildNativeCudaScaleCpuPadStaticLayoutArgs,
 	buildNativePrecompositedStaticLayoutArgs,
+	buildNativeScalePadStaticLayoutArgs,
 	buildNativeStaticBackgroundRenderArgs,
 	buildNativeStaticLayoutChunks,
 	buildNativeVideoExportArgs,
@@ -228,7 +228,7 @@ describe("native static layout command builders", () => {
 	});
 
 	it("builds the stable CUDA scale plus CPU pad fallback command", () => {
-		const args = buildNativeCudaScaleCpuPadStaticLayoutArgs(baseConfig);
+		const args = buildNativeScalePadStaticLayoutArgs(baseConfig);
 
 		expect(args).toEqual(
 			expect.arrayContaining([
@@ -242,8 +242,20 @@ describe("native static layout command builders", () => {
 		expect(args).toEqual(expect.arrayContaining([...FFMPEG_BT709_VIDEO_COLOR_ARGS]));
 	});
 
+	it("renders a flat layout with CPU-only FFmpeg when the hardware encoder is unavailable", () => {
+		const args = buildNativeScalePadStaticLayoutArgs({ ...baseConfig, durationSec: 6 }, "cpu");
+		expect(args).toContain("libx264");
+		expect(args).not.toContain("-hwaccel");
+		expect(args).not.toContain("-rc");
+		expect(args).toContainEqual(
+			expect.stringContaining(
+				"fps=60,pad=w=1920:h=1080:x=192:y=108:color=0x101010,tpad=stop_mode=clone:stop_duration=6.000,trim=duration=6.000",
+			),
+		);
+	});
+
 	it("sanitizes unsupported background colors to the safe dark fallback", () => {
-		const args = buildNativeCudaScaleCpuPadStaticLayoutArgs({
+		const args = buildNativeScalePadStaticLayoutArgs({
 			...baseConfig,
 			backgroundColor: "linear-gradient(red, blue)",
 		});
