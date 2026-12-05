@@ -16,6 +16,7 @@ import {
 	Tray,
 } from "electron";
 import { BACKGROUND_RUN_SETTING_KEY } from "../src/lib/backgroundRun";
+import { pinUserDataPath } from "./appPaths";
 import { readAppSetting } from "./appSettingsStore";
 import { readStartupPreferences, shouldStartMinimizedOnLaunch } from "./autoLaunch";
 import { showCursor } from "./cursorHider";
@@ -80,20 +81,8 @@ import {
 	showUpdateToastWindow,
 } from "./windows";
 
-// DELIBERATE — preserve existing user data across the product rename.
-// The product was renamed "Recordly" -> "OraxRecordly", but Electron derives the
-// userData directory from the product name. Without this pin the renamed app
-// would read and write %APPDATA%\OraxRecordly and every existing recording,
-// screenshot, settings file and recent project would silently disappear from
-// the UI. The folder name must stay "Recordly" forever: do not "tidy" it up to
-// match the product name. `electron/appPaths.ts` applies the same pin at import
-// time (some modules capture `app.getPath("userData")` before this file's body
-// runs), so the two must keep agreeing.
-// The guard keeps module import from throwing under the partial `electron` mocks
-// the unit tests use; in a real Electron process both functions always exist.
-if (typeof app.setPath === "function" && typeof app.getPath === "function") {
-	app.setPath("userData", path.join(app.getPath("appData"), "Recordly"));
-}
+// Reapply the same profile resolution used by modules during import.
+pinUserDataPath();
 
 const electronMainDir = path.dirname(fileURLToPath(import.meta.url));
 const IS_SMOKE_EXPORT = process.env.RECORDLY_SMOKE_EXPORT === "1";
