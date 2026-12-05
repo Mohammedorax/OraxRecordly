@@ -20,11 +20,20 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --ignore-scripts
+      - name: Wait for this build's installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in {1..60}; do
+            if [[ -n "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/47534336043/artifacts --jq '.artifacts[] | select(.name == "installer-Linux") | .id')" ]]; then exit 0; fi
+            sleep 10
+          done
+          exit 1
       - uses: actions/download-artifact@v4
         with:
           name: installer-${{ runner.os }}
           path: release
-          run-id: 47532345382
+          run-id: 47534336043
           github-token: ${{ github.token }}
       - name: Package and install Linux
         if: runner.os == 'Linux'
@@ -55,7 +64,36 @@ jobs:
       - name: Export actual recording with installed editor
         run: |
           export QA_LIVE_RECORDING=$(python -c 'import json; print(json.load(open("capture/permission.json"))["recording"])')
-          xvfb-run -a -s "-screen 0 1920x1080x24" python scripts/qa-installed-export.py
+          cat > "$RUNNER_TEMP/start-editor" <<'SH'
+          #!/bin/bash
+          exec "$REAL_INSTALLED_APP" --remote-debugging-port=19874 --remote-debugging-address=127.0.0.1 "$@"
+          SH
+          chmod +x "$RUNNER_TEMP/start-editor"
+          export REAL_INSTALLED_APP="$INSTALLED_APP"
+          export INSTALLED_APP="$RUNNER_TEMP/start-editor"
+          mkdir -p qa-output
+          node scripts/qa-watch-editor.mjs > qa-output/editor.log 2>&1 &
+          watcher=$!
+          (
+            set +e
+            xvfb-run -a -s "-screen 0 1920x1080x24" python scripts/qa-installed-export.py > qa-output/export.log 2>&1
+            echo $? > "$RUNNER_TEMP/export-exit"
+            kill "$watcher" 2>/dev/null || true
+          ) < /dev/null > "$RUNNER_TEMP/export-worker.log" 2>&1 &
+          sleep 50
+          ps -eo pid,pcpu,pmem,comm,args --sort=-pcpu | head -15 > qa-output/processes.txt || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: early-live-linux-diagnostics
+          path: |
+            qa-output/*.log
+            qa-output/processes.txt
+          retention-days: 7
+      - name: Verify installed exporter exit status
+        run: |
+          while [[ ! -f "$RUNNER_TEMP/export-exit" ]]; do sleep 10; done
+          cat qa-output/export.log
+          exit "$(cat "$RUNNER_TEMP/export-exit")"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
