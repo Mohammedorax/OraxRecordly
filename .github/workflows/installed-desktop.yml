@@ -74,6 +74,10 @@ jobs:
             release/*-windows-x64.exe
           if-no-files-found: error
           retention-days: 7
+      - name: Verify bundled platform FFprobe
+        shell: bash
+        run: |
+          node -e 'const fs=require("node:fs"),p=require("node:path"),cp=require("node:child_process");const exe=process.env.INSTALLED_APP;const resources=process.platform==="darwin"?p.resolve(p.dirname(exe),"../Resources"):p.join(p.dirname(exe),"resources");const tool=p.join(resources,"app.asar.unpacked/node_modules/ffprobe-static/bin",process.platform,process.arch,process.platform==="win32"?"ffprobe.exe":"ffprobe");cp.execFileSync(tool,["-version"],{stdio:"inherit"});'
       - name: Export and check synchronization
         shell: bash
         run: |

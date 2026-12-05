@@ -29,9 +29,7 @@
     "!electron/native/bin/**/whisper-quantize*",
     "!electron/native/bin/**/whisper-server*",
     "!electron/native/bin/**/whisper-vad-speech-segments*",
-    "!node_modules/ffprobe-static/bin/darwin/**",
-    "!node_modules/ffprobe-static/bin/linux/**",
-    "!node_modules/ffprobe-static/bin/win32/ia32/**",
+    "!node_modules/ffprobe-static/bin/*/ia32/**",
     "!electron/native/**/build/**",
     // The icon sets are compiled into dist/assets by Vite. Shipping their
     // sources as well would add ~84 MB to every installer for nothing.
@@ -77,6 +75,7 @@
   ],
 
   "mac": {
+    "files": ["!node_modules/ffprobe-static/bin/{linux,win32}/**"],
     "hardenedRuntime": true,
     "entitlements": "build/entitlements.mac.plist",
     "entitlementsInherit": "build/entitlements.mac.inherit.plist",
@@ -120,6 +119,7 @@
     }
   },
   "linux": {
+    "files": ["!node_modules/ffprobe-static/bin/{darwin,win32}/**"],
     // AppImage runs anywhere without installing; the deb and rpm packages give
     // Debian/Ubuntu and Fedora/openSUSE users real system integration (menu
     // entry, icon, dependency resolution). Together they cover the common
@@ -139,6 +139,7 @@
     "description": "Record your screen, edit it on a timeline, and export without watermarks."
   },
   "win": {
+    "files": ["!node_modules/ffprobe-static/bin/{darwin,linux}/**"],
     // The installer is what the updater and most users want; the zip is the
     // portable build - no installer, no registry, runs from a folder or a stick.
     "target": [
