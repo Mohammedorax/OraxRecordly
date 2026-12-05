@@ -3,17 +3,22 @@ import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { Readable, Writable } from "node:stream";
-import type { SaveDialogOptions } from "electron";
+import type { SaveDialogOptions, WebContents } from "electron";
 import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from "electron";
 import { HIDDEN_WINDOW_OPTIONS } from "../../childProcess";
 import { acquireExportActivity, releaseExportActivity } from "../../exportPowerGuard";
 import { ensureExportDirectory, resolveAvailableExportPath } from "../export/exportDirectory";
 import {
+	cleanupAllExportStreams,
 	closeExportStream,
+	discardOwnedExportPath,
 	isOwnedExportPath,
+	moveOwnedExportPath,
 	openExportStream,
 	registerOwnedExportPath,
 	releaseOwnedExportPath,
+	replaceOwnedExportPath,
+	useOwnedExportPath,
 	writeToExportStream,
 } from "../export/exportStream";
 import {
@@ -190,6 +195,12 @@ async function resolveAllowedReadableFilePath(
 async function sanitizeNativeStaticLayoutExportOptions(
 	options: NativeStaticLayoutExportOptions,
 ): Promise<NativeStaticLayoutExportOptions> {
+	if (
+		options.sessionId !== undefined &&
+		!/^recordly-static-layout-\d+-[a-z0-9]{1,8}$/.test(options.sessionId)
+	) {
+		throw new Error("Invalid native static layout export session ID");
+	}
 	const sanitized: NativeStaticLayoutExportOptions = {
 		...options,
 		inputPath: await resolveAllowedReadableFilePath(options.inputPath, "Native input"),
@@ -250,6 +261,30 @@ function isTempPathSafe(tempPath: string): boolean {
 	}
 	const withSep = tempRoot.endsWith(path.sep) ? tempRoot : tempRoot + path.sep;
 	return candidate.startsWith(withSep);
+}
+
+const watchedExportRenderers = new WeakSet<WebContents>();
+
+function watchExportRenderer(sender: WebContents): number {
+	const rendererId = sender.id;
+	if (!watchedExportRenderers.has(sender)) {
+		watchedExportRenderers.add(sender);
+		sender.once("destroyed", () => void cleanupAllExportStreams(rendererId));
+	}
+	return rendererId;
+}
+
+async function registerRendererExportPath(
+	sender: WebContents,
+	rendererId: number,
+	tempPath: string,
+): Promise<void> {
+	if (!isTempPathSafe(tempPath)) throw new Error("Output is outside the export temp directory");
+	await registerOwnedExportPath(tempPath, { rendererId });
+	if (sender.isDestroyed()) {
+		await discardOwnedExportPath(tempPath);
+		throw new Error("Export window closed");
+	}
 }
 
 export function registerExportHandlers() {
@@ -456,6 +491,7 @@ export function registerExportHandlers() {
 		"native-static-layout-export",
 		async (event, options: NativeStaticLayoutExportOptions) => {
 			try {
+				const rendererId = watchExportRenderer(event.sender);
 				if (!options || typeof options.inputPath !== "string") {
 					throw new Error("Native static layout export requires an input path");
 				}
@@ -472,19 +508,21 @@ export function registerExportHandlers() {
 						event.sender.send("native-static-layout-export-progress", progress);
 					},
 				);
-				registerOwnedExportPath(result.outputPath);
+				await registerRendererExportPath(event.sender, rendererId, result.outputPath);
 				const primaryBackend = result.metrics.chunks[0]?.backend;
 				return {
 					success: true,
 					tempPath: result.outputPath,
 					encoderName:
-						primaryBackend === "nvidia-cuda-compositor"
-							? "nvidia-cuda-compositor"
-							: primaryBackend === "windows-d3d11-compositor"
-								? "windows-d3d11-compositor"
-								: result.metrics.chunkCount > 1
-									? "chunked-h264-nvenc"
-									: "static-layout-h264-nvenc",
+						primaryBackend === "cpu-static-composite"
+							? "static-layout-libx264"
+							: primaryBackend === "nvidia-cuda-compositor"
+								? "nvidia-cuda-compositor"
+								: primaryBackend === "windows-d3d11-compositor"
+									? "windows-d3d11-compositor"
+									: result.metrics.chunkCount > 1
+										? "chunked-h264-nvenc"
+										: "static-layout-h264-nvenc",
 					metrics: result.metrics,
 				};
 			} catch (error) {
@@ -656,13 +694,14 @@ export function registerExportHandlers() {
 
 	ipcMain.handle(
 		"native-video-export-finish",
-		async (_, sessionId: string, options?: NativeVideoExportFinishOptions) => {
+		async (event, sessionId: string, options?: NativeVideoExportFinishOptions) => {
 			const session = nativeVideoExportSessions.get(sessionId);
 			if (!session) {
 				return { success: false, error: "Invalid native export session" };
 			}
 
 			try {
+				const rendererId = watchExportRenderer(event.sender);
 				await session.writeSequence;
 				if (
 					!session.ffmpegProcess.stdin.destroyed &&
@@ -680,12 +719,12 @@ export function registerExportHandlers() {
 				releaseExportActivity(`native:${sessionId}`);
 				// Register the finalized path so only app-produced paths can flow back
 				// through finalize-exported-video / discard-exported-temp.
-				registerOwnedExportPath(finalized.outputPath);
+				await registerRendererExportPath(event.sender, rendererId, finalized.outputPath);
 				if (finalized.outputPath !== session.outputPath) {
 					// muxNativeVideoExportAudio removes the intermediate on success, but
 					// clear our registry entry defensively in case a future refactor
 					// changes that contract.
-					releaseOwnedExportPath(session.outputPath);
+					await releaseOwnedExportPath(session.outputPath);
 				}
 
 				// Return a temp path instead of reading the file back into memory so we
@@ -714,7 +753,7 @@ export function registerExportHandlers() {
 
 	ipcMain.handle(
 		"mux-exported-video-audio-from-path",
-		async (_, videoPath: string, options?: NativeVideoExportFinishOptions) => {
+		async (event, videoPath: string, options?: NativeVideoExportFinishOptions) => {
 			if (typeof videoPath !== "string" || !isOwnedExportPath(videoPath)) {
 				return {
 					success: false,
@@ -722,13 +761,24 @@ export function registerExportHandlers() {
 				};
 			}
 			try {
-				const finalized = await muxNativeVideoExportAudio(videoPath, options ?? {});
-				if (finalized.outputPath !== videoPath) {
-					registerOwnedExportPath(finalized.outputPath);
+				const mux = await useOwnedExportPath(videoPath, async () => {
+					const finalized = await muxNativeVideoExportAudio(videoPath, options ?? {});
 					// muxNativeVideoExportAudio removes the intermediate on success, so
-					// the input is no longer owned by the registry after the call
-					// returns.
-					releaseOwnedExportPath(videoPath);
+					// transfer ownership to the replacement before letting cleanup run.
+					if (finalized.outputPath !== videoPath) {
+						await replaceOwnedExportPath(videoPath, finalized.outputPath);
+					}
+					return finalized;
+				});
+				if (!mux)
+					return {
+						success: false,
+						error: "Export temp is in use or no longer available",
+					};
+				const finalized = mux.result;
+				if (event.sender.isDestroyed()) {
+					await discardOwnedExportPath(finalized.outputPath);
+					throw new Error("Export window closed");
 				}
 				return {
 					success: true,
@@ -739,8 +789,12 @@ export function registerExportHandlers() {
 				// Only clean up the input path if it is still an owned temp (i.e.
 				// muxNativeVideoExportAudio failed before consuming it).
 				if (isOwnedExportPath(videoPath)) {
-					await removeTemporaryExportFile(videoPath);
-					releaseOwnedExportPath(videoPath);
+					await discardOwnedExportPath(videoPath).catch((cleanupError) => {
+						console.warn(
+							"[export] Could not remove failed audio mux input",
+							cleanupError,
+						);
+					});
 				}
 				return { success: false, error: String(error) };
 			}
@@ -749,8 +803,9 @@ export function registerExportHandlers() {
 
 	ipcMain.handle(
 		"mux-exported-video-audio",
-		async (_, videoData: ArrayBuffer, options?: NativeVideoExportFinishOptions) => {
+		async (event, videoData: ArrayBuffer, options?: NativeVideoExportFinishOptions) => {
 			try {
+				const rendererId = watchExportRenderer(event.sender);
 				const sizeError = getInMemoryExportTooLargeMessage(videoData.byteLength);
 				if (sizeError) {
 					return {
@@ -764,7 +819,7 @@ export function registerExportHandlers() {
 				// exported-temp accept it. Returning a temp path (instead of the
 				// muxed bytes) keeps us off Node's >2 GiB fs.readFile cap and
 				// avoids a redundant copy through the renderer.
-				registerOwnedExportPath(result.outputPath);
+				await registerRendererExportPath(event.sender, rendererId, result.outputPath);
 				return {
 					success: true,
 					tempPath: result.outputPath,
@@ -779,9 +834,14 @@ export function registerExportHandlers() {
 		},
 	);
 
-	ipcMain.handle("export-stream-open", async (_event, options?: { extension?: string }) => {
+	ipcMain.handle("export-stream-open", async (event, options?: { extension?: string }) => {
 		try {
-			const result = await openExportStream(options);
+			const rendererId = watchExportRenderer(event.sender);
+			const result = await openExportStream(options, rendererId);
+			if (event.sender.isDestroyed()) {
+				await closeExportStream(result.streamId, { abort: true });
+				return { success: false, error: "Export window closed" };
+			}
 			acquireExportActivity(`stream:${result.streamId}`);
 			return { success: true, streamId: result.streamId, tempPath: result.tempPath };
 		} catch (error) {
@@ -806,7 +866,6 @@ export function registerExportHandlers() {
 		async (_event, streamId: string, options?: { abort?: boolean }) => {
 			try {
 				const result = await closeExportStream(streamId, options);
-				releaseExportActivity(`stream:${streamId}`);
 				return {
 					success: true,
 					tempPath: result.tempPath,
@@ -990,12 +1049,16 @@ export function registerExportHandlers() {
 	 * Recording and exporting both fail only after the disk fills, which costs a
 	 * take or a rendered export. The renderer asks first and refuses early instead.
 	 */
-	ipcMain.handle("get-available-disk-space", async (_event, targetPath?: string) => {
+	ipcMain.handle("get-available-disk-space", async (_event, targetPath?: string, targetKind?: "export-temp" | "output-file") => {
 		try {
-			const directory =
-				typeof targetPath === "string" && targetPath.length > 0
-					? targetPath
-					: await getRecordingsDir();
+			let directory: string;
+			if (targetKind === "export-temp") {
+				directory = app.getPath("temp");
+			} else if (typeof targetPath === "string" && targetPath.length > 0) {
+				directory = targetKind === "output-file" ? path.dirname(targetPath) : targetPath;
+			} else {
+				directory = await getRecordingsDir();
+			}
 			const stats = await fs.statfs(directory);
 			return {
 				success: true,
@@ -1131,8 +1194,21 @@ export function registerExportHandlers() {
 			try {
 				const sidecarPayload = parseCaptionSidecarPayload(payload.captionSidecar);
 				const completeSave = async (resolvedPath: string) => {
-					await moveExportedTempFile(tempPath, resolvedPath);
-					releaseOwnedExportPath(tempPath);
+					const source = path.resolve(tempPath);
+					const destination = path.resolve(resolvedPath);
+					const samePath =
+						process.platform === "win32"
+							? source.toLowerCase() === destination.toLowerCase()
+							: source === destination;
+					if (samePath)
+						throw new Error("Select a destination other than the export temp file");
+					if (
+						!(await moveOwnedExportPath(tempPath, () =>
+							moveExportedTempFile(tempPath, resolvedPath),
+						))
+					) {
+						throw new Error("Export temp is no longer available to save");
+					}
 					const captionSidecarResult = await writeCaptionSidecarsBestEffort(
 						resolvedPath,
 						sidecarPayload,
@@ -1196,23 +1272,7 @@ export function registerExportHandlers() {
 					};
 				}
 
-				await moveExportedTempFile(tempPath, result.filePath);
-				releaseOwnedExportPath(tempPath);
-				const captionSidecarResult = await writeCaptionSidecarsBestEffort(
-					result.filePath,
-					sidecarPayload,
-				);
-				approveUserPath(result.filePath);
-
-				return {
-					success: true,
-					path: result.filePath,
-					canceled: false,
-					message: withCaptionSidecarMessage(
-						"Video exported successfully",
-						captionSidecarResult,
-					),
-				};
+				return await completeSave(result.filePath);
 			} catch (error) {
 				console.error("Failed to finalize exported video:", error);
 				return {
@@ -1236,9 +1296,10 @@ export function registerExportHandlers() {
 			};
 		}
 		try {
-			await removeTemporaryExportFile(tempPath);
-			releaseOwnedExportPath(tempPath);
-			return { success: true };
+			const discarded = await discardOwnedExportPath(tempPath);
+			return discarded
+				? { success: true }
+				: { success: false, error: "Export temp is in use" };
 		} catch (error) {
 			return { success: false, error: String(error) };
 		}

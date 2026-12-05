@@ -121,6 +121,7 @@ interface RendererNativeStaticLayoutChunkMetric {
 	backend:
 		| "cuda-overlay"
 		| "cuda-scale-cpu-pad"
+		| "cpu-static-composite"
 		| "cuda-static-composite"
 		| "nvidia-cuda-compositor"
 		| "windows-d3d11-compositor";
@@ -610,7 +611,7 @@ interface Window {
 		discardExportedTemp: (tempPath: string) => Promise<{ success: boolean; error?: string }>;
 		getExportDirectory: () => Promise<{ success: boolean; path?: string; error?: string }>;
 		/** Free space on the volume a capture or export will write to. */
-		getAvailableDiskSpace: (targetPath?: string) => Promise<{
+		getAvailableDiskSpace: (targetPath?: string, targetKind?: "export-temp" | "output-file") => Promise<{
 			success: boolean;
 			path?: string;
 			availableBytes?: number;
@@ -742,10 +743,12 @@ interface Window {
 			path?: string;
 			project?: unknown;
 			extension?: string;
+			code?: string;
 			message?: string;
 			canceled?: boolean;
 			error?: string;
 		}>;
+		enhanceSpeechAudio: (input: string) => Promise<{ success: boolean; path?: string; storageFull?: boolean }>;
 		openAudioFilePicker: () => Promise<{ success: boolean; path?: string; canceled?: boolean }>;
 		openWhisperExecutablePicker: () => Promise<{
 			success: boolean;
@@ -882,6 +885,7 @@ interface Window {
 			success: boolean;
 			path?: string;
 			project?: unknown;
+			code?: string;
 			message?: string;
 			canceled?: boolean;
 			error?: string;
@@ -890,6 +894,7 @@ interface Window {
 			success: boolean;
 			path?: string;
 			project?: unknown;
+			code?: string;
 			message?: string;
 			canceled?: boolean;
 			error?: string;
@@ -1086,6 +1091,18 @@ interface Window {
 			canceled?: boolean;
 			error?: string;
 		}>;
+		relinkProjectRecording: (
+			filePath: string,
+			labels: import("./ipc/project/relinkRecording").RecordingRelinkLabels,
+		) => Promise<{
+			success: boolean;
+			path?: string;
+			project?: unknown;
+			code?: string;
+			message?: string;
+			canceled?: boolean;
+			error?: string;
+		}>;
 		openProjectsDirectory: () => Promise<{
 			success: boolean;
 			path?: string;
@@ -1202,6 +1219,7 @@ interface Window {
 		hideOsCursor: () => Promise<{ success: boolean }>;
 		/** Recording preferences (mic, system audio) */
 		getRecordingPreferences: () => Promise<{
+			microphoneVoiceProcessing?: boolean;
 			success: boolean;
 			microphoneEnabled: boolean;
 			microphoneDeviceId?: string;
@@ -1215,6 +1233,7 @@ interface Window {
 			microphoneEnabled?: boolean;
 			microphoneDeviceId?: string;
 			systemAudioEnabled?: boolean;
+			microphoneVoiceProcessing?: boolean;
 		}) => Promise<{ success: boolean; error?: string }>;
 		/** Countdown timer before recording */
 		getCountdownDelay: () => Promise<{ success: boolean; delay: number }>;

@@ -130,9 +130,16 @@ export class OfflineAudioProcessor extends AudioMediaProcessor {
 
 		// Decode audio region overlay files
 		const regionEntries: Array<{ buffer: AudioBuffer; region: AudioRegion }> = [];
+		const regionBuffers = new Map<string, AudioBuffer | null>();
 		for (const region of audioRegions) {
 			if (this.cancelled) throw new Error("Export cancelled");
-			const buffer = await this.decodeAudioFromUrl(region.audioPath);
+			if (!regionBuffers.has(region.audioPath)) {
+				regionBuffers.set(
+					region.audioPath,
+					await this.decodeAudioFromUrl(region.audioPath),
+				);
+			}
+			const buffer = regionBuffers.get(region.audioPath);
 			if (buffer) regionEntries.push({ buffer, region });
 		}
 
@@ -434,9 +441,9 @@ export class OfflineAudioProcessor extends AudioMediaProcessor {
 		if (localEndSec <= 0 || localStartSec >= chunkDurationSec) return;
 
 		// Clip to chunk bounds
-		let bufferOffsetSec = 0;
+		let bufferOffsetSec = (region.sourceStartMs ?? 0) / 1000;
 		if (localStartSec < 0) {
-			bufferOffsetSec = -localStartSec;
+			bufferOffsetSec -= localStartSec;
 			localStartSec = 0;
 		}
 		if (localEndSec > chunkDurationSec) {

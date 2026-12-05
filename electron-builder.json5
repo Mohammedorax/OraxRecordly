@@ -6,7 +6,6 @@
   "asar": true,
   "asarUnpack": [
     "node_modules/ffmpeg-static/**",
-    "node_modules/ffprobe-static/**",
     "node_modules/uiohook-napi/**",
     "electron/native/bin/**"
   ],
@@ -29,9 +28,7 @@
     "!electron/native/bin/**/whisper-quantize*",
     "!electron/native/bin/**/whisper-server*",
     "!electron/native/bin/**/whisper-vad-speech-segments*",
-    "!node_modules/ffprobe-static/bin/darwin/**",
-    "!node_modules/ffprobe-static/bin/linux/**",
-    "!node_modules/ffprobe-static/bin/win32/ia32/**",
+    "!node_modules/ffprobe-static/bin/**",
     "!electron/native/**/build/**",
     // The icon sets are compiled into dist/assets by Vite. Shipping their
     // sources as well would add ~84 MB to every installer for nothing.
@@ -77,6 +74,7 @@
   ],
 
   "mac": {
+    "extraResources": [{ "from": "node_modules/ffprobe-static/bin/darwin/${arch}/ffprobe", "to": "ffprobe/ffprobe" }],
     "hardenedRuntime": true,
     "entitlements": "build/entitlements.mac.plist",
     "entitlementsInherit": "build/entitlements.mac.inherit.plist",
@@ -120,6 +118,7 @@
     }
   },
   "linux": {
+    "extraResources": [{ "from": "node_modules/ffprobe-static/bin/linux/${arch}/ffprobe", "to": "ffprobe/ffprobe" }],
     // AppImage runs anywhere without installing; the deb and rpm packages give
     // Debian/Ubuntu and Fedora/openSUSE users real system integration (menu
     // entry, icon, dependency resolution). Together they cover the common
@@ -139,6 +138,7 @@
     "description": "Record your screen, edit it on a timeline, and export without watermarks."
   },
   "win": {
+    "extraResources": [{ "from": "node_modules/ffprobe-static/bin/win32/${arch}/ffprobe.exe", "to": "ffprobe/ffprobe.exe" }],
     // The installer is what the updater and most users want; the zip is the
     // portable build - no installer, no registry, runs from a folder or a stick.
     "target": [

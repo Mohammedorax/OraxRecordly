@@ -3,7 +3,7 @@ name: Electron E2E
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, 'codex/export-platform-qa']
 
 permissions:
   contents: read
@@ -14,8 +14,12 @@ concurrency:
 
 jobs:
   electron-e2e:
-    name: Real app export
-    runs-on: windows-latest
+    name: Real app export (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
       CI: true
@@ -45,6 +49,16 @@ jobs:
           node node_modules/electron/install.js
           npm rebuild ffmpeg-static
 
+      - name: Install macOS media tools
+        if: runner.os == 'macOS'
+        run: command -v ffprobe || brew install ffmpeg
+
+      - name: Configure Linux Electron sandbox
+        if: runner.os == 'Linux'
+        run: |
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+
       - name: Verify the Electron runtime
         run: node scripts/verify-electron-runtime.mjs
 
@@ -54,26 +68,30 @@ jobs:
       - name: Build the application
         run: npm run build:app
 
-      # The suite boots Electron, renders through WebGPU/WebGL and runs a real
-      # encode. It is expected to pass on this runner: the app recovers by itself
-      # when a renderer starts without the preload bridge
-      # (`src/lib/preloadBridgeGuard.ts`), which is what used to fail here. Kept
-      # advisory until it has been green for a while — a flaky required check
-      # trains everyone to ignore red builds — then drop `continue-on-error`.
-      - name: Run the Electron export test
-        id: e2e
-        continue-on-error: true
+      - name: Run Electron tests
+        if: runner.os != 'Linux' && github.ref_name != 'codex/export-platform-qa'
         run: npx playwright test --config playwright.electron.config.ts
 
+      - name: Run Electron tests under Xvfb
+        if: runner.os == 'Linux' && github.ref_name != 'codex/export-platform-qa'
+        run: xvfb-run -a npx playwright test --config playwright.electron.config.ts
+
+      - name: Verify default and legacy MP4 routes
+        if: github.ref_name == 'codex/export-platform-qa'
+        shell: bash
+        run: |
+          args=(npx playwright test --config playwright.electron.config.ts -g "writes a playable MP4|when it is selected" --retries=0)
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a "${args[@]}"
+          else
+            "${args[@]}"
+          fi
+
       - name: Upload diagnostics
-        if: ${{ !cancelled() && steps.e2e.outcome != 'skipped' }}
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: electron-e2e-results
+          name: electron-e2e-results-${{ matrix.os }}
           path: test-results/
           if-no-files-found: ignore
           retention-days: 7
-
-      - name: Flag the advisory outcome
-        if: ${{ !cancelled() && steps.e2e.outcome == 'failure' }}
-        run: echo "::warning::The Electron E2E export test failed. Inspect the electron-e2e-results artifact."

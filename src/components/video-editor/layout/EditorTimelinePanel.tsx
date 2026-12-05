@@ -94,6 +94,7 @@ export function EditorTimelinePanel(props: Props) {
 				onSelectClip={clipCommands.handleSelectClip}
 				audioRegions={timeline.audioRegions}
 				onAudioAdded={audioCommands.handleAudioAdded}
+				onAudioSplit={audioCommands.handleAudioSplit}
 				onAudioSpanChange={audioCommands.handleAudioSpanChange}
 				onAudioDelete={audioCommands.handleAudioDelete}
 				selectedAudioId={timeline.selectedAudioId}

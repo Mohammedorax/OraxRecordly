@@ -16,17 +16,12 @@ import {
 	Tray,
 } from "electron";
 import { BACKGROUND_RUN_SETTING_KEY } from "../src/lib/backgroundRun";
-import { readAppSetting, writeAppSetting } from "./appSettingsStore";
-import { PROJECTS_DIRECTORY_NAME } from "./ipc/constants";
-import { migrateLegacyRecordings } from "./recordingsMigration";
-
-/** Set once the old recordings have been moved into Cache. */
-const LEGACY_RECORDINGS_MIGRATION_SETTING_KEY = "recordly.recordingsMigration.v1";
-
+import { pinUserDataPath } from "./appPaths";
+import { readAppSetting } from "./appSettingsStore";
 import { readStartupPreferences, shouldStartMinimizedOnLaunch } from "./autoLaunch";
 import { showCursor } from "./cursorHider";
-import { releaseExportPowerGuard } from "./exportPowerGuard";
 import { getGpuSwitches } from "./gpuSwitches";
+import { recoverAbandonedExportTemps } from "./ipc/export/exportTempJournal";
 import {
 	cleanupAllExportStreams,
 	cleanupNativeVideoExportSessions,
@@ -86,20 +81,8 @@ import {
 	showUpdateToastWindow,
 } from "./windows";
 
-// DELIBERATE — preserve existing user data across the product rename.
-// The product was renamed "Recordly" -> "OraxRecordly", but Electron derives the
-// userData directory from the product name. Without this pin the renamed app
-// would read and write %APPDATA%\OraxRecordly and every existing recording,
-// screenshot, settings file and recent project would silently disappear from
-// the UI. The folder name must stay "Recordly" forever: do not "tidy" it up to
-// match the product name. `electron/appPaths.ts` applies the same pin at import
-// time (some modules capture `app.getPath("userData")` before this file's body
-// runs), so the two must keep agreeing.
-// The guard keeps module import from throwing under the partial `electron` mocks
-// the unit tests use; in a real Electron process both functions always exist.
-if (typeof app.setPath === "function" && typeof app.getPath === "function") {
-	app.setPath("userData", path.join(app.getPath("appData"), "Recordly"));
-}
+// Reapply the same profile resolution used by modules during import.
+pinUserDataPath();
 
 const electronMainDir = path.dirname(fileURLToPath(import.meta.url));
 const IS_SMOKE_EXPORT = process.env.RECORDLY_SMOKE_EXPORT === "1";
@@ -890,37 +873,6 @@ function isBackgroundRunEnabled() {
 }
 
 /**
- * Moves old recordings out of the recordings root and into `Cache`, once.
- *
- * The flag is written even when the pass fails, so a locked file cannot make the
- * app rescan the folder on every launch; the log records what was left behind.
- */
-async function migrateLegacyRecordingsOnce() {
-	if (IS_SMOKE_EXPORT || readAppSetting(LEGACY_RECORDINGS_MIGRATION_SETTING_KEY) === true) {
-		return;
-	}
-
-	try {
-		const rootDir = await getRecordingsDir();
-		const result = await migrateLegacyRecordings({
-			rootDir,
-			projectsDir: path.join(rootDir, PROJECTS_DIRECTORY_NAME),
-		});
-		if (result.moved > 0 || result.projectsUpdated > 0 || result.errors.length > 0) {
-			console.log(
-				`[recordings] Moved ${result.moved} old recording file(s) into Cache, ` +
-					`updated ${result.projectsUpdated} project(s)` +
-					(result.errors.length > 0 ? `; ${result.errors.join(" | ")}` : ""),
-			);
-		}
-	} catch (error) {
-		console.warn("[recordings] Legacy recording migration failed:", error);
-	} finally {
-		writeAppSetting(LEGACY_RECORDINGS_MIGRATION_SETTING_KEY, true);
-	}
-}
-
-/**
  * Whether the notification area should hold an entry **while recording**.
  *
  * On Windows the app has no permanent tray entry, so a recording used to make
@@ -1288,9 +1240,30 @@ app.on("before-quit", () => {
 	);
 	killWindowsCaptureProcess();
 	void showCursor();
+});
+
+let exportShutdownStarted = false;
+let exportShutdownComplete = false;
+app.on("will-quit", (event) => {
+	if (exportShutdownComplete) return;
+	event.preventDefault();
+	if (exportShutdownStarted) return;
+	exportShutdownStarted = true;
 	cleanupNativeVideoExportSessions();
-	void cleanupAllExportStreams();
-	releaseExportPowerGuard();
+	const finish = () => {
+		if (exportShutdownComplete) return;
+		exportShutdownComplete = true;
+		app.quit();
+	};
+	// A native mux or slow temp volume can outlive normal cleanup. Its journal
+	// lets the next launch retry without making this quit wait indefinitely.
+	const deadline = setTimeout(finish, 2_000);
+	void cleanupAllExportStreams()
+		.catch((error) => console.warn("[export] Could not finish export cleanup", error))
+		.finally(() => {
+			clearTimeout(deadline);
+			finish();
+		});
 });
 
 app.on("window-all-closed", () => {
@@ -1335,6 +1308,11 @@ app.on("second-instance", () => {
 
 // Register all IPC handlers when app is ready
 app.whenReady().then(async () => {
+	if (hasSingleInstanceLock) {
+		void recoverAbandonedExportTemps().catch((error) =>
+			console.warn("[export] Could not recover temporary exports", error),
+		);
+	}
 	if (process.platform === "win32") {
 		app.setAppUserModelId("dev.recordly.app");
 	}
@@ -1481,10 +1459,6 @@ app.whenReady().then(async () => {
 		updateTrayMenu(isRecordingActive);
 		return { success: true };
 	});
-
-	// Recordings made before footage moved into `Cache` are tidied up once, and the
-	// projects that reference them are repointed in the same pass.
-	void migrateLegacyRecordingsOnce();
 
 	// System-wide region-capture shortcut ("snip"). Registration failures (another
 	// app already owns the accelerator) are logged and ignored.

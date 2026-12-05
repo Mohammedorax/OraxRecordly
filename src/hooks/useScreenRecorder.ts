@@ -136,6 +136,9 @@ type UseScreenRecorderReturn = {
 	isMacOS: boolean;
 	microphoneEnabled: boolean;
 	setMicrophoneEnabled: (enabled: boolean) => void;
+	microphoneVoiceProcessing: boolean;
+	canChangeVoiceProcessing: boolean;
+	setMicrophoneVoiceProcessing: (enabled: boolean) => void;
 	microphoneDeviceId: string | undefined;
 	setMicrophoneDeviceId: (deviceId: string | undefined) => void;
 	systemAudioEnabled: boolean;
@@ -386,6 +389,8 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 	const [countdownActive, setCountdownActive] = useState(false);
 	const [isMacOS, setIsMacOS] = useState(false);
 	const [microphoneEnabled, setMicrophoneEnabled] = useState(false);
+	const [microphoneVoiceProcessing, setVoiceProcessing] = useState(true);
+	const [canChangeVoiceProcessing, setCanChangeVoiceProcessing] = useState(true);
 	const [microphoneDeviceId, setMicrophoneDeviceId] = useState<string | undefined>(undefined);
 	const [systemAudioEnabled, setSystemAudioEnabled] = useState(false);
 	const [countdownDelay, setCountdownDelayState] = useState(3);
@@ -414,6 +419,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 	}, []);
 	const clearCaptureRegion = useCallback(() => setCaptureRegion(null), []);
 	const mediaRecorder = useRef<MediaRecorder | null>(null);
+	const removeBrowserVideoEndedListener = useRef<(() => void) | null>(null);
 	const stream = useRef<MediaStream | null>(null);
 	const screenStream = useRef<MediaStream | null>(null);
 	const microphoneStream = useRef<MediaStream | null>(null);
@@ -647,6 +653,9 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 	};
 
 	const cleanupCapturedMedia = useCallback(() => {
+		removeBrowserVideoEndedListener.current?.();
+		removeBrowserVideoEndedListener.current = null;
+
 		if (stream.current) {
 			stream.current.getTracks().forEach((track) => track.stop());
 			stream.current = null;
@@ -1325,7 +1334,6 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			recorder.stop();
 			setRecording(false);
 			setFinalizing(true);
-			window.electronAPI?.setRecordingState(false);
 		}
 	});
 
@@ -1343,9 +1351,10 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 
 		void (async () => {
 			const result = await window.electronAPI.getRecordingAudioLabConfig();
-			browserMicrophoneProfile.current = normalizeBrowserMicrophoneProfile(
-				result.browserMicrophoneProfile,
-			);
+			if (result.requestedBrowserMicrophoneProfile) {
+				browserMicrophoneProfile.current = normalizeBrowserMicrophoneProfile(result.browserMicrophoneProfile);
+				setCanChangeVoiceProcessing(false);
+			}
 			requestedBrowserMicrophoneProfile.current =
 				result.requestedBrowserMicrophoneProfile ?? null;
 			console.info("Browser microphone profile:", browserMicrophoneProfile.current);
@@ -1377,6 +1386,11 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			const result = await window.electronAPI.getRecordingPreferences();
 			if (result.success) {
 				setMicrophoneEnabled(result.microphoneEnabled);
+				const processVoice = result.microphoneVoiceProcessing !== false;
+				setVoiceProcessing(processVoice);
+				if (!requestedBrowserMicrophoneProfile.current) {
+					browserMicrophoneProfile.current = processVoice ? "processed" : "raw";
+				}
 				if (result.microphoneDeviceId) {
 					setMicrophoneDeviceId(result.microphoneDeviceId);
 				}
@@ -1393,6 +1407,13 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 	const persistMicrophoneDeviceId = useCallback((deviceId: string | undefined) => {
 		setMicrophoneDeviceId(deviceId);
 		void window.electronAPI.setRecordingPreferences({ microphoneDeviceId: deviceId });
+	}, []);
+
+	const persistMicrophoneVoiceProcessing = useCallback((enabled: boolean) => {
+		if (requestedBrowserMicrophoneProfile.current) return;
+		setVoiceProcessing(enabled);
+		browserMicrophoneProfile.current = enabled ? "processed" : "raw";
+		void window.electronAPI.setRecordingPreferences({ microphoneVoiceProcessing: enabled });
 	}, []);
 
 	const persistSystemAudioEnabled = useCallback((enabled: boolean) => {
@@ -1679,13 +1700,14 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 					if (nativeResult.microphoneFallbackRequired && microphoneEnabled) {
 						void logNativeCaptureDiagnostics("start-browser-microphone-fallback");
 						console.info("Using browser microphone processing for this recording.");
+						let micStream: MediaStream | null = null;
 						try {
 							const microphoneConstraints = createProcessedMicrophoneConstraints(
 								microphoneDeviceId,
 								browserMicrophoneProfile.current,
 							);
 							micFallbackRequestedConstraints.current = microphoneConstraints;
-							const micStream =
+							micStream =
 								await navigator.mediaDevices.getUserMedia(microphoneConstraints);
 							micFallbackTrackSettings.current =
 								createMicrophoneTrackSettingsSnapshot(micStream);
@@ -1719,6 +1741,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 							recorder.start(RECORDER_TIMESLICE_MS);
 							micFallbackRecorder.current = recorder;
 						} catch (micError) {
+							micStream?.getTracks().forEach((track) => track.stop());
 							micFallbackStartDelayMs.current = null;
 							micFallbackTrackSettings.current = null;
 							micFallbackRequestedConstraints.current = null;
@@ -2051,20 +2074,31 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 				if (event.data && event.data.size > 0) chunks.current.push(event.data);
 			};
 			recorder.onstop = async () => {
+				mediaRecorder.current = null;
+				setRecording(false);
+				setPaused(false);
+				setFinalizing(true);
+				const duration = getRecordingDurationMs(Date.now());
+				const recordedChunks = chunks.current;
+				chunks.current = [];
 				cleanupCapturedMedia();
-				if (chunks.current.length === 0) {
-					setFinalizing(false);
+				try {
+					await window.electronAPI.setRecordingState(false);
+				} catch (stateError) {
+					console.warn("Failed to reset main-process recording state:", stateError);
+				}
+				if (recordedChunks.length === 0) {
+					await notifyRecordingFinalizationFailure(
+						t("recording.saveFailed", "Failed to save the recording."),
+					);
 					return;
 				}
 
-				const duration = getRecordingDurationMs(Date.now());
-				const recordedChunks = chunks.current;
 				const recordingBlobType = recorder.mimeType || mimeType;
 				const buggyBlob = new Blob(
 					recordedChunks,
 					recordingBlobType ? { type: recordingBlobType } : undefined,
 				);
-				chunks.current = [];
 				const timestamp = recordingSessionTimestamp.current ?? Date.now();
 				const videoFileName = `${RECORDING_FILE_PREFIX}${timestamp}${getVideoExtensionForMimeType(recordingBlobType)}`;
 
@@ -2115,12 +2149,25 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 					);
 				}
 			};
-			recorder.onerror = () => {
-				setRecording(false);
+			recorder.onerror = (event) => {
+				// MediaRecorder follows an error with the last dataavailable event and stop.
+				console.error("Browser recording interrupted:", event);
 			};
 			const mainStartedAt = Date.now();
 			resetRecordingClock(mainStartedAt);
 			recorder.start(RECORDER_TIMESLICE_MS);
+			if (hasAudio) {
+				// Ending the desktop source can leave other tracks, such as the microphone, live.
+				const stopWhenVideoEnds = () => {
+					if (recorder.state !== "inactive") recorder.stop();
+				};
+				const capturedVideoTrack = videoTrack;
+				capturedVideoTrack.addEventListener("ended", stopWhenVideoEnds, { once: true });
+				removeBrowserVideoEndedListener.current = () => {
+					capturedVideoTrack.removeEventListener("ended", stopWhenVideoEnds);
+				};
+				if (capturedVideoTrack.readyState === "ended") stopWhenVideoEnds();
+			}
 			setRecording(true);
 			try {
 				await window.electronAPI?.setRecordingState(true);
@@ -2254,14 +2301,21 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			return;
 		}
 
-		if (mediaRecorder.current) {
+		const recorder = mediaRecorder.current;
+		if (recorder) {
+			mediaRecorder.current = null;
+			recorder.ondataavailable = null;
+			recorder.onstop = null;
+			recorder.onerror = null;
 			chunks.current = [];
 			cleanupCapturedMedia();
-			if (mediaRecorder.current.state !== "inactive") {
-				mediaRecorder.current.stop();
+			if (recorder.state !== "inactive") {
+				recorder.stop();
 			}
 			setRecording(false);
-			window.electronAPI?.setRecordingState(false);
+			void window.electronAPI?.setRecordingState(false).catch((error) => {
+				console.warn("Failed to reset main-process recording state:", error);
+			});
 		}
 	}, [
 		cleanupCapturedMedia,
@@ -2297,6 +2351,9 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 		isMacOS,
 		microphoneEnabled,
 		setMicrophoneEnabled: persistMicrophoneEnabled,
+		microphoneVoiceProcessing,
+		canChangeVoiceProcessing,
+		setMicrophoneVoiceProcessing: persistMicrophoneVoiceProcessing,
 		microphoneDeviceId,
 		setMicrophoneDeviceId: persistMicrophoneDeviceId,
 		systemAudioEnabled,

@@ -49,7 +49,6 @@ export function useExportRunner(input: ExportRunnerInput) {
 			const {
 				videoPath,
 				videoPlaybackRef,
-				isPlaying,
 				appearance,
 				timeline,
 				exportSettings,
@@ -87,9 +86,11 @@ export function useExportRunner(input: ExportRunnerInput) {
 				pendingExportSaveRef,
 				clearPendingExportSave,
 				markExportAsSaving,
+				exportRunActiveRef,
 				exportRunIdRef,
 				cancelledExportRunIdRef,
 			} = exportSession;
+			if (exportRunActiveRef.current) return;
 			if (!videoPath) {
 				toast.error(t("export.noVideoLoaded", "No video loaded"));
 				return;
@@ -98,20 +99,6 @@ export function useExportRunner(input: ExportRunnerInput) {
 			const video = videoPlaybackRef.current?.video;
 			if (!video) {
 				toast.error(t("export.videoNotReady", "Video not ready"));
-				return;
-			}
-
-			// Refuse before rendering a single frame when the disk cannot hold the
-			// result: failing after minutes of encoding is the worst way to learn.
-			const diskSpace = await checkCaptureDiskSpace();
-			if (diskSpace.verdict === "insufficient" && diskSpace.availableBytes !== null) {
-				const message = t(
-					"export.notEnoughSpace",
-					"Only {{size}} free on this disk. Free some space and export again.",
-					{ size: formatBytesForMessage(diskSpace.availableBytes) },
-				);
-				setExportError(message);
-				showExportErrorToast(message);
 				return;
 			}
 
@@ -129,20 +116,6 @@ export function useExportRunner(input: ExportRunnerInput) {
 						})
 					: undefined;
 
-			// Default destination: the app's visible exports folder. When the user asks
-			// to always choose, leave it null so the save dialog appears instead.
-			let exportSaveDirectory: string | null = null;
-			if (
-				settings.alwaysAskExportLocation !== true &&
-				!smokeExportConfig.enabled &&
-				window.electronAPI?.getExportDirectory
-			) {
-				const exportDirectoryResult = await window.electronAPI.getExportDirectory();
-				if (exportDirectoryResult?.success && exportDirectoryResult.path) {
-					exportSaveDirectory = exportDirectoryResult.path;
-				}
-			}
-
 			// Windows taskbar progress, throttled: the bar only needs a few updates
 			// per second and each one is an IPC round trip.
 			let lastTaskbarUpdateMs = 0;
@@ -157,6 +130,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 			};
 
 			const exportRunId = exportRunIdRef.current + 1;
+			exportRunActiveRef.current = true;
 			exportRunIdRef.current = exportRunId;
 			cancelledExportRunIdRef.current = null;
 			const exportWasCancelled = () => exportRunIdRef.current !== exportRunId;
@@ -184,22 +158,19 @@ export function useExportRunner(input: ExportRunnerInput) {
 			};
 			const exportWasExplicitlyCancelled = () =>
 				cancelledExportRunIdRef.current === exportRunId;
-			const discardCancelledTemp = async (pending: PendingExportSave) => {
-				if (!pending.tempFilePath) return;
-				await window.electronAPI
-					.discardExportedTemp?.(pending.tempFilePath)
-					.catch(() => undefined);
+			const discardCancelledTemp = async (tempPath: string | null | undefined) => {
+				if (!tempPath) return;
+				await window.electronAPI.discardExportedTemp?.(tempPath).catch(() => undefined);
 			};
 
 			setIsExporting(true);
 			setExportProgress(null);
 			setExportError(null);
-			clearPendingExportSave();
-			const smokeExportStartedAt = smokeExportConfig.enabled ? performance.now() : null;
 
+			let smokeExportStartedAt: number | null = null;
 			let keepExportDialogOpen = false;
-			const wasPlaying = isPlaying;
-			const restoreTime = video.currentTime;
+			let restoreTime: number | undefined;
+			let wasPlaying = false;
 			// The pipeline the preview is currently using. It is replaced by the
 			// routed model as soon as the export routing is resolved, and by
 			// "legacy" when the automatic downgrade kicks in - so the remount
@@ -207,6 +178,64 @@ export function useExportRunner(input: ExportRunnerInput) {
 			let exportedPipelineModel: ExportPipelineModel = exportPipelineModel;
 
 			try {
+				let exportSaveDirectory: string | null = null;
+				if (
+					options?.destination !== "share" &&
+					settings.alwaysAskExportLocation !== true &&
+					!smokeExportConfig.enabled &&
+					window.electronAPI?.getExportDirectory
+				) {
+					const exportDirectoryResult = await window.electronAPI.getExportDirectory();
+					if (exportWasCancelled()) return;
+					if (exportDirectoryResult?.success && exportDirectoryResult.path) {
+						exportSaveDirectory = exportDirectoryResult.path;
+					}
+				}
+
+				// Rendering writes to Electron's temp directory even when the source recording
+				// and final destination are on different volumes.
+				let diskSpace = await checkCaptureDiskSpace(undefined, "export-temp");
+				if (exportWasCancelled()) return;
+				const outputFile = smokeExportConfig.enabled ? smokeExportConfig.outputPath : null;
+				if (diskSpace.verdict !== "insufficient" && (outputFile || exportSaveDirectory)) {
+					diskSpace = await checkCaptureDiskSpace(
+						outputFile || exportSaveDirectory || undefined,
+						outputFile ? "output-file" : undefined,
+					);
+				}
+				if (exportWasCancelled()) return;
+				if (diskSpace.verdict === "insufficient" && diskSpace.availableBytes !== null) {
+					const message = t(
+						"export.notEnoughSpace",
+						"Only {{size}} free on this disk. Free some space and export again.",
+						{ size: formatBytesForMessage(diskSpace.availableBytes) },
+					);
+					setExportError(message);
+					showExportErrorToast(message);
+					keepExportDialogOpen = options?.destination !== "share";
+					if (smokeExportConfig.enabled) {
+						await writeSmokeExportReport(smokeExportConfig.outputPath, {
+							success: false,
+							phase: "preflight",
+							format: settings.format,
+							availableBytes: diskSpace.availableBytes,
+							error: message,
+						});
+						window.close();
+					}
+					return;
+				}
+
+				if (
+					inputRef.current.videoPath !== videoPath ||
+					videoPlaybackRef.current?.video !== video
+				) {
+					return;
+				}
+				clearPendingExportSave();
+				smokeExportStartedAt = smokeExportConfig.enabled ? performance.now() : null;
+				restoreTime = video.currentTime;
+				wasPlaying = inputRef.current.isPlaying;
 				if (wasPlaying) {
 					videoPlaybackRef.current?.pause();
 				}
@@ -283,6 +312,10 @@ export function useExportRunner(input: ExportRunnerInput) {
 						const fileName = `export-${timestamp}.gif`;
 						if (options?.destination === "share") {
 							const tempPath = await streamExportBlobToTempFile(result.blob, "gif");
+							if (exportWasCancelled()) {
+								await discardCancelledTemp(tempPath);
+								return;
+							}
 							if (!tempPath)
 								throw new Error(
 									t(
@@ -300,7 +333,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 							smokeExportConfig.enabled ? smokeExportConfig.outputPath : null,
 						);
 						if (exportWasCancelled()) {
-							await discardCancelledTemp(pendingSave);
+							await discardCancelledTemp(pendingSave.tempFilePath);
 							return;
 						}
 
@@ -539,7 +572,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 							if (exportWasCancelled()) return null;
 							exporterRef.current = exporter;
 							const result = await exporter.export();
-							if (exportWasCancelled()) return null;
+							if (exportWasCancelled()) return result;
 
 							// Keep a plain-text summary of this run so the user can paste real
 							// numbers (where the seconds went, which encoder ran) instead of
@@ -606,6 +639,8 @@ export function useExportRunner(input: ExportRunnerInput) {
 									sampledLuma: result.metrics?.sampledLuma,
 								})
 							) {
+								await discardCancelledTemp(result.tempFilePath);
+								if (exportWasCancelled()) return null;
 								fellBackToLegacy = true;
 								activePipelineModel = "legacy";
 								exportedPipelineModel = "legacy";
@@ -630,6 +665,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 
 							return result;
 						} catch (error) {
+							if (exportWasCancelled()) return null;
 							const errorMessage =
 								error instanceof Error ? error.message : String(error);
 							if (
@@ -671,11 +707,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 					if (exportWasCancelled()) {
 						// A cancelled run can still finish with a temp MP4 on disk. Discard
 						// it here, otherwise the file stays in %TEMP% forever.
-						if (result.tempFilePath) {
-							await window.electronAPI
-								.discardExportedTemp?.(result.tempFilePath)
-								.catch(() => undefined);
-						}
+						await discardCancelledTemp(result.tempFilePath);
 						return;
 					}
 					const smokeExportElapsedMs =
@@ -693,6 +725,10 @@ export function useExportRunner(input: ExportRunnerInput) {
 									result.blob,
 									"mp4",
 								);
+								if (exportWasCancelled()) {
+									await discardCancelledTemp(tempPath);
+									return;
+								}
 								if (tempPath) return tempPath;
 							}
 							throw new Error(
@@ -733,11 +769,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 								captionSidecar: sidecarForThisExport,
 							});
 							if (exportWasCancelled()) {
-								await discardCancelledTemp({
-									fileName,
-									tempFilePath: result.tempFilePath,
-									captionSidecar: sidecarForThisExport,
-								});
+								await discardCancelledTemp(result.tempFilePath);
 								return;
 							}
 							pendingOnCancel = {
@@ -757,7 +789,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 								smokeExportConfig.enabled ? null : exportSaveDirectory,
 							);
 							if (exportWasCancelled()) {
-								await discardCancelledTemp(blobSave.pendingSave);
+								await discardCancelledTemp(blobSave.pendingSave.tempFilePath);
 								return;
 							}
 							saveResult = blobSave.saveResult;
@@ -937,12 +969,6 @@ export function useExportRunner(input: ExportRunnerInput) {
 						}
 					}
 				}
-
-				if (wasPlaying) {
-					await videoPlaybackRef.current?.play().catch(() => undefined);
-				} else {
-					video.currentTime = restoreTime;
-				}
 			} catch (error) {
 				if (exportWasCancelled()) return;
 				console.error("Export error:", error);
@@ -975,20 +1001,30 @@ export function useExportRunner(input: ExportRunnerInput) {
 			} finally {
 				// Never leave a stuck taskbar progress bar behind.
 				void window.electronAPI?.setExportProgress?.(-1).catch(() => undefined);
-				if (exportWasExplicitlyCancelled() && exportRunIdRef.current === exportRunId + 1) {
-					video.currentTime = restoreTime;
-					if (wasPlaying) {
-						await videoPlaybackRef.current?.play().catch(() => undefined);
-					}
-				} else if (!exportWasCancelled()) {
+				const wasExplicitlyCancelled =
+					exportWasExplicitlyCancelled() && exportRunIdRef.current === exportRunId + 1;
+				const playback = videoPlaybackRef.current;
+				if (
+					restoreTime !== undefined &&
+					playback?.video === video &&
+					(!exportWasCancelled() || wasExplicitlyCancelled)
+				) {
+					if (!wasPlaying || wasExplicitlyCancelled) video.currentTime = restoreTime;
+					if (wasPlaying) void playback.play().catch(() => undefined);
+				}
+				exportRunActiveRef.current = false;
+				if (!exportWasCancelled() || wasExplicitlyCancelled) {
 					setIsExporting(false);
 					exporterRef.current = null;
+				}
+				if (!exportWasCancelled()) {
 					setShowExportDropdown(keepExportDialogOpen);
 					// Rebuilding the preview costs a WebGL context, shader recompiles,
 					// a video reload and a skeleton flash. Exporting never rebinds the
 					// source, so it is only rebuilt when the export actually ran on the
 					// other renderer pipeline.
 					if (
+						restoreTime !== undefined &&
 						shouldRemountPreviewAfterExport({
 							activePipelineModel: exportedPipelineModel,
 							previewPipelineModel: exportPipelineModel,

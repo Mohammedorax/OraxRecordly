@@ -49,10 +49,8 @@ export function shouldPreferNativeStaticLayoutBeforeBreeze(
 	platform: LightningRuntimePlatform,
 	backendPreference: ExportBackendPreference,
 ): boolean {
-	return (
-		WINDOWS_AUTO_STATIC_LAYOUT_FIRST_ENABLED &&
-		backendPreference === "auto" &&
-		platform === "win32"
+	return backendPreference === "auto" && (
+		platform === "linux" || (WINDOWS_AUTO_STATIC_LAYOUT_FIRST_ENABLED && platform === "win32")
 	);
 }
 
@@ -91,6 +89,16 @@ export function planLightningExportRoutes(options: {
 	const preferStaticFirst =
 		options.backendPreference === "breeze" ||
 		shouldPreferNativeStaticLayoutBeforeBreeze(options.platform, options.backendPreference);
+
+	if (options.platform === "linux" && options.backendPreference === "auto") {
+		addNativeStaticLayoutDecision(canUseNativeStaticLayout ? "selected" : "rejected");
+		decisions.push({
+			route: "webcodecs",
+			status: canUseNativeStaticLayout ? "fallback" : "selected",
+			reasons: ["linux-streaming-uses-webcodecs"],
+		});
+		return { selectedRoute: canUseNativeStaticLayout ? "native-static-layout" : "webcodecs", decisions };
+	}
 
 	if (preferStaticFirst) {
 		addNativeStaticLayoutDecision(canUseNativeStaticLayout ? "selected" : "rejected");

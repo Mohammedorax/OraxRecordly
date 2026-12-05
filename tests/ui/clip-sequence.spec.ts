@@ -157,3 +157,38 @@ test("clip deletion and undo ripple connected annotations and imported audio tog
 	await expect(audio).toHaveAttribute("data-end-ms", String(audioBefore.end));
 	await expect(clips.last()).toHaveAttribute("data-end-ms", "6000");
 });
+
+test("split and trim imported audio independently from the picture", async ({ page }) => {
+	await page.route("**/tests/ui/fixtures/audio-cut.m4a", (route) =>
+		route.fulfill({ path: "tests/ui/fixtures/audio-cut.m4a", contentType: "audio/mp4" }),
+	);
+	await page.evaluate(() => {
+		window.electronAPI.openAudioFilePicker = async () => ({
+			success: true,
+			path: `${location.origin}/tests/ui/fixtures/audio-cut.m4a`,
+		});
+	});
+	await page.getByRole("button", { name: "Add Layer", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Audio", exact: true }).click();
+	const audio = page.locator('[data-variant="audio"]');
+	await expect(audio).toHaveCount(1);
+	const clip = clipsFor(page);
+	await seekInsideClip(page, clip, 0.5);
+	await audio.click();
+	await page.getByRole("button", { name: "Split Clip (C)", exact: true }).click();
+	await expect(audio).toHaveCount(2);
+	await expect(clip).toHaveCount(1);
+	const right = audio.last();
+	const initial = await spanFor(right);
+	expect(initial.start).toBeGreaterThan(0);
+	expect(initial.end).toBe(6000);
+	await dragLeftEdge(page, right, 45);
+	await expect.poll(async () => (await spanFor(right)).start).toBeGreaterThan(initial.start + 20);
+	await expect(right).toHaveAttribute("data-end-ms", "6000");
+	await right.click({ position: { x: 25, y: 15 } });
+	await page.getByRole("button", { name: "Delete Audio", exact: true }).click();
+	await expect(audio).toHaveCount(1);
+	await expect(clip).toHaveCount(1);
+	await page.keyboard.press("Meta+z");
+	await expect(audio).toHaveCount(2);
+});

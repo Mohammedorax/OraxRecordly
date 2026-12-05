@@ -47,8 +47,6 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 	private var videoInput: AVAssetWriterInput?
 	private var videoPixelBufferAdaptor: AVAssetWriterInputPixelBufferAdaptor?
 	private var windowCropRect: CGRect?
-	private var windowCropDisplayId: CGDirectDisplayID?
-	private var excludedProcessIds = Set<Int32>()
 	private var lastCroppedPixelBuffer: CVPixelBuffer?
 	private let imageContext = CIContext(options: [.cacheIntermediates: false])
 	private var systemAudioWriter: AVAssetWriter?
@@ -82,6 +80,8 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 	private var finalizationWaiters: [CheckedContinuation<CaptureFinalizationResult, Never>] = []
 	private var inlineAudioInput: AVAssetWriterInput?
 	private var firstInlineAudioSampleTime: CMTime?
+	// The three AAC encoders can apply backpressure independently.
+	private var queuedAudio = [ObjectIdentifier: [CMSampleBuffer]]()
 	private var capturesSystemAudio = false
 	private var capturesMicrophone = false
 	private var writesSystemAudioToSeparateTrack = false
@@ -134,7 +134,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 		// narrows it to a drawn region, which is two assignments on one path.
 		var outputWidth: Int
 		var outputHeight: Int
-		excludedProcessIds = Set(config.excludedProcessIds ?? [])
+		let excludedProcessIds = Set(config.excludedProcessIds ?? [])
 		let excludedApplications = availableContent.applications.filter {
 			excludedProcessIds.contains($0.processID)
 		}
@@ -145,44 +145,20 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 				throw NSError(domain: "RecordlyCapture", code: 3, userInfo: [NSLocalizedDescriptionKey: "Window not found"])
 			}
 
-			// Accessibility reports the visible frame at the native border.
-			let visibleFrame: CGRect
-			if let x = config.windowX,
-			   let y = config.windowY,
-			   let width = config.windowWidth,
-			   let height = config.windowHeight,
-			   width > 0,
-			   height > 0 {
-				visibleFrame = CGRect(x: x, y: y, width: width, height: height)
-			} else {
-				visibleFrame = window.frame
+			filter = SCContentFilter(desktopIndependentWindow: window)
+			let display = Self.captureDisplay(for: window.frame, from: availableContent.displays)
+			let scale = CGFloat(Self.scaleFactor(for: display?.displayID ?? CGMainDisplayID()))
+			outputWidth = max(2, Int((window.frame.width * scale).rounded())) & ~1
+			outputHeight = max(2, Int((window.frame.height * scale).rounded())) & ~1
+			streamConfig.width = outputWidth
+			streamConfig.height = outputHeight
+			if #available(macOS 14.0, *) {
+				streamConfig.ignoreShadowsSingleWindow = true
 			}
-			guard let display = Self.captureDisplay(for: visibleFrame, from: availableContent.displays) else {
-				throw NSError(domain: "RecordlyCapture", code: 4, userInfo: [NSLocalizedDescriptionKey: "Window display not found"])
-			}
-			let scaleFactor = ScreenCaptureRecorder.scaleFactor(for: display.displayID)
-			let captureRect = visibleFrame.intersection(display.frame)
-			filter = SCContentFilter(
-				display: display,
-				excludingApplications: excludedApplications,
-				exceptingWindows: []
-			)
-			windowCropRect = CGRect(
-				x: (captureRect.minX - display.frame.minX) / display.frame.width,
-				y: (captureRect.minY - display.frame.minY) / display.frame.height,
-				width: captureRect.width / display.frame.width,
-				height: captureRect.height / display.frame.height
-			)
-			windowCropDisplayId = display.displayID
-			outputWidth = max(2, Int(captureRect.width) * scaleFactor) & ~1
-			outputHeight = max(2, Int(captureRect.height) * scaleFactor) & ~1
-			streamConfig.width = max(2, Int(display.frame.width) * scaleFactor)
-			streamConfig.height = max(2, Int(display.frame.height) * scaleFactor)
-			streamConfig.pixelFormat = kCVPixelFormatType_32BGRA
+			windowCropRect = nil
 		} else {
 			trackedWindowId = nil
 			windowCropRect = nil
-			windowCropDisplayId = nil
 			let displayId = config.displayId ?? CGMainDisplayID()
 			guard let display = availableContent.displays.first(where: { $0.displayID == displayId }) else {
 				throw NSError(domain: "RecordlyCapture", code: 4, userInfo: [NSLocalizedDescriptionKey: "Display not found"])
@@ -202,7 +178,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 
 			// A region the user drew turns a whole-display capture into a cropped one.
 			// The stream still carries the full display and every frame is cut by the
-			// same cropper the window capture uses, so the region is held for the whole
+			// region cropper, so the region is held for the whole
 			// recording no matter what moves in front of it.
 			//
 			// The region arrives in physical pixels relative to the display; the crop
@@ -229,7 +205,6 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 						width: clipped.width / displayBounds.width,
 						height: clipped.height / displayBounds.height
 					)
-					windowCropDisplayId = display.displayID
 					outputWidth = max(2, Int(clipped.width * scale))
 					outputHeight = max(2, Int(clipped.height * scale))
 				}
@@ -494,7 +469,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 			guard let systemAudioInput else { return }
 			appendAudioSampleBuffer(sampleBuffer, to: systemAudioInput, of: systemAudioWriter, firstSampleTime: &firstSystemAudioSampleTime, lastPresentationTime: &lastSystemAudioPresentationTime, presentationTime: presentationTime)
 			// Also write system audio to the inline video track
-			if let inlineAudioInput, inlineAudioInput.isReadyForMoreMediaData {
+			if let inlineAudioInput {
 				appendAudioSampleBuffer(sampleBuffer, to: inlineAudioInput, of: assetWriter, firstSampleTime: &firstInlineAudioSampleTime, lastPresentationTime: &lastInlineAudioPresentationTime, presentationTime: presentationTime)
 			}
 			return
@@ -505,7 +480,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 				appendAudioSampleBuffer(sampleBuffer, to: microphoneOnlyInput, of: microphoneOnlyWriter, firstSampleTime: &firstMicrophoneSampleTime, lastPresentationTime: &lastMicrophonePresentationTime, presentationTime: presentationTime)
 			}
 			// Write mic to inline video track only if there's no system audio (avoids double-writing)
-			if !capturesSystemAudio, let inlineAudioInput, inlineAudioInput.isReadyForMoreMediaData {
+			if !capturesSystemAudio, let inlineAudioInput {
 				appendAudioSampleBuffer(sampleBuffer, to: inlineAudioInput, of: assetWriter, firstSampleTime: &firstInlineAudioSampleTime, lastPresentationTime: &lastInlineAudioPresentationTime, presentationTime: presentationTime)
 			}
 			return
@@ -588,6 +563,11 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 				self.isFinalizing = true
 				self.interactiveStopParticipated = interactive
 				self.isRecording = false
+				// A static display can stop delivering complete frames long before Stop.
+				let stopHostTime = self.pauseStartedHostTime ?? CMClockGetTime(CMClockGetHostTimeClock())
+				let stopTime = self.frameCount > 0
+					? max(.zero, stopHostTime - self.firstSampleTime - self.accumulatedPausedDuration)
+					: .zero
 				self.windowValidationTask = nil
 				self.trackedWindowId = nil
 				self.finalizationWaiters.append(continuation)
@@ -595,7 +575,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 				Task {
 					let outputResult: Result<String, Error>
 					do {
-						outputResult = .success(try await self.finishCapture())
+						outputResult = .success(try await self.finishCapture(at: stopTime))
 					} catch {
 						outputResult = .failure(error)
 					}
@@ -618,7 +598,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 		}
 	}
 
-	private func finishCapture() async throws -> String {
+	private func finishCapture(at stopTime: CMTime) async throws -> String {
 
 		if let activeStream = stream {
 			do {
@@ -639,11 +619,12 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 		if let originalBuffer = lastSampleBuffer,
 		   let videoInput = videoInput,
 		   await waitUntilReady(videoInput, of: assetWriter) {
-			let additionalTime = lastVideoPresentationTime + frameDuration(for: originalBuffer)
+			let duration = frameDuration(for: originalBuffer)
+			let additionalTime = max(lastVideoPresentationTime + duration, stopTime - duration)
 			if let adaptor = videoPixelBufferAdaptor, let pixelBuffer = lastCroppedPixelBuffer {
 				adaptor.append(pixelBuffer, withPresentationTime: additionalTime)
 			} else {
-				let timing = CMSampleTimingInfo(duration: originalBuffer.duration, presentationTimeStamp: additionalTime, decodeTimeStamp: originalBuffer.decodeTimeStamp)
+				let timing = CMSampleTimingInfo(duration: duration, presentationTimeStamp: additionalTime, decodeTimeStamp: .invalid)
 				if let additionalSampleBuffer = try? CMSampleBuffer(copying: originalBuffer, withNewTiming: [timing]) {
 				videoInput.append(additionalSampleBuffer)
 				}
@@ -653,11 +634,23 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 		// `endSession`, `markAsFinished` and `finishWriting` all raise when the
 		// writer is no longer in the `.writing` state (a mid-capture failure, for
 		// example a full disk), which would abort the helper the same way.
-		let videoEndTime = lastVideoPresentationTime + (lastSampleBuffer.map { frameDuration(for: $0) } ?? .zero)
+		if assetWriter?.status == .writing {
+			videoInput?.markAsFinished()
+		}
+		for (input, writer) in [(inlineAudioInput, assetWriter), (systemAudioInput, systemAudioWriter), (microphoneOnlyInput, microphoneOnlyWriter)] {
+			guard let input, let writer else { continue }
+			let key = ObjectIdentifier(input)
+			let deadline = ProcessInfo.processInfo.systemUptime + 2
+			while queuedAudio[key]?.isEmpty == false && ProcessInfo.processInfo.systemUptime < deadline {
+				guard await waitUntilReady(input, of: writer) else { break }
+				drainQueuedAudio(to: input, of: writer)
+			}
+		}
+		queuedAudio.removeAll()
+		let videoEndTime = max(stopTime, lastVideoPresentationTime + (lastSampleBuffer.map { frameDuration(for: $0) } ?? .zero))
 		let endTime = resolvedCaptureEndTime(videoEndTime: videoEndTime)
 		if let assetWriter, assetWriter.status == .writing {
 			assetWriter.endSession(atSourceTime: endTime)
-			videoInput?.markAsFinished()
 			inlineAudioInput?.markAsFinished()
 			await assetWriter.finishWriting()
 		}
@@ -685,8 +678,6 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 		videoInput = nil
 		videoPixelBufferAdaptor = nil
 		windowCropRect = nil
-		windowCropDisplayId = nil
-		excludedProcessIds.removeAll()
 		lastCroppedPixelBuffer = nil
 		systemAudioWriter = nil
 		systemAudioInput = nil
@@ -842,23 +833,34 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 	private func appendAudioSampleBuffer(_ sampleBuffer: CMSampleBuffer, to input: AVAssetWriterInput, of writer: AVAssetWriter?, firstSampleTime: inout CMTime?, lastPresentationTime: inout CMTime, presentationTime: CMTime) {
 		// A writer that failed mid-capture (a full disk, say) raises on every
 		// further append, which would abort the helper and lose the whole file.
-		guard writer?.status == .writing, input.isReadyForMoreMediaData else { return }
+		guard let writer, writer.status == .writing else { return }
 		guard !lastPresentationTime.isValid || CMTimeCompare(presentationTime, lastPresentationTime) > 0 else { return }
 
-		if firstSampleTime == nil {
-			firstSampleTime = presentationTime
-		}
+		// For PCM, a timing entry describes one sample, while sampleBuffer.duration
+		// describes the whole packet. Preserve the sample cadence when rebasing PTS.
+		var timing = CMSampleTimingInfo()
+		guard CMSampleBufferGetSampleTimingInfo(sampleBuffer, at: 0, timingInfoOut: &timing) == noErr else { return }
+		timing.presentationTimeStamp = presentationTime
+		timing.decodeTimeStamp = .invalid
+		guard let retimed = try? CMSampleBuffer(copying: sampleBuffer, withNewTiming: [timing]) else { return }
 
-		// presentationTime is already relative to the video's first frame
-		// (computed by adjustedPresentationTime), so use it directly.
-		let timing = CMSampleTimingInfo(duration: sampleBuffer.duration, presentationTimeStamp: presentationTime, decodeTimeStamp: sampleBuffer.decodeTimeStamp)
-		if let retimedSampleBuffer = try? CMSampleBuffer(copying: sampleBuffer, withNewTiming: [timing]) {
-			let appended = input.append(retimedSampleBuffer)
-			if appended {
-				lastPresentationTime = presentationTime
-				if input === inlineAudioInput {
-					lastInlineAudioDuration = sampleBuffer.duration
-				}
+		let key = ObjectIdentifier(input)
+		drainQueuedAudio(to: input, of: writer)
+		// Bound memory if the disk or encoder stalls for several seconds.
+		guard (queuedAudio[key]?.count ?? 0) < 512 else { return }
+		queuedAudio[key, default: []].append(retimed)
+		if firstSampleTime == nil { firstSampleTime = presentationTime }
+		lastPresentationTime = presentationTime
+		drainQueuedAudio(to: input, of: writer)
+	}
+
+	private func drainQueuedAudio(to input: AVAssetWriterInput, of writer: AVAssetWriter) {
+		let key = ObjectIdentifier(input)
+		while let sample = queuedAudio[key]?.first, writer.status == .writing, input.isReadyForMoreMediaData {
+			guard input.append(sample) else { return }
+			queuedAudio[key]?.removeFirst()
+			if input === inlineAudioInput {
+				lastInlineAudioDuration = sample.duration
 			}
 		}
 	}
@@ -919,7 +921,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 					continue
 				}
 
-				guard let window = availableContent.windows.first(where: { $0.windowID == trackedWindowId }) else {
+				guard availableContent.windows.contains(where: { $0.windowID == trackedWindowId }) else {
 					print("WINDOW_UNAVAILABLE")
 					fflush(stdout)
 					let finalization = await self.finalizeCapture(interactive: false)
@@ -939,43 +941,6 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 					return
 				}
 
-				guard let display = Self.captureDisplay(for: window.frame, from: availableContent.displays) else {
-					continue
-				}
-				let captureRect = window.frame.intersection(display.frame)
-				guard captureRect.width > 0, captureRect.height > 0 else { continue }
-				let cropRect = CGRect(
-					x: (captureRect.minX - display.frame.minX) / display.frame.width,
-					y: (captureRect.minY - display.frame.minY) / display.frame.height,
-					width: captureRect.width / display.frame.width,
-					height: captureRect.height / display.frame.height
-				)
-
-				if self.windowCropDisplayId != display.displayID, let activeStream = self.stream {
-					let excludedApplications = availableContent.applications.filter {
-						self.excludedProcessIds.contains($0.processID)
-					}
-					let filter = SCContentFilter(
-						display: display,
-						excludingApplications: excludedApplications,
-						exceptingWindows: []
-					)
-					do {
-						try await activeStream.updateContentFilter(filter)
-					} catch {
-						continue
-					}
-				}
-
-				await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-					self.queue.async {
-						if self.isRecording {
-							self.windowCropRect = cropRect
-							self.windowCropDisplayId = display.displayID
-						}
-						continuation.resume()
-					}
-				}
 			}
 		}
 	}

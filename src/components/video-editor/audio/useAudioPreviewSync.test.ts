@@ -157,3 +157,47 @@ describe("source preview playback ownership", () => {
 		if (plays) expect(audio.currentTime).toBeCloseTo(time - delay / 1000);
 	});
 });
+
+it("previews a split imported track from its saved source in-point", async () => {
+	const audio = {
+		src: "",
+		currentTime: 0,
+		playbackRate: 1,
+		paused: true,
+		volume: 1,
+		pause: vi.fn(),
+		play: vi.fn().mockResolvedValue(undefined),
+	};
+	vi.stubGlobal("Audio", function () {
+		return audio;
+	});
+	useAudioPreviewSync({
+		audioRegions: [
+			{
+				id: "split",
+				startMs: 1000,
+				endMs: 2000,
+				sourceStartMs: 3000,
+				audioPath: "music.wav",
+				volume: 1,
+			},
+		],
+		previewVolume: 1,
+		isPlaying: true,
+		currentTime: 1.2,
+		timelineTime: 1.2,
+		duration: 10,
+		sourcePlaybackRate: 1,
+		previewSourceAudioFallbackPaths: [],
+		sourceAudioFallbackStartDelayMsByPath: {},
+		sourceAudioResourceVersion: 0,
+		isCurrentClipMuted: false,
+		getSourceTrackPreviewGain: () => 1,
+		onSourceFallbackLoadError: vi.fn(),
+	});
+	for (const effect of harness.effects) effect();
+	await Promise.resolve();
+	for (const effect of harness.effects) effect();
+	expect(audio.currentTime).toBeCloseTo(3.2);
+	expect(audio.play).toHaveBeenCalled();
+});

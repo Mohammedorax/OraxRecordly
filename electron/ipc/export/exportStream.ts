@@ -3,17 +3,25 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { app } from "electron";
+import { releaseExportActivity } from "../../exportPowerGuard";
+import { journalExportTemp, removeExportTempJournal } from "./exportTempJournal";
 
 type ExportStreamSession = {
 	streamId: string;
-	sessionDir: string;
 	tempPath: string;
+	rendererId?: number;
 	fileHandle: fs.promises.FileHandle;
 	bytesWritten: number;
 	highestWatermark: number;
 	writeQueue: Promise<void>;
 	aborted: boolean;
+	closePromise?: Promise<ExportStreamResult>;
 };
+
+type ExportStreamResult = { tempPath: string | null; bytesWritten: number };
+
+type ExportOwnership = { sessionDir?: string; rendererId?: number };
+type OwnedExport = ExportOwnership & { journal: Promise<string | undefined> };
 
 const exportStreamSessions = new Map<string, ExportStreamSession>();
 
@@ -25,18 +33,103 @@ const SESSION_DIR_PREFIX = "recordly-export-";
 // muxNativeVideoExportAudio). Every renderer-facing handler that moves or
 // deletes a path must assert membership here before touching disk, so a
 // compromised renderer can never route arbitrary file paths into the IPC.
-const ownedExportPaths = new Set<string>();
+const ownedExportPaths = new Map<string, OwnedExport>();
+const ownedExportOperations = new Map<string, Promise<unknown>>();
 
 function normalizeOwnedPath(candidate: string): string {
 	return path.resolve(candidate);
 }
 
-export function registerOwnedExportPath(candidate: string): void {
-	ownedExportPaths.add(normalizeOwnedPath(candidate));
+export async function registerOwnedExportPath(
+	candidate: string,
+	ownership: ExportOwnership = {},
+): Promise<void> {
+	const tempPath = normalizeOwnedPath(candidate);
+	if (ownedExportPaths.has(tempPath)) return;
+	const journal = journalExportTemp(tempPath);
+	ownedExportPaths.set(tempPath, { ...ownership, journal });
+	await journal;
 }
 
-export function releaseOwnedExportPath(candidate: string): void {
-	ownedExportPaths.delete(normalizeOwnedPath(candidate));
+async function removeEmptyExportDirectory(sessionDir?: string): Promise<void> {
+	if (!sessionDir) return;
+	try {
+		await fsp.rmdir(sessionDir);
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		if (code !== "ENOENT" && code !== "ENOTEMPTY" && code !== "EEXIST") {
+			console.warn("[export] Could not remove the empty export directory", error);
+		}
+	}
+}
+
+export async function releaseOwnedExportPath(candidate: string): Promise<void> {
+	const tempPath = normalizeOwnedPath(candidate);
+	const ownership = ownedExportPaths.get(tempPath);
+	ownedExportPaths.delete(tempPath);
+	await removeExportTempJournal(await ownership?.journal).catch((error) => {
+		console.warn("[export] Could not remove a temporary export journal", error);
+	});
+	await removeEmptyExportDirectory(ownership?.sessionDir);
+}
+
+export async function replaceOwnedExportPath(previous: string, next: string): Promise<void> {
+	const ownership = ownedExportPaths.get(normalizeOwnedPath(previous));
+	await registerOwnedExportPath(next, {
+		rendererId: ownership?.rendererId,
+		sessionDir:
+			path.dirname(normalizeOwnedPath(next)) === ownership?.sessionDir
+				? ownership.sessionDir
+				: undefined,
+	});
+	await releaseOwnedExportPath(previous);
+}
+
+export async function useOwnedExportPath<T>(
+	candidate: string,
+	operation: () => Promise<T>,
+): Promise<{ result: T } | null> {
+	const tempPath = normalizeOwnedPath(candidate);
+	if (!ownedExportPaths.has(tempPath)) return null;
+	if (ownedExportOperations.has(tempPath)) return null;
+	if (
+		Array.from(exportStreamSessions.values()).some((session) => session.tempPath === tempPath)
+	) {
+		return null;
+	}
+	const pending = Promise.resolve().then(operation);
+	ownedExportOperations.set(tempPath, pending);
+	try {
+		return { result: await pending };
+	} finally {
+		ownedExportOperations.delete(tempPath);
+	}
+}
+
+export async function moveOwnedExportPath(
+	candidate: string,
+	move: () => Promise<void>,
+): Promise<boolean> {
+	const tempPath = normalizeOwnedPath(candidate);
+	const moved = await useOwnedExportPath(tempPath, async () => {
+		await move();
+		await releaseOwnedExportPath(tempPath);
+	});
+	return moved !== null;
+}
+
+export async function discardOwnedExportPath(candidate: string): Promise<boolean> {
+	const tempPath = normalizeOwnedPath(candidate);
+	const pending = ownedExportOperations.get(tempPath);
+	if (pending) {
+		await pending.catch(() => undefined);
+		return discardOwnedExportPath(tempPath);
+	}
+	const discarded = await useOwnedExportPath(tempPath, async () => {
+		await fsp.rm(tempPath, { force: true });
+		await releaseOwnedExportPath(tempPath);
+	});
+	return discarded !== null;
 }
 
 export function isOwnedExportPath(candidate: string): boolean {
@@ -52,7 +145,10 @@ function generateStreamId() {
 	return `recordly-export-stream-${randomUUID()}`;
 }
 
-export async function openExportStream(options?: { extension?: string }): Promise<{
+export async function openExportStream(
+	options?: { extension?: string },
+	rendererId?: number,
+): Promise<{
 	streamId: string;
 	tempPath: string;
 }> {
@@ -73,23 +169,29 @@ export async function openExportStream(options?: { extension?: string }): Promis
 		// a safe mode. Non-Linux filesystems may ignore mode bits entirely.
 	}
 	const tempPath = path.join(sessionDir, `${streamId}.${extension}`);
-	const fileHandle = await fsp.open(
-		tempPath,
-		fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_EXCL,
-		0o600,
-	);
+	let fileHandle: fs.promises.FileHandle;
+	try {
+		fileHandle = await fsp.open(
+			tempPath,
+			fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_EXCL,
+			0o600,
+		);
+	} catch (error) {
+		await removeEmptyExportDirectory(sessionDir);
+		throw error;
+	}
 
 	exportStreamSessions.set(streamId, {
 		streamId,
-		sessionDir,
 		tempPath,
+		rendererId,
 		fileHandle,
 		bytesWritten: 0,
 		highestWatermark: 0,
 		writeQueue: Promise.resolve(),
 		aborted: false,
 	});
-	registerOwnedExportPath(tempPath);
+	await registerOwnedExportPath(tempPath, { sessionDir, rendererId });
 
 	return { streamId, tempPath };
 }
@@ -104,8 +206,8 @@ export async function writeToExportStream(
 		throw new Error(`Export stream not found: ${streamId}`);
 	}
 
-	if (session.aborted) {
-		throw new Error("Export stream was aborted");
+	if (session.closePromise) {
+		throw new Error("Export stream is closing");
 	}
 
 	// Serialize writes against the session to keep byte counters consistent when
@@ -116,60 +218,69 @@ export async function writeToExportStream(
 			return;
 		}
 		const buffer = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-		await session.fileHandle.write(buffer, 0, buffer.byteLength, position);
+		let offset = 0;
+		while (offset < buffer.byteLength) {
+			const { bytesWritten } = await session.fileHandle.write(
+				buffer,
+				offset,
+				buffer.byteLength - offset,
+				position + offset,
+			);
+			if (bytesWritten === 0) throw new Error("Export write made no progress");
+			offset += bytesWritten;
+		}
 		session.bytesWritten += buffer.byteLength;
 		const end = position + buffer.byteLength;
 		if (end > session.highestWatermark) {
 			session.highestWatermark = end;
 		}
 	});
-	session.writeQueue = next.catch(() => undefined);
+	session.writeQueue = next;
 	await next;
 }
 
 export async function closeExportStream(
 	streamId: string,
 	options?: { abort?: boolean },
-): Promise<{ tempPath: string | null; bytesWritten: number }> {
+): Promise<ExportStreamResult> {
 	const session = exportStreamSessions.get(streamId);
 	if (!session) {
 		throw new Error(`Export stream not found: ${streamId}`);
 	}
 
-	const abort = options?.abort === true;
-	if (abort) {
-		session.aborted = true;
-	}
+	if (session.closePromise) throw new Error("Export stream is closing");
+	session.aborted = options?.abort === true;
+	session.closePromise = finishExportStream(session);
+	return session.closePromise;
+}
 
+async function finishExportStream(session: ExportStreamSession): Promise<ExportStreamResult> {
+	let failure: Error | undefined;
 	try {
 		await session.writeQueue;
-	} catch {
-		// Propagated to the in-flight write promise; closure proceeds regardless.
+	} catch (error) {
+		failure = error instanceof Error ? error : new Error(String(error));
 	}
 
 	try {
 		await session.fileHandle.close();
-	} catch {
-		// File handle may already be closed; ignore so abort paths stay best-effort.
+	} catch (error) {
+		failure ??= error instanceof Error ? error : new Error(String(error));
 	}
 
-	exportStreamSessions.delete(streamId);
+	exportStreamSessions.delete(session.streamId);
+	releaseExportActivity(`stream:${session.streamId}`);
 
-	if (abort) {
-		releaseOwnedExportPath(session.tempPath);
+	if (session.aborted || failure) {
 		try {
-			await fsp.rm(session.tempPath, { force: true });
-		} catch {
-			// Temp file may be gone already.
-		}
-		try {
-			await fsp.rm(session.sessionDir, { recursive: true, force: true });
-		} catch {
-			// ignore
+			await discardOwnedExportPath(session.tempPath);
+		} catch (error) {
+			console.warn("[export] Could not remove an aborted export", error);
 		}
 		// Aborted streams return `tempPath: null` so callers cannot accidentally
 		// reuse a path that no longer references a file on disk (or, worse, a
 		// path a later session may recycle).
+		if (failure && !session.aborted) throw failure;
 		return { tempPath: null, bytesWritten: 0 };
 	}
 
@@ -183,26 +294,24 @@ export function hasExportStream(streamId: string): boolean {
 	return exportStreamSessions.has(streamId);
 }
 
-export async function cleanupAllExportStreams(): Promise<void> {
-	const sessions = Array.from(exportStreamSessions.values());
-	exportStreamSessions.clear();
-	ownedExportPaths.clear();
+export async function cleanupAllExportStreams(rendererId?: number): Promise<void> {
+	const matches = (id?: number) => rendererId === undefined || rendererId === id;
+	const sessions = [...exportStreamSessions.values()].filter((session) =>
+		matches(session.rendererId),
+	);
+	const paths = [...ownedExportPaths].filter(([, ownership]) => matches(ownership.rendererId));
 	await Promise.allSettled(
-		sessions.map(async (session) => {
+		sessions.map((session) => {
+			session.aborted = true;
+			return session.closePromise ?? closeExportStream(session.streamId, { abort: true });
+		}),
+	);
+	await Promise.allSettled(
+		paths.map(async ([tempPath]) => {
 			try {
-				await session.fileHandle.close();
-			} catch {
-				// ignore
-			}
-			try {
-				await fsp.rm(session.tempPath, { force: true });
-			} catch {
-				// ignore
-			}
-			try {
-				await fsp.rm(session.sessionDir, { recursive: true, force: true });
-			} catch {
-				// ignore
+				await discardOwnedExportPath(tempPath);
+			} catch (error) {
+				console.warn("[export] Could not remove abandoned export", error);
 			}
 		}),
 	);

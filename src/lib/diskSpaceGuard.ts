@@ -8,12 +8,12 @@ import { type DiskSpaceVerdict, evaluateDiskSpace } from "./diskSpace";
  * or a failed call all come back as `"ok"`, because refusing to record on a
  * failed measurement would be worse than the failure it guards against.
  */
-export async function checkCaptureDiskSpace(targetPath?: string): Promise<{
+export async function checkCaptureDiskSpace(targetPath?: string, targetKind?: "export-temp" | "output-file"): Promise<{
 	verdict: DiskSpaceVerdict;
 	availableBytes: number | null;
 }> {
 	try {
-		const result = await window.electronAPI?.getAvailableDiskSpace?.(targetPath);
+		const result = await window.electronAPI?.getAvailableDiskSpace?.(targetPath, targetKind);
 		if (!result?.success || typeof result.availableBytes !== "number") {
 			return { verdict: "ok", availableBytes: null };
 		}

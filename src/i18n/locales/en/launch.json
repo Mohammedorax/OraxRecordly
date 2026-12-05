@@ -7,6 +7,7 @@
 		"notEnoughSpace": "Only {{size}} free on this disk. Free some space and record again.",
 		"home": "Home",
 		"disableSystemAudio": "Disable system audio",
+		"voiceProcessing": "Reduce microphone noise and echo",
 		"enableSystemAudio": "Enable system audio",
 		"disableMicrophone": "Disable microphone",
 		"enableMicrophone": "Enable microphone",

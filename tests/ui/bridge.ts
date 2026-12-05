@@ -1,9 +1,19 @@
+import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 export async function installDesktopBridge(
 	page: Page,
 	videoFixture = "preview.mp4",
 	platform: "darwin" | "win32" | "linux" = "darwin",
 ) {
+	// Production preview serves only dist. Give its media fixtures the same URLs as Vite dev.
+	await page.route("**/tests/ui/fixtures/*.mp4", async (route) => {
+		const name = new URL(route.request().url()).pathname.split("/").pop();
+		if (name !== "preview.mp4" && name !== "filmstrip.mp4") return route.fallback();
+		await route.fulfill({
+			contentType: "video/mp4",
+			path: fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url)),
+		});
+	});
 	await page.addInitScript(
 		({ videoFixture, platform }) => {
 			const success = async () => ({ success: true });

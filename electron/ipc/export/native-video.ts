@@ -49,6 +49,7 @@ import {
 	getEditedAudioExtension,
 	getNativeVideoInputByteSize,
 	getPreferredNativeVideoEncoders,
+	isNativeCudaCompositorUnavailable,
 	isNativeCudaOutOfMemory,
 	parseAvailableFfmpegEncoders,
 } from "../nativeVideoExport";
@@ -3457,6 +3458,9 @@ export async function exportNativeStaticLayoutVideo(
 		if (!didRenderVideo && hasNativeStaticLayoutTimeline(options)) {
 			throw new Error("Native timeline-map export requires a GPU compositor backend");
 		}
+		if (!didRenderVideo && options.cursorTelemetry?.length) {
+			throw new Error("Native cursor overlay requires a GPU compositor backend");
+		}
 		if (!didRenderVideo && hasNativeStaticLayoutSourceCrop(options)) {
 			throw new Error("Native crop export requires a GPU compositor backend");
 		}
@@ -3489,17 +3493,30 @@ export async function exportNativeStaticLayoutVideo(
 				throw new Error(getFfmpegFailureMessage(backgroundResult));
 			}
 
-			const fullResult = await runFfmpegWithMetrics(
-				ffmpegPath,
-				buildNativePrecompositedStaticLayoutArgs({
-					...fullConfig,
-					staticBackgroundPath,
-					maskPath,
-				}),
-				15 * 60 * 1000,
-				session,
-			);
+			const composite = { ...fullConfig, staticBackgroundPath, maskPath };
+			let compositeBackend: "cpu" | "cuda" = process.platform === "darwin" ? "cpu" : "cuda";
+			const renderComposite = () =>
+				runFfmpegWithMetrics(
+					ffmpegPath,
+					buildNativePrecompositedStaticLayoutArgs(composite, compositeBackend),
+					15 * 60 * 1000,
+					session,
+				);
+			let fullResult = await renderComposite();
 			metrics.chunkExecMs += fullResult.elapsedMs;
+			// FFmpeg builds without NVENC may reject private options (e.g. -rc)
+			// before reporting which encoder is unavailable.
+			if (
+				!fullResult.success &&
+				!session.terminating &&
+				compositeBackend === "cuda" &&
+				isNativeCudaCompositorUnavailable(fullResult.stderr)
+			) {
+				compositeBackend = "cpu";
+				metrics.fallbackChunkCount++;
+				fullResult = await renderComposite();
+				metrics.chunkExecMs += fullResult.elapsedMs;
+			}
 			if (!fullResult.success) {
 				throw new Error(getFfmpegFailureMessage(fullResult));
 			}
@@ -3511,7 +3528,8 @@ export async function exportNativeStaticLayoutVideo(
 				index: 0,
 				startSec: 0,
 				durationSec: options.durationSec,
-				backend: "cuda-static-composite",
+				backend:
+					compositeBackend === "cuda" ? "cuda-static-composite" : "cpu-static-composite",
 				elapsedMs: fullResult.elapsedMs,
 				outputBytes: outputStat.size,
 			});

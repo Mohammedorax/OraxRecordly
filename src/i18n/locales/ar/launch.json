@@ -7,6 +7,7 @@
 		"notEnoughSpace": "المساحةُ الحرةُ على هذا القرص {{size}} فقط. أفرغ مساحةً ثم ابدأ التسجيل.",
 		"home": "الرئيسية",
 		"disableSystemAudio": "تعطيل صوت النظام",
+		"voiceProcessing": "تقليل ضوضاء الميكروفون والصدى",
 		"enableSystemAudio": "تفعيل صوت النظام",
 		"disableMicrophone": "تعطيل الميكروفون",
 		"enableMicrophone": "تفعيل الميكروفون",

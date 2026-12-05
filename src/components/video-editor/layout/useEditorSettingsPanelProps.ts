@@ -1,5 +1,6 @@
 import { type ComponentProps, type Dispatch, type SetStateAction, useMemo } from "react";
 import type { AspectRatio } from "@/utils/aspectRatioUtils";
+import { useSpeechEnhancement } from "../audio/useSpeechEnhancement";
 import { useClipAudioReset } from "../audio/useClipAudioReset";
 import type { useAutoCaptionController } from "../captions/useAutoCaptionController";
 import type { useAnnotationRegionCommands } from "../hooks/useAnnotationRegionCommands";
@@ -70,6 +71,7 @@ export function useEditorSettingsPanelProps(input: Input): ComponentProps<typeof
 		(region) => region.id === timeline.selectedAudioId,
 	);
 
+	const { changeSpeechEnhancement, isEnhancing } = useSpeechEnhancement(selectedAudio, timeline.setAudioRegions);
 	const clipAudioReset = useClipAudioReset(timeline);
 
 	// `captionCurrentTimeMs` is only read by the caption editor section. Deriving it from
@@ -123,6 +125,9 @@ export function useEditorSettingsPanelProps(input: Input): ComponentProps<typeof
 			selectedAudioNormalize:
 				selectedAudio?.normalize ?? (timeline.selectedAudioId ? false : null),
 			onAudioVolumeChange: audioCommands.handleAudioVolumeChange,
+			selectedAudioEnhanced: Boolean(selectedAudio?.originalAudioPath),
+			selectedAudioEnhancing: isEnhancing,
+			onAudioEnhancementChange: changeSpeechEnhancement,
 			onAudioNormalizeChange: audioCommands.handleAudioNormalizeChange,
 			onAudioDelete: audioCommands.handleAudioDelete,
 			shadowIntensity: appearance.shadowIntensity,
@@ -353,6 +358,8 @@ export function useEditorSettingsPanelProps(input: Input): ComponentProps<typeof
 			clipCommands.handleClipDelete,
 			audioCommands.handleAudioVolumeChange,
 			audioCommands.handleAudioNormalizeChange,
+			changeSpeechEnhancement,
+			isEnhancing,
 			audioCommands.handleAudioDelete,
 			captionCommands.handleClearAutoCaptions,
 			captionCommands.handleBeginCaptionEdit,
