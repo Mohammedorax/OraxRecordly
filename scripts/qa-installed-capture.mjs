@@ -113,11 +113,17 @@ try {
     }
     if(!editor) throw Error("No editor after stopping the real recording");
     await editor.waitForFunction(()=>[...document.querySelectorAll("video")].some(v=>Number.isFinite(v.duration)&&v.duration>290),{},{timeout:60000});
+    const session=await editor.evaluate(()=>window.electronAPI.getCurrentRecordingSession());
+    result.hideOverlayCursorByDefault=session?.session?.hideOverlayCursorByDefault ?? null;
     await editor.keyboard.press("Control+s");
     for(let attempt=0;attempt<60 && !result.project;attempt++) {
       const current=await editor.evaluate(()=>window.electronAPI.loadCurrentProjectFile());
       if(current?.success && current.path) {
         result.project=current.path;
+        result.savedShowCursor=current.project.editor?.showCursor ?? null;
+        if(result.hideOverlayCursorByDefault === true && result.savedShowCursor !== false)
+          throw Error("The saved project changed the recording cursor preference");
+
         console.log("Saved actual project",current.path,"recorded cursor preference",current.project.editor?.showCursor);
       } else await wait(500);
     }
