@@ -1,0 +1,69 @@
+name: Installed editor diagnostics
+on:
+  push:
+    branches: [codex/export-platform-qa]
+    paths: ['scripts/qa-editor-startup.mjs', '.github/workflows/installed-editor-diagnostics.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  capture:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer-${{ runner.os }}
+          path: release
+          run-id: 47529881133
+          github-token: ${{ github.token }}
+      - name: Package and install Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $directory = Join-Path $env:RUNNER_TEMP InstalledRecordly
+          $setup = Get-Item release/*-windows-x64.exe
+          $process = Start-Process -FilePath $setup.FullName -ArgumentList @('/S', "/D=$directory") -Wait -PassThru
+          if ($process.ExitCode) { exit $process.ExitCode }
+          $exe = Get-Item "$directory/OraxRecordly.exe"
+          "INSTALLED_APP=$($exe.FullName)" >> $env:GITHUB_ENV
+      - name: Package and install Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y ./release/*.deb
+          pkg=$(dpkg-deb -f release/*.deb Package)
+          exe=$(dpkg -L "$pkg" | grep '^/opt/' | while read -r f; do if [ -f "$f" ] && [ -x "$f" ] && [[ "${f##*/}" == *[Rr]ecordly ]]; then echo "$f"; fi; done)
+          test -x "$exe"
+          echo "INSTALLED_APP=$exe" >> "$GITHUB_ENV"
+      - name: Package and install macOS
+        if: runner.os == 'macOS'
+        run: |
+          mkdir "$RUNNER_TEMP/recordly-mount"
+          hdiutil attach release/*.dmg -readonly -nobrowse -mountpoint "$RUNNER_TEMP/recordly-mount"
+          test -f "$RUNNER_TEMP/recordly-mount/OraxRecordly.app/Contents/Info.plist"
+          ditto "$RUNNER_TEMP/recordly-mount/OraxRecordly.app" /Applications/OraxRecordly.app
+          hdiutil detach "$RUNNER_TEMP/recordly-mount"
+          bundle=/Applications/OraxRecordly.app/Contents
+          exe=$(plutil -extract CFBundleExecutable raw "$bundle/Info.plist")
+          test -x "$bundle/MacOS/$exe"
+          echo "INSTALLED_APP=$bundle/MacOS/$exe" >> "$GITHUB_ENV"
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y pulseaudio ffmpeg
+      - name: Inspect installed editor startup
+        shell: bash
+        run: |
+          node scripts/install-ffmpeg-static.mjs
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a node scripts/qa-editor-startup.mjs
+          else
+            node scripts/qa-editor-startup.mjs
+          fi
