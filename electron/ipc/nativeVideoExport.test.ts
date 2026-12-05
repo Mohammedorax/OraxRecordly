@@ -4,7 +4,7 @@ import {
 	buildEditedTrackSourceAudioFilter,
 	buildNativeConcatArgs,
 	buildNativeCudaOverlayStaticLayoutArgs,
-	buildNativeCudaScaleCpuPadStaticLayoutArgs,
+	buildNativeScalePadStaticLayoutArgs,
 	buildNativePrecompositedStaticLayoutArgs,
 	buildNativeStaticBackgroundRenderArgs,
 	buildNativeStaticLayoutChunks,
@@ -21,19 +21,33 @@ it.each([
 	["balanced", "22"],
 	["quality", "19"],
 ] as const)("encodes software H.264 with capped constant quality in %s mode", (encodingMode, crf) => {
-	const args = buildNativeVideoExportArgs("libx264", {
-		width: 1280, height: 720, frameRate: 30, bitrate: 4_000_000, encodingMode,
-	}, "output.mp4");
+	const args = buildNativeVideoExportArgs(
+		"libx264",
+		{
+			width: 1280,
+			height: 720,
+			frameRate: 30,
+			bitrate: 4_000_000,
+			encodingMode,
+		},
+		"output.mp4",
+	);
 	expect(args[args.indexOf("-crf") + 1]).toBe(crf);
 	expect(args[args.indexOf("-maxrate") + 1]).toBe("4800000");
 	expect(args).not.toContain("-b:v");
 });
 
 it("retries a Linux FFmpeg build lacking NVENC options without retrying media or disk errors", () => {
-	expect(isNativeCudaCompositorUnavailable("Unrecognized option 'rc'.\nError splitting the argument list")).toBe(true);
+	expect(
+		isNativeCudaCompositorUnavailable(
+			"Unrecognized option 'rc'.\nError splitting the argument list",
+		),
+	).toBe(true);
 	expect(isNativeCudaCompositorUnavailable("Cannot load libcuda.so.1")).toBe(true);
 	expect(isNativeCudaCompositorUnavailable("h264_nvenc: No space left on device")).toBe(false);
-	expect(isNativeCudaCompositorUnavailable("Invalid data found when processing input")).toBe(false);
+	expect(isNativeCudaCompositorUnavailable("Invalid data found when processing input")).toBe(
+		false,
+	);
 });
 
 describe("buildTrimmedSourceAudioFilter", () => {
@@ -214,7 +228,7 @@ describe("native static layout command builders", () => {
 	});
 
 	it("builds the stable CUDA scale plus CPU pad fallback command", () => {
-		const args = buildNativeCudaScaleCpuPadStaticLayoutArgs(baseConfig);
+		const args = buildNativeScalePadStaticLayoutArgs(baseConfig);
 
 		expect(args).toEqual(
 			expect.arrayContaining([
@@ -228,8 +242,20 @@ describe("native static layout command builders", () => {
 		expect(args).toEqual(expect.arrayContaining([...FFMPEG_BT709_VIDEO_COLOR_ARGS]));
 	});
 
+	it("renders a flat layout with CPU-only FFmpeg when the hardware encoder is unavailable", () => {
+		const args = buildNativeScalePadStaticLayoutArgs({ ...baseConfig, durationSec: 6 }, "cpu");
+		expect(args).toContain("libx264");
+		expect(args).not.toContain("-hwaccel");
+		expect(args).not.toContain("-rc");
+		expect(args).toContainEqual(
+			expect.stringContaining(
+				"fps=60,pad=w=1920:h=1080:x=192:y=108:color=0x101010,tpad=stop_mode=clone:stop_duration=6.000,trim=duration=6.000",
+			),
+		);
+	});
+
 	it("sanitizes unsupported background colors to the safe dark fallback", () => {
-		const args = buildNativeCudaScaleCpuPadStaticLayoutArgs({
+		const args = buildNativeScalePadStaticLayoutArgs({
 			...baseConfig,
 			backgroundColor: "linear-gradient(red, blue)",
 		});
@@ -296,9 +322,15 @@ describe("native static layout command builders", () => {
 	});
 
 	it("renders the same masked composition without a CUDA device", () => {
-		const args = buildNativePrecompositedStaticLayoutArgs({
-			...baseConfig, staticBackgroundPath: "background.png", maskPath: "mask.pgm", borderRadius: 12,
-		}, "cpu");
+		const args = buildNativePrecompositedStaticLayoutArgs(
+			{
+				...baseConfig,
+				staticBackgroundPath: "background.png",
+				maskPath: "mask.pgm",
+				borderRadius: 12,
+			},
+			"cpu",
+		);
 		expect(args).not.toContain("-hwaccel");
 		expect(args).toContain("libx264");
 		expect(args).toContain("-crf");

@@ -47,6 +47,21 @@ const result = await runApp("editor", ["--remote-debugging-address=127.0.0.1","-
   const context = browser.contexts()[0];
   const page = context.pages()[0] ?? await context.waitForEvent("page");
   await page.waitForFunction(()=>!!window.electronAPI?.createProjectFile);
+  // Hosted Windows/macOS point RUNNER_TEMP outside Electron's application temp.
+  // Store the fixtures in the installed app's own user-selected recordings root.
+  const recordings = await page.evaluate(() => window.electronAPI.getRecordingsDirectory());
+  assert(recordings.success && recordings.path);
+  fs.mkdirSync(recordings.path,{recursive:true});
+  const imported = fs.mkdtempSync(path.join(recordings.path,"qa-audio-import-"));
+  for (const key of ["tones","speech","video"]) {
+    const dest=path.join(imported,path.basename(fixture[key]));
+    fs.copyFileSync(fixture[key],dest);
+    fixture[key]=dest;
+  }
+  original.audioPath=fixture.tones;
+  for (const region of edited) region.audioPath=fixture.tones;
+  fixture.root=imported;
+  fs.writeFileSync(path.join(out,"fixture.json"),JSON.stringify(fixture,null,2));
   return await page.evaluate(async ({fixture, original,edited})=>{
     const api=window.electronAPI;
     const must = (r) => { if (!r?.success) throw Error(JSON.stringify(r)); return r; };
