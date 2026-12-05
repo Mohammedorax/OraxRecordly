@@ -47,7 +47,7 @@ jobs:
           exe=$(plutil -extract CFBundleExecutable raw "$bundle/Info.plist")
           test -x "$bundle/MacOS/$exe"
           echo "INSTALLED_APP=$bundle/MacOS/$exe" >> "$GITHUB_ENV"
-      - name: Verify window isolation from the installed macOS package
+      - name: Verify freshly captured window isolation from the installed macOS package
         run: |
           mkdir -p "$RUNNER_TEMP/isolation/capture"
           swiftc scripts/qa-macos-window-isolation.swift -o "$RUNNER_TEMP/windows"

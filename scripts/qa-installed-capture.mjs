@@ -41,6 +41,7 @@ try {
   await wait(1500);
   const directory=await hud.evaluate(()=>window.electronAPI.getRecordingsDirectory());
   console.log("Recording directory",directory);
+  const previousFiles = new Set(await fs.readdir(directory.path,{recursive:true}).catch(() => []));
   const windowName = process.env.QA_CAPTURE_WINDOW;
   const sources = await hud.evaluate(kind => window.electronAPI.getSources({
     types: [kind], thumbnailSize: {width: 0, height: 0}
@@ -90,7 +91,7 @@ try {
   for(let n=0;n<60&&!result.recording;n++) {
     const entries=await fs.readdir(directory.path,{recursive:true}).catch(()=>[]);
     if(n%10===0) console.log("Recording files",entries);
-    const file=entries.find(name=>/\.(mp4|webm|mov)$/i.test(name));
+    const file=entries.find(name=>!previousFiles.has(name) && /\.(mp4|webm|mov)$/i.test(name));
     if(file) {
       const candidate=path.join(directory.path,file);
       const first=await fs.stat(candidate);
