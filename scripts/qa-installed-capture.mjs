@@ -50,9 +50,13 @@ try {
     console.log("Native recorder start",started);
     if(!started?.success) throw Error(JSON.stringify(started));
     if (process.platform === "darwin" && process.env.QA_LIVE_REFERENCE) {
-      const player = spawn(process.env.QA_REFERENCE_PLAYER, [process.env.QA_LIVE_REFERENCE], {stdio: "inherit"});
-      const code = await new Promise((resolve,reject) => { player.once("error",reject);player.once("exit",resolve); });
-      if (code !== 0) throw Error("Reference presentation failed: "+code);
+      await fs.writeFile(process.env.QA_PLAY_SIGNAL, "");
+      const deadline = Date.now() + 340000;
+      while (Date.now() < deadline) {
+        if (await fs.access(process.env.QA_PLAY_DONE).then(() => true, () => false)) break;
+        await wait(250);
+      }
+      await fs.access(process.env.QA_PLAY_DONE);
     } else await wait(15000);
     const stopped=await hud.evaluate(()=>window.electronAPI.stopNativeScreenRecording());
     console.log("Native recorder stop",stopped);
