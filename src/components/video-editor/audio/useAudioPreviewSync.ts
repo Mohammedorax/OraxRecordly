@@ -10,6 +10,7 @@ import {
 } from "@/lib/mediaTiming";
 import type { AudioRegion } from "../types";
 import { supportsPreviewPlaybackRate } from "../videoPlayback/playbackRate";
+import { getAudioFadeDurations, getAudioFadeGain } from "./audioFade";
 import {
 	getAudioResourceVersionKey,
 	getVersionedAudioResourceUrl,
@@ -343,6 +344,18 @@ export function useAudioPreviewSync({
 			const startMs = track.timelineBinding.startMs;
 			const endMs = track.timelineBinding.endMs;
 			const isInRegion = currentTimeMs >= startMs && currentTimeMs < endMs;
+			const region = audioRegions.find((item) => `user:${item.id}` === track.id);
+			const lengthMs = endMs - startMs;
+			const { fadeIn, fadeOut } = getAudioFadeDurations(region ?? {}, lengthMs);
+			audio.volume = Math.max(
+				0,
+				Math.min(
+					1,
+					track.gain *
+						previewVolume *
+						getAudioFadeGain(currentTimeMs - startMs, lengthMs, fadeIn, fadeOut),
+				),
+			);
 
 			if (isPlaying && isInRegion) {
 				enablePitchPreservingPlayback(audio);
@@ -366,7 +379,14 @@ export function useAudioPreviewSync({
 				audio.pause();
 			}
 		}
-	}, [isPlaying, resolvedUserTracks, sourceLoadVersion, timelineTime]);
+	}, [
+		audioRegions,
+		isPlaying,
+		previewVolume,
+		resolvedUserTracks,
+		sourceLoadVersion,
+		timelineTime,
+	]);
 
 	useEffect(() => {
 		if (resolvedSourceTracks.length === 0) {

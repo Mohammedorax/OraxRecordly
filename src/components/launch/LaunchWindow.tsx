@@ -57,6 +57,8 @@ function LaunchWindowContent() {
 		pauseRecording,
 		resumeRecording,
 		cancelRecording,
+		microphoneMeterTrack,
+		systemMeterTrack,
 		microphoneEnabled,
 		setMicrophoneEnabled,
 		microphoneVoiceProcessing,
@@ -163,6 +165,9 @@ function LaunchWindowContent() {
 			onHome={openHome}
 			paused={paused}
 			microphoneEnabled={microphoneEnabled}
+			microphoneMeterTrack={microphoneMeterTrack}
+			systemMeterTrack={systemMeterTrack}
+			systemAudioEnabled={systemAudioEnabled}
 			elapsed={elapsed}
 			onPauseResume={paused ? resumeRecording : pauseRecording}
 			onStopRecording={toggleRecording}

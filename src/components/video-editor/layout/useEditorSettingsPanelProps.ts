@@ -128,6 +128,16 @@ export function useEditorSettingsPanelProps(input: Input): ComponentProps<typeof
 			selectedAudioNormalize:
 				selectedAudio?.normalize ?? (timeline.selectedAudioId ? false : null),
 			onAudioVolumeChange: audioCommands.handleAudioVolumeChange,
+			selectedAudioFadeInMs: selectedAudio?.fadeInMs ?? 0,
+			selectedAudioFadeOutMs: selectedAudio?.fadeOutMs ?? 0,
+			onAudioFadeChange: (edge, value) => {
+				if (!selectedAudio) return;
+				timeline.setAudioRegions((regions) =>
+					regions.map((region) =>
+						region.id === selectedAudio.id ? { ...region, [edge]: value } : region,
+					),
+				);
+			},
 			selectedAudioEnhanced: Boolean(selectedAudio?.originalAudioPath),
 			selectedAudioEnhancing: isEnhancing,
 			onAudioEnhancementChange: changeSpeechEnhancement,
@@ -346,6 +356,7 @@ export function useEditorSettingsPanelProps(input: Input): ComponentProps<typeof
 			timeline.selectedZoomId,
 			timeline.clipRegions,
 			timeline.audioRegions,
+			timeline.setAudioRegions,
 			timeline.selectedAudioId,
 			timeline.selectedAnnotationId,
 			timeline.annotationRegions,

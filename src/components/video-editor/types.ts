@@ -558,6 +558,8 @@ export interface AudioRegion {
 	endMs: number;
 	audioPath: string;
 	originalAudioPath?: string;
+	fadeInMs?: number;
+	fadeOutMs?: number;
 	volume: number;
 	normalize?: boolean;
 	trackIndex?: number;

@@ -1,5 +1,8 @@
 {
 	"recording": {
+		"microphoneLevel": "Microphone level",
+		"systemLevel": "System audio level",
+		"levelUnavailable": "Live level unavailable",
 		"changeRegion": "Change the recording area",
 		"selectRegionHint": "Draw an area: only that part is recorded, however you move between windows.",
 		"selectRegion": "Record a region",

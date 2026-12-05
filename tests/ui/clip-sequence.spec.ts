@@ -186,6 +186,13 @@ test("split and trim imported audio independently from the picture", async ({ pa
 	await expect.poll(async () => (await spanFor(right)).start).toBeGreaterThan(initial.start + 20);
 	await expect(right).toHaveAttribute("data-end-ms", "6000");
 	await right.click({ position: { x: 25, y: 15 } });
+	const fadeIn = page.getByRole("slider", { name: "Fade in", exact: true });
+	const fadeOut = page.getByRole("slider", { name: "Fade out", exact: true });
+	await fadeIn.press("ArrowRight");
+	await fadeOut.press("ArrowRight");
+	await expect(fadeIn).toHaveValue("50");
+	await expect(fadeOut).toHaveValue("50");
+
 	const trimmed = await spanFor(right);
 	await page.evaluate(() => {
 		window.electronAPI.openAudioFilePicker = async () => ({

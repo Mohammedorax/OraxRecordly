@@ -457,6 +457,9 @@ interface SettingsPanelProps {
 	selectedAudioId?: string | null;
 	selectedAudioVolume?: number | null;
 	selectedAudioEnhanced?: boolean;
+	selectedAudioFadeInMs?: number;
+	selectedAudioFadeOutMs?: number;
+	onAudioFadeChange?: (edge: "fadeInMs" | "fadeOutMs", value: number) => void;
 	onAudioRelink?: () => void;
 	selectedAudioEnhancing?: boolean;
 	onAudioEnhancementChange?: (enabled: boolean) => void;
@@ -911,6 +914,9 @@ export function SettingsPanel({
 	selectedAudioId,
 	selectedAudioVolume,
 	selectedAudioEnhanced,
+	selectedAudioFadeInMs,
+	selectedAudioFadeOutMs,
+	onAudioFadeChange,
 	onAudioRelink,
 	selectedAudioEnhancing,
 	onAudioEnhancementChange,
@@ -2794,6 +2800,8 @@ export function SettingsPanel({
 							onAudioVolumeChange?.(1);
 							onAudioNormalizeChange?.(false);
 							onAudioEnhancementChange?.(false);
+							onAudioFadeChange?.("fadeInMs", 0);
+							onAudioFadeChange?.("fadeOutMs", 0);
 						}}
 					>
 						{t("common.actions.reset", "Reset")}
@@ -2816,6 +2824,26 @@ export function SettingsPanel({
 					onChange={(v) => onAudioVolumeChange?.(v)}
 					formatValue={(v) => `${Math.round(v * 100)}%`}
 				/>
+				{(["fadeInMs", "fadeOutMs"] as const).map((edge) => (
+					<SliderControl
+						key={edge}
+						label={
+							edge === "fadeInMs"
+								? tSettings("audio.fadeIn", "Fade in")
+								: tSettings("audio.fadeOut", "Fade out")
+						}
+						value={
+							edge === "fadeInMs"
+								? (selectedAudioFadeInMs ?? 0)
+								: (selectedAudioFadeOutMs ?? 0)
+						}
+						min={0}
+						max={3000}
+						step={50}
+						onChange={(value) => onAudioFadeChange?.(edge, value)}
+						formatValue={(value) => `${(value / 1000).toFixed(2)} s`}
+					/>
+				))}
 				<div className="flex items-center justify-between py-2">
 					<span className="text-xs text-muted-foreground">
 						{tSettings("audio.normalize", "Normalize")}

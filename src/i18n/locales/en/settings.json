@@ -373,6 +373,8 @@
 		}
 	},
 	"audio": {
+		"fadeIn": "Fade in",
+		"fadeOut": "Fade out",
 		"title": "Audio",
 		"relink": "Relink audio file",
 		"invalidReplacement": "Choose a readable audio file long enough to cover this edit.",

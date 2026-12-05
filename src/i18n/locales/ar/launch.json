@@ -1,5 +1,8 @@
 {
 	"recording": {
+		"microphoneLevel": "مستوى الميكروفون",
+		"systemLevel": "مستوى صوت النظام",
+		"levelUnavailable": "قياس المستوى المباشر غير متاح",
 		"changeRegion": "تغيير منطقة التصوير",
 		"selectRegionHint": "ارسم منطقة: تُصوَّر تلك المنطقة وحدها مهما تنقّلتَ بين النوافذ.",
 		"selectRegion": "تصوير منطقة محدّدة",

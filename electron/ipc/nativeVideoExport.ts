@@ -58,6 +58,7 @@ export interface NativeVideoExportFinishOptions {
 	trimSegments?: NativeVideoExportAudioSegment[];
 	editedTrackStrategy?: NativeVideoExportEditedTrackStrategy;
 	editedTrackSegments?: NativeVideoExportEditedTrackSegment[];
+	editedAudioTempPath?: string;
 	editedAudioData?: ArrayBuffer;
 	editedAudioMimeType?: string | null;
 }

@@ -1,4 +1,5 @@
 import { type NativeVideoMetadataProbe, probeNativeVideoMetadata } from "../ffmpeg/metadata";
+import { isOwnedExportPath } from "./exportStream";
 
 export {
 	type NativeVideoMetadataProbe,
@@ -3981,7 +3982,16 @@ export async function muxNativeVideoExportAudio(
 	const useEditedTrackFiltergraph =
 		audioMode === "edited-track" && options.editedTrackStrategy === "filtergraph-fast-path";
 
-	if (audioMode === "edited-track" && !useEditedTrackFiltergraph) {
+	if (audioMode === "edited-track" && !useEditedTrackFiltergraph && options.editedAudioTempPath) {
+		if (
+			!isOwnedExportPath(options.editedAudioTempPath) ||
+			path.extname(options.editedAudioTempPath) !== ".wav"
+		) {
+			throw new Error("Edited audio is not a temporary export WAV");
+		}
+		audioInputPath = options.editedAudioTempPath;
+		metrics.tempEditedAudioBytes = (await fs.stat(audioInputPath)).size;
+	} else if (audioMode === "edited-track" && !useEditedTrackFiltergraph) {
 		if (!options.editedAudioData) {
 			throw new Error("Edited audio data is missing for native export");
 		}

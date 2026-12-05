@@ -124,6 +124,8 @@ type DesktopCaptureMediaDevices = {
 };
 
 type UseScreenRecorderReturn = {
+	microphoneMeterTrack: MediaStreamTrack | null;
+	systemMeterTrack: MediaStreamTrack | null;
 	recording: boolean;
 	paused: boolean;
 	finalizing: boolean;
@@ -2341,6 +2343,12 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 	};
 
 	return {
+		microphoneMeterTrack: recording
+			? (microphoneStream.current?.getAudioTracks()[0] ??
+				micFallbackRecorder.current?.stream.getAudioTracks()[0] ??
+				null)
+			: null,
+		systemMeterTrack: recording ? (screenStream.current?.getAudioTracks()[0] ?? null) : null,
 		recording,
 		paused,
 		finalizing,

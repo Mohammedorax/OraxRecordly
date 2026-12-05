@@ -28,10 +28,11 @@ export function splitAudioRegion(region: AudioRegion, at: number, rightId: strin
 	if (!Number.isFinite(splitMs) || splitMs <= region.startMs || splitMs >= region.endMs)
 		return [region];
 	return [
-		{ ...region, endMs: splitMs },
+		{ ...region, endMs: splitMs, fadeOutMs: undefined },
 		{
 			...region,
 			id: rightId,
+			fadeInMs: undefined,
 			startMs: splitMs,
 			sourceStartMs: (region.sourceStartMs ?? 0) + splitMs - region.startMs,
 		},

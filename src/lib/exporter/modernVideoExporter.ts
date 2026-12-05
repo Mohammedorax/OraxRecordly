@@ -309,6 +309,7 @@ export class ModernVideoExporter {
 	private encoder: VideoEncoder | null = null;
 	private muxer: VideoMuxer | null = null;
 	private audioProcessor: AudioProcessor | null = null;
+	private editedAudioTempPath: string | undefined;
 	private cancelled = false;
 	private encodeQueue = 0;
 	private webCodecsEncodeQueueLimit = 0;
@@ -2174,34 +2175,84 @@ export class ModernVideoExporter {
 	) {
 		this.audioProcessor = new AudioProcessor();
 		this.audioProcessor.setOnProgress(onProgress);
-		const editedAudioData = await this.measureFinalizationStage(
-			"editedAudioRenderMs",
-			async () =>
-				this.awaitWithFinalizationTimeout(
-					this.audioProcessor!.renderEditedAudioTrack(
-						this.config.videoUrl,
-						this.config.trimRegions,
-						this.config.speedRegions,
-						this.config.audioRegions,
-						sourceAudioFallbackPaths,
-						this.config.sourceAudioFallbackStartDelayMsByPath,
-						this.config.sourceAudioTrackSettings,
-						this.config.clipRegions,
+		const api = window.electronAPI;
+		let streamId: string | undefined;
+		let wroteAudio = false;
+		let writerClosed = false;
+		const writeWav =
+			typeof api?.openExportStream === "function" &&
+			typeof api.writeExportStreamChunk === "function" &&
+			typeof api.closeExportStream === "function"
+				? async (bytes: Uint8Array, position: number) => {
+						this.throwIfCancelled();
+						if (writerClosed) throw new Error("Edited audio stream closed");
+						if (!streamId) {
+							const opened = await api.openExportStream({ extension: "wav" });
+							if (!opened.success || !opened.streamId)
+								throw new Error(
+									opened.error || "Unable to open edited audio stream",
+								);
+							if (writerClosed) {
+								await api.closeExportStream(opened.streamId, { abort: true });
+								throw new Error("Edited audio stream closed");
+							}
+							streamId = opened.streamId;
+						}
+						const written = await api.writeExportStreamChunk(streamId, position, bytes);
+						if (!written.success)
+							throw new Error(written.error || "Unable to write edited audio");
+						wroteAudio = true;
+					}
+				: undefined;
+		try {
+			const editedAudioData = await this.measureFinalizationStage(
+				"editedAudioRenderMs",
+				async () =>
+					this.awaitWithFinalizationTimeout(
+						this.audioProcessor!.renderEditedAudioTrack(
+							this.config.videoUrl,
+							this.config.trimRegions,
+							this.config.speedRegions,
+							this.config.audioRegions,
+							sourceAudioFallbackPaths,
+							this.config.sourceAudioFallbackStartDelayMsByPath,
+							this.config.sourceAudioTrackSettings,
+							this.config.clipRegions,
+							writeWav,
+						),
+						description,
+						"audio",
+						true,
 					),
-					description,
-					"audio",
-					true,
-				),
-		);
+			);
 
-		this.throwIfCancelled();
-		if (!editedAudioData) {
-			return null;
+			this.throwIfCancelled();
+			if (streamId && wroteAudio) {
+				const result = await api.closeExportStream(streamId);
+				if (!result.success || !result.tempPath)
+					throw new Error(result.error || "Unable to finish edited audio");
+				streamId = undefined;
+				if (this.cancelled) {
+					await api.discardExportedTemp(result.tempPath);
+					this.throwIfCancelled();
+				}
+				if (this.editedAudioTempPath)
+					await api.discardExportedTemp(this.editedAudioTempPath);
+				this.editedAudioTempPath = result.tempPath;
+				return { editedAudioTempPath: result.tempPath };
+			}
+			if (!editedAudioData) {
+				return null;
+			}
+			return {
+				editedAudioData,
+				editedAudioMimeType: "audio/wav",
+			};
+		} finally {
+			writerClosed = true;
+			if (streamId)
+				await api.closeExportStream(streamId, { abort: true }).catch(() => undefined);
 		}
-		return {
-			editedAudioData,
-			editedAudioMimeType: "audio/wav",
-		};
 	}
 
 	private throwIfCancelled(): void {
@@ -2946,6 +2997,7 @@ export class ModernVideoExporter {
 
 		let editedAudioBuffer: ArrayBuffer | undefined;
 		let editedAudioMimeType: string | null = null;
+		let editedAudioTempPath: string | undefined;
 		let audioMode = audioPlan.audioMode;
 
 		if (
@@ -2959,7 +3011,8 @@ export class ModernVideoExporter {
 			);
 			if (renderedAudio) {
 				editedAudioBuffer = renderedAudio.editedAudioData;
-				editedAudioMimeType = renderedAudio.editedAudioMimeType;
+				editedAudioMimeType = renderedAudio.editedAudioMimeType ?? null;
+				editedAudioTempPath = renderedAudio.editedAudioTempPath;
 			} else {
 				// The recording has no decodable audio; finalize the video without audio.
 				audioMode = "none";
@@ -3013,6 +3066,7 @@ export class ModernVideoExporter {
 								? audioPlan.audioSourceSampleRate
 								: undefined,
 						editedAudioData: editedAudioBuffer,
+						editedAudioTempPath,
 						editedAudioMimeType,
 					};
 
@@ -3062,6 +3116,7 @@ export class ModernVideoExporter {
 
 		let editedAudioBuffer: ArrayBuffer | undefined;
 		let editedAudioMimeType: string | null = null;
+		let editedAudioTempPath: string | undefined;
 		let audioMode = audioPlan.audioMode;
 
 		if (
@@ -3075,7 +3130,8 @@ export class ModernVideoExporter {
 			);
 			if (renderedAudio) {
 				editedAudioBuffer = renderedAudio.editedAudioData;
-				editedAudioMimeType = renderedAudio.editedAudioMimeType;
+				editedAudioMimeType = renderedAudio.editedAudioMimeType ?? null;
+				editedAudioTempPath = renderedAudio.editedAudioTempPath;
 			} else {
 				// No decodable audio: keep the rendered video and skip the audio mux.
 				audioMode = "none";
@@ -3113,6 +3169,7 @@ export class ModernVideoExporter {
 								: undefined,
 						outputDurationSec: this.effectiveDurationSec,
 						editedAudioData: editedAudioBuffer,
+						editedAudioTempPath,
 						editedAudioMimeType,
 					};
 
@@ -3771,6 +3828,11 @@ export class ModernVideoExporter {
 	}
 
 	private cleanup(): void {
+		const editedAudioTempPath = this.editedAudioTempPath;
+		this.editedAudioTempPath = undefined;
+		if (editedAudioTempPath) {
+			void window.electronAPI.discardExportedTemp(editedAudioTempPath).catch(() => undefined);
+		}
 		this.disposeEncoder();
 
 		if (this.streamingDecoder) {

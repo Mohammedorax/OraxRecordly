@@ -247,6 +247,7 @@ export class AudioProcessor extends AudioTranscodeProcessor {
 		sourceAudioFallbackStartDelayMsByPath?: Record<string, number>,
 		sourceAudioTrackSettings?: SourceAudioTrackSettings,
 		clipRegions?: ClipRegion[],
+		writeWav?: (part: Uint8Array, position: number) => Promise<void>,
 	): Promise<ArrayBuffer | null> {
 		const sortedTrims = trimRegions
 			? [...trimRegions].sort((a, b) => a.startMs - b.startMs)
@@ -276,6 +277,10 @@ export class AudioProcessor extends AudioTranscodeProcessor {
 			clipRegions,
 		);
 		if (!prepared) return null;
+		if (writeWav) {
+			await this.renderToWavSink(prepared, writeWav);
+			return null;
+		}
 		return this.renderToWavArrayBufferChunked(prepared);
 	}
 

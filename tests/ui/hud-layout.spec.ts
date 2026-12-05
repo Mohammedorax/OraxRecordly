@@ -46,6 +46,14 @@ test("recording HUD uses uniform controls and a readable timer", async ({ page }
 			return () => window.removeEventListener("test-recording-started", listener);
 		};
 	});
+	await page.addInitScript(() => {
+		window.electronAPI.getRecordingPreferences = async () => ({
+			success: true,
+			microphoneEnabled: true,
+			systemAudioEnabled: true,
+		});
+	});
+
 	await page.goto("/?windowType=hud-overlay");
 	await expect(page.locator(".separator--vertical").first()).toBeVisible();
 	await page.evaluate(() => window.dispatchEvent(new Event("test-recording-started")));
@@ -53,6 +61,13 @@ test("recording HUD uses uniform controls and a readable timer", async ({ page }
 	await expect(controls).toBeVisible();
 	await expect(controls.getByRole("status")).toContainText("00:00");
 	await expect(controls.getByRole("button", { name: "Home", exact: true })).toBeVisible();
+	await expect(
+		controls.getByRole("img", { name: /Microphone level.*unavailable/ }),
+	).toBeVisible();
+	await expect(
+		controls.getByRole("img", { name: /System audio level.*unavailable/ }),
+	).toBeVisible();
+
 	const sizes = await controls.getByRole("button").evaluateAll((buttons) =>
 		buttons.map((button) => ({
 			label: button.getAttribute("aria-label"),

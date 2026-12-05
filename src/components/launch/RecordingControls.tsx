@@ -1,5 +1,6 @@
 import { Button, Separator, Tooltip } from "@heroui/react";
 import { useEffect, useState } from "react";
+import { AudioLevelMeter } from "@/components/ui/audio-level-meter";
 import {
 	House,
 	MicrophoneIcon,
@@ -10,6 +11,7 @@ import {
 	XIcon,
 } from "@/components/ui/icons";
 import { useScopedT } from "@/contexts/I18nContext";
+import { useAudioLevelMeter } from "@/hooks/useAudioLevelMeter";
 import styles from "./LaunchWindow.module.css";
 import { ScreenshotButton } from "./ScreenshotButton";
 
@@ -20,6 +22,9 @@ interface RecordingControlsProps {
 	onHome: () => void;
 	paused: boolean;
 	microphoneEnabled: boolean;
+	systemAudioEnabled?: boolean;
+	microphoneMeterTrack?: MediaStreamTrack | null;
+	systemMeterTrack?: MediaStreamTrack | null;
 	elapsed: number;
 	onPauseResume: () => void;
 	onStopRecording: () => void;
@@ -33,6 +38,9 @@ export function RecordingControls({
 	onHome,
 	paused,
 	microphoneEnabled,
+	systemAudioEnabled,
+	microphoneMeterTrack,
+	systemMeterTrack,
 	elapsed,
 	onPauseResume,
 	onStopRecording,
@@ -103,6 +111,24 @@ export function RecordingControls({
 				</Button>
 				<Tooltip.Content>{t("recording.micToggleDisabledTip")}</Tooltip.Content>
 			</Tooltip>
+			{(microphoneEnabled || systemAudioEnabled) && (
+				<div className={`flex min-w-10 flex-col gap-1 ${styles.electronNoDrag}`}>
+					{microphoneEnabled && (
+						<RecordingAudioMeter
+							paused={paused}
+							track={microphoneMeterTrack ?? null}
+							label={t("recording.microphoneLevel", "Microphone level")}
+						/>
+					)}
+					{systemAudioEnabled && (
+						<RecordingAudioMeter
+							paused={paused}
+							track={systemMeterTrack ?? null}
+							label={t("recording.systemLevel", "System audio level")}
+						/>
+					)}
+				</div>
+			)}
 			<Separator orientation="vertical" className="mx-1 h-5 self-center" />
 			<Tooltip>
 				<Button
@@ -169,5 +195,30 @@ export function RecordingControls({
 				<Tooltip.Content>{t("recording.cancel")}</Tooltip.Content>
 			</Tooltip>
 		</div>
+	);
+}
+
+function RecordingAudioMeter({
+	paused,
+	track,
+	label,
+}: {
+	paused: boolean;
+	track: MediaStreamTrack | null;
+	label: string;
+}) {
+	const t = useScopedT("launch");
+	const { level } = useAudioLevelMeter({ enabled: !paused && track != null, track });
+	return track ? (
+		<AudioLevelMeter label={label} level={paused ? 0 : level} className="w-10" />
+	) : (
+		<span
+			role="img"
+			aria-label={`${label} · ${t("recording.levelUnavailable", "Live level unavailable")}`}
+			title={`${label} · ${t("recording.levelUnavailable", "Live level unavailable")}`}
+			className="text-center text-xs text-muted-foreground"
+		>
+			—
+		</span>
 	);
 }

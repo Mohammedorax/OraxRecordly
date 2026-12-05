@@ -466,6 +466,7 @@ interface Window {
 				trimSegments?: Array<{ startMs: number; endMs: number }>;
 				editedTrackStrategy?: "filtergraph-fast-path" | "offline-render-fallback";
 				editedTrackSegments?: Array<{ startMs: number; endMs: number; speed: number }>;
+				editedAudioTempPath?: string;
 				editedAudioData?: ArrayBuffer;
 				editedAudioMimeType?: string | null;
 			};
@@ -514,6 +515,7 @@ interface Window {
 				trimSegments?: Array<{ startMs: number; endMs: number }>;
 				editedTrackStrategy?: "filtergraph-fast-path" | "offline-render-fallback";
 				editedTrackSegments?: Array<{ startMs: number; endMs: number; speed: number }>;
+				editedAudioTempPath?: string;
 				editedAudioData?: ArrayBuffer;
 				editedAudioMimeType?: string | null;
 			},
@@ -538,6 +540,7 @@ interface Window {
 				trimSegments?: Array<{ startMs: number; endMs: number }>;
 				editedTrackStrategy?: "filtergraph-fast-path" | "offline-render-fallback";
 				editedTrackSegments?: Array<{ startMs: number; endMs: number; speed: number }>;
+				editedAudioTempPath?: string;
 				editedAudioData?: ArrayBuffer;
 				editedAudioMimeType?: string | null;
 			},
@@ -558,6 +561,7 @@ interface Window {
 				trimSegments?: Array<{ startMs: number; endMs: number }>;
 				editedTrackStrategy?: "filtergraph-fast-path" | "offline-render-fallback";
 				editedTrackSegments?: Array<{ startMs: number; endMs: number; speed: number }>;
+				editedAudioTempPath?: string;
 				editedAudioData?: ArrayBuffer;
 				editedAudioMimeType?: string | null;
 			},

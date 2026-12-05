@@ -1,3 +1,4 @@
+import { getAudioFadeDurations, getAudioFadeGain } from "@/components/video-editor/audio/audioFade";
 import { SOURCE_AUDIO_NORMALIZE_GAIN } from "@/components/video-editor/audio/audioTypes";
 import type {
 	AudioRegion,
@@ -304,9 +305,26 @@ export class OfflineAudioProcessor extends AudioMediaProcessor {
 	protected async renderToWavArrayBufferChunked(
 		prepared: PreparedOfflineRender,
 	): Promise<ArrayBuffer> {
+		const { header, totalOutputSec, totalFrames } = this.getWavLayout(prepared);
+		const wav = new Uint8Array(header.byteLength + totalFrames * prepared.numChannels * 2);
+		await this.writePreparedWav(prepared, header, totalOutputSec, (part, position) => {
+			wav.set(part, position);
+			return Promise.resolve();
+		});
+		return wav.buffer;
+	}
+
+	protected async renderToWavSink(
+		prepared: PreparedOfflineRender,
+		write: (part: Uint8Array, position: number) => Promise<void>,
+	): Promise<void> {
+		const { header, totalOutputSec } = this.getWavLayout(prepared);
+		await this.writePreparedWav(prepared, header, totalOutputSec, write);
+	}
+
+	private getWavLayout(prepared: PreparedOfflineRender) {
 		const totalOutputSec = Math.max(prepared.outputDurationMs / 1000, 0.01);
 		const numChannels = prepared.numChannels;
-		const bytesPerSample = 2;
 
 		// Mirror renderChunked's per-chunk arithmetic exactly: the sum of per-chunk
 		// ceil()s can exceed ceil(totalDuration * sampleRate), so computing the frame
@@ -321,23 +339,25 @@ export class OfflineAudioProcessor extends AudioMediaProcessor {
 		}
 
 		const header = this.createWavHeader(OFFLINE_AUDIO_SAMPLE_RATE, numChannels, totalFrames);
-		const wav = new ArrayBuffer(header.byteLength + totalFrames * numChannels * bytesPerSample);
-		const wavBytes = new Uint8Array(wav);
-		wavBytes.set(new Uint8Array(header), 0);
+		return { header, totalOutputSec, totalFrames };
+	}
 
-		let writeOffset = header.byteLength;
+	private async writePreparedWav(
+		prepared: PreparedOfflineRender,
+		header: ArrayBuffer,
+		totalOutputSec: number,
+		write: (part: Uint8Array, position: number) => Promise<void>,
+	) {
+		await write(new Uint8Array(header), 0);
+		let position = header.byteLength;
 		await this.renderChunked(prepared, totalOutputSec, async (rendered) => {
 			for (const part of this.audioBufferToPcmParts(rendered)) {
-				if (writeOffset + part.byteLength > wavBytes.byteLength) {
-					throw new Error("Rendered audio exceeded the reserved WAV buffer size");
-				}
-				wavBytes.set(new Uint8Array(part), writeOffset);
-				writeOffset += part.byteLength;
+				if (this.cancelled) throw new Error("Export cancelled");
+				await write(new Uint8Array(part), position);
+				position += part.byteLength;
 			}
 		});
 		if (this.cancelled) throw new Error("Export cancelled");
-
-		return wav;
 	}
 
 	// Shared chunked rendering loop. Processes the timeline in
@@ -455,7 +475,25 @@ export class OfflineAudioProcessor extends AudioMediaProcessor {
 
 		const gainNode = ctx.createGain();
 		const normalizeGain = region.normalize ? SOURCE_AUDIO_NORMALIZE_GAIN : 1;
-		gainNode.gain.value = Math.max(0, Math.min(1, region.volume * normalizeGain));
+		const volume = Math.max(0, Math.min(1, region.volume * normalizeGain));
+		const lengthMs = outputEndMs - outputStartMs;
+		const { fadeIn, fadeOut } = getAudioFadeDurations(region, lengthMs);
+		const elapsedStartMs = (chunkOutputStartSec + localStartSec) * 1000 - outputStartMs;
+		const elapsedEndMs = elapsedStartMs + duration * 1000;
+		const gainAt = (elapsedMs: number) =>
+			volume * getAudioFadeGain(elapsedMs, lengthMs, fadeIn, fadeOut);
+		gainNode.gain.value = gainAt(elapsedStartMs);
+		if (fadeIn || fadeOut) {
+			gainNode.gain.setValueAtTime(gainAt(elapsedStartMs), localStartSec);
+			for (const point of [fadeIn, lengthMs - fadeOut, elapsedEndMs]) {
+				if (point > elapsedStartMs && point <= elapsedEndMs) {
+					gainNode.gain.linearRampToValueAtTime(
+						gainAt(point),
+						localStartSec + (point - elapsedStartMs) / 1000,
+					);
+				}
+			}
+		}
 		gainNode.connect(ctx.destination);
 
 		const source = ctx.createBufferSource();

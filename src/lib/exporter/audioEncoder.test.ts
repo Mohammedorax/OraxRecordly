@@ -164,6 +164,38 @@ describe("AudioProcessor offline render preparation", () => {
 		expect(wav.byteLength).toBe(44 + chunkFrames * 2 * 2);
 	});
 
+	it("streams the WAV header and PCM with contiguous offsets", async () => {
+		const processor = new AudioProcessor() as unknown as OfflineRenderTestHarness & {
+			renderToWavSink(
+				prepared: unknown,
+				write: (part: Uint8Array, offset: number) => Promise<void>,
+			): Promise<void>;
+		};
+		const frames = 48_000;
+		const rendered = fakePcmAudioBuffer([new Float32Array(frames).fill(0.5)]);
+		vi.spyOn(processor, "renderChunked").mockImplementation(
+			async (_prepared, _totalSec, onChunk) => {
+				await onChunk(rendered, 0, 0);
+			},
+		);
+		const writes: { part: Uint8Array; offset: number }[] = [];
+		await processor.renderToWavSink(
+			{ outputDurationMs: 1000, numChannels: 1 },
+			async (part, offset) => {
+				writes.push({ part, offset });
+			},
+		);
+		expect(writes[0].part.byteLength).toBe(44);
+		expect(new DataView(writes[0].part.buffer).getUint32(40, true)).toBe(frames * 2);
+		let position = 0;
+		for (const { offset, part } of writes) {
+			expect(offset).toBe(position);
+			position += part.byteLength;
+		}
+		expect(position).toBe(44 + frames * 2);
+		expect(new DataView(writes[1].part.buffer).getInt16(0, true)).toBeGreaterThan(16000);
+	});
+
 	it("rejects a cancelled chunked render instead of returning a partial WAV", async () => {
 		const processor = new AudioProcessor() as unknown as OfflineRenderTestHarness;
 		vi.spyOn(processor, "prepareOfflineRender").mockResolvedValue({
