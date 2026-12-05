@@ -15,6 +15,7 @@ import {
 import { getHudCaptureExcludedProcessIds } from "../../../src/lib/hudCaptureProtection";
 import { HIDDEN_WINDOW_OPTIONS } from "../../childProcess";
 import { showCursor } from "../../cursorHider";
+import { startRecordingHelper } from "../../mediaEngine";
 import { beginHudCaptureProtection, getHudOverlayCaptureProtectionEnabled } from "../../windows";
 import { ALLOW_RECORDLY_WINDOW_CAPTURE } from "../constants";
 import { startWindowBoundsCapture, stopWindowBoundsCapture } from "../cursor/bounds";
@@ -74,6 +75,7 @@ import {
 	waitForNativeCaptureStart,
 	waitForNativeCaptureStop,
 } from "../recording/mac";
+import { splitNativeCaptureOutput } from "../recording/nativeAudioLevels";
 import { resolveRecordedVideoStoragePath } from "../recording/storagePath";
 import {
 	attachWindowsCaptureLifecycle,
@@ -690,7 +692,11 @@ export function registerRecordingHandlers(
 ) {
 	ipcMain.handle(
 		"start-native-screen-recording",
-		async (_, source: SelectedSource, options?: NativeMacRecordingOptions) => {
+		async (event, source: SelectedSource, options?: NativeMacRecordingOptions) => {
+			const readCaptureOutput = splitNativeCaptureOutput((level) => {
+				if (!event.sender.isDestroyed())
+					event.sender.send("native-recording-audio-level", level);
+			});
 			// Protect the HUD at the capture boundary, before the renderer publishes recording state.
 			beginHudCaptureProtection();
 			const visibleWindowBounds = source.id?.startsWith("window:")
@@ -905,17 +911,15 @@ export function registerRecordingHandlers(
 					setWindowsCaptureStopRequested(false);
 					setWindowsCapturePaused(false);
 
-					wcProc = spawn(exePath, [JSON.stringify(config)], {
-						...HIDDEN_WINDOW_OPTIONS,
+					wcProc = startRecordingHelper(exePath, [JSON.stringify(config)], {
 						cwd: recordingsDir,
-						stdio: ["pipe", "pipe", "pipe"],
 						env: process.env,
 					});
 					setWindowsCaptureProcess(wcProc);
 					attachWindowsCaptureLifecycle(wcProc);
 
 					wcProc.stdout.on("data", (chunk: Buffer) => {
-						const msg = chunk.toString();
+						const msg = readCaptureOutput(chunk.toString());
 						captureOutput += msg;
 						setWindowsCaptureOutputBuffer(captureOutput);
 					});
@@ -1152,16 +1156,16 @@ export function registerRecordingHandlers(
 				setNativeCaptureMicrophonePath(microphoneOutputPath);
 				setNativeCaptureStopRequested(false);
 				setNativeCapturePaused(false);
-				captProc = spawn(helperPath, [JSON.stringify(config)], {
-					...HIDDEN_WINDOW_OPTIONS,
+				captProc = startRecordingHelper(helperPath, [JSON.stringify(config)], {
 					cwd: recordingsDir,
-					stdio: ["pipe", "pipe", "pipe"],
 				});
 				setNativeCaptureProcess(captProc);
 				attachNativeCaptureLifecycle(captProc);
 
 				captProc.stdout.on("data", (chunk: Buffer) => {
-					setNativeCaptureOutputBuffer(nativeCaptureOutputBuffer + chunk.toString());
+					setNativeCaptureOutputBuffer(
+						nativeCaptureOutputBuffer + readCaptureOutput(chunk.toString()),
+					);
 				});
 				captProc.stderr.on("data", (chunk: Buffer) => {
 					setNativeCaptureOutputBuffer(nativeCaptureOutputBuffer + chunk.toString());

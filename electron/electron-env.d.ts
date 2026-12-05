@@ -672,6 +672,9 @@ interface Window {
 		onRecordingSessionChanged: (
 			callback: (session: RendererRecordingSessionData | null) => void,
 		) => () => void;
+		onNativeRecordingAudioLevel: (
+			callback: (level: { source: "microphone" | "system"; level: number }) => void,
+		) => () => void;
 		onRecordingInterrupted: (
 			callback: (state: { reason: string; message: string }) => void,
 		) => () => void;

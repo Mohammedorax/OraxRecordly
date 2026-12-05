@@ -1,3 +1,4 @@
+import { startExportHelper } from "../../mediaEngine";
 import { type NativeVideoMetadataProbe, probeNativeVideoMetadata } from "../ffmpeg/metadata";
 import { isOwnedExportPath } from "./exportStream";
 
@@ -2930,10 +2931,7 @@ async function runExperimentalWindowsGpuStaticLayoutExport(
 		stderr: string;
 		summary: WindowsGpuExportSummary;
 	}>((resolve, reject) => {
-		const child = spawn(executablePath, args, {
-			...HIDDEN_WINDOW_OPTIONS,
-			stdio: ["ignore", "pipe", "pipe"],
-		});
+		const child = startExportHelper(executablePath, args);
 		session.currentProcess = child;
 		if (session.terminating) {
 			child.kill("SIGKILL");

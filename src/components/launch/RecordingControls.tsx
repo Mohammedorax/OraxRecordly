@@ -116,6 +116,7 @@ export function RecordingControls({
 					{microphoneEnabled && (
 						<RecordingAudioMeter
 							paused={paused}
+							source="microphone"
 							track={microphoneMeterTrack ?? null}
 							label={t("recording.microphoneLevel", "Microphone level")}
 						/>
@@ -123,6 +124,7 @@ export function RecordingControls({
 					{systemAudioEnabled && (
 						<RecordingAudioMeter
 							paused={paused}
+							source="system"
 							track={systemMeterTrack ?? null}
 							label={t("recording.systemLevel", "System audio level")}
 						/>
@@ -201,16 +203,37 @@ export function RecordingControls({
 function RecordingAudioMeter({
 	paused,
 	track,
+	source,
 	label,
 }: {
 	paused: boolean;
 	track: MediaStreamTrack | null;
+	source: "microphone" | "system";
 	label: string;
 }) {
 	const t = useScopedT("launch");
 	const { level } = useAudioLevelMeter({ enabled: !paused && track != null, track });
-	return track ? (
-		<AudioLevelMeter label={label} level={paused ? 0 : level} className="w-10" />
+	const [nativeLevel, setNativeLevel] = useState<number | null>(null);
+	useEffect(() => {
+		if (track || paused) return;
+		let timer: number | undefined;
+		const unsubscribe = window.electronAPI?.onNativeRecordingAudioLevel?.((sample) => {
+			if (sample.source !== source) return;
+			setNativeLevel(sample.level);
+			window.clearTimeout(timer);
+			timer = window.setTimeout(() => setNativeLevel(0), 500);
+		});
+		return () => {
+			window.clearTimeout(timer);
+			unsubscribe?.();
+		};
+	}, [paused, source, track]);
+	return track || nativeLevel !== null ? (
+		<AudioLevelMeter
+			label={label}
+			level={paused ? 0 : track ? level : (nativeLevel ?? 0)}
+			className="w-10"
+		/>
 	) : (
 		<span
 			role="img"

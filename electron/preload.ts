@@ -910,6 +910,16 @@ contextBridge.exposeInMainWorld("electronAPI", {
 		ipcRenderer.on("recording-state-changed", listener);
 		return () => ipcRenderer.removeListener("recording-state-changed", listener);
 	},
+	onNativeRecordingAudioLevel: (
+		callback: (level: { source: "microphone" | "system"; level: number }) => void,
+	) => {
+		const listener = (
+			_event: Electron.IpcRendererEvent,
+			level: Parameters<typeof callback>[0],
+		) => callback(level);
+		ipcRenderer.on("native-recording-audio-level", listener);
+		return () => ipcRenderer.removeListener("native-recording-audio-level", listener);
+	},
 	onRecordingInterrupted: (callback: (state: { reason: string; message: string }) => void) => {
 		const listener = (
 			_event: Electron.IpcRendererEvent,

@@ -411,6 +411,35 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 		}
 	}
 
+	private var lastSystemLevelTime = 0.0
+	private var lastMicrophoneLevelTime = 0.0
+
+	private func reportAudioLevel(_ sampleBuffer: CMSampleBuffer, microphone: Bool) {
+		let now = ProcessInfo.processInfo.systemUptime
+		guard now - (microphone ? lastMicrophoneLevelTime : lastSystemLevelTime) >= 0.125 else { return }
+		if microphone { lastMicrophoneLevelTime = now } else { lastSystemLevelTime = now }
+		guard let description = CMSampleBufferGetFormatDescription(sampleBuffer),
+		      let format = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee,
+		      format.mFormatID == kAudioFormatLinearPCM,
+		      let block = CMSampleBufferGetDataBuffer(sampleBuffer) else { return }
+		let bytes = CMBlockBufferGetDataLength(block)
+		let floating = format.mFormatFlags & kAudioFormatFlagIsFloat != 0
+		let size = floating && format.mBitsPerChannel == 32 ? 4 : !floating && format.mBitsPerChannel == 16 ? 2 : 0
+		guard size > 0, bytes >= size else { return }
+		var energy = 0.0
+		var count = 0
+		for offset in stride(from: 0, through: bytes - size, by: size * 8) {
+			var sample: UInt32 = 0
+			guard CMBlockBufferCopyDataBytes(block, atOffset: offset, dataLength: size, destination: &sample) == kCMBlockBufferNoErr else { continue }
+			let value = floating ? Double(Float(bitPattern: sample)) : Double(Int16(bitPattern: UInt16(truncatingIfNeeded: sample))) / 32768
+			if value.isFinite { energy += value * value; count += 1 }
+		}
+		let rms = count > 0 ? sqrt(energy / Double(count)) : 0
+		let level = rms > 0 ? Int(max(0, min(100, 100 + 40 * log10(rms)))) : 0
+		print("RECORDLY_AUDIO_LEVEL \(microphone ? "microphone" : "system") \(level)")
+		fflush(stdout)
+	}
+
 	func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of outputType: SCStreamOutputType) {
 		guard sessionStarted, sampleBuffer.isValid, isRecording else { return }
 
@@ -466,6 +495,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 			  let presentationTime = adjustedPresentationTime(for: sampleBuffer, outputType: outputType) else { return }
 
 		if outputType == .audio {
+			reportAudioLevel(sampleBuffer, microphone: false)
 			guard let systemAudioInput else { return }
 			appendAudioSampleBuffer(sampleBuffer, to: systemAudioInput, of: systemAudioWriter, firstSampleTime: &firstSystemAudioSampleTime, lastPresentationTime: &lastSystemAudioPresentationTime, presentationTime: presentationTime)
 			// Also write system audio to the inline video track
@@ -476,6 +506,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 		}
 
 		if outputType.rawValue == microphoneOutputTypeRawValue {
+			reportAudioLevel(sampleBuffer, microphone: true)
 			if let microphoneOnlyInput {
 				appendAudioSampleBuffer(sampleBuffer, to: microphoneOnlyInput, of: microphoneOnlyWriter, firstSampleTime: &firstMicrophoneSampleTime, lastPresentationTime: &lastMicrophonePresentationTime, presentationTime: presentationTime)
 			}

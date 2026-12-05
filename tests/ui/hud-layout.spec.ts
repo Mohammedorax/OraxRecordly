@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { installDesktopBridge } from "./bridge";
+import { installDesktopBridge, installDesktopBridgeOverrides } from "./bridge";
 
 for (const scale of [1, 1.25]) {
 	test.describe(`HUD at ${scale * 100}% display scaling`, () => {
@@ -39,14 +39,20 @@ for (const scale of [1, 1.25]) {
 
 test("recording HUD uses uniform controls and a readable timer", async ({ page }) => {
 	await installDesktopBridge(page);
-	await page.addInitScript(() => {
+	await installDesktopBridgeOverrides(page, () => {
 		window.electronAPI.onRecordingStateChanged = (callback) => {
 			const listener = () => callback({ recording: true, sourceName: "Built-in Display" });
 			window.addEventListener("test-recording-started", listener);
 			return () => window.removeEventListener("test-recording-started", listener);
 		};
 	});
-	await page.addInitScript(() => {
+	await installDesktopBridgeOverrides(page, () => {
+		window.electronAPI.onNativeRecordingAudioLevel = (callback) => {
+			const listener = (event: Event) =>
+				callback((event as CustomEvent<Parameters<typeof callback>[0]>).detail);
+			window.addEventListener("test-native-level", listener);
+			return () => window.removeEventListener("test-native-level", listener);
+		};
 		window.electronAPI.getRecordingPreferences = async () => ({
 			success: true,
 			microphoneEnabled: true,
@@ -67,6 +73,23 @@ test("recording HUD uses uniform controls and a readable timer", async ({ page }
 	await expect(
 		controls.getByRole("img", { name: /System audio level.*unavailable/ }),
 	).toBeVisible();
+
+	await page.evaluate(() => {
+		for (const detail of [
+			{ source: "system", level: 77 },
+			{ source: "microphone", level: 31 },
+		]) {
+			window.dispatchEvent(new CustomEvent("test-native-level", { detail }));
+		}
+	});
+	await expect(controls.getByRole("meter", { name: "Microphone level" })).toHaveAttribute(
+		"aria-valuenow",
+		"31",
+	);
+	await expect(controls.getByRole("meter", { name: "System audio level" })).toHaveAttribute(
+		"aria-valuenow",
+		"77",
+	);
 
 	const sizes = await controls.getByRole("button").evaluateAll((buttons) =>
 		buttons.map((button) => ({
