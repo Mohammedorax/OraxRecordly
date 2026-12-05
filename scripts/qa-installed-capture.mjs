@@ -17,7 +17,7 @@ try {
   context.on("console", msg=>{ if(msg.type()==="error" || msg.type()==="warning") console.error(msg.text()) });
   const ready=async () => {
     for(let n=0;n<60;n++){
-      for(const page of context.pages()) if(await page.evaluate(()=>Boolean(window.electronAPI)).catch(()=>false)) return page;
+      for(const page of context.pages()) { const type=new URL(page.url()).searchParams.get("windowType"); if ((type==="hud-overlay" || type==="editor") && await page.evaluate(()=>Boolean(window.electronAPI)).catch(()=>false)) return page; }
       await wait(500);
     }
     throw Error("No app window");
@@ -26,7 +26,7 @@ try {
   result.screenPermission=await page.evaluate(()=>window.electronAPI.getScreenRecordingPermissionStatus());
   console.log("Screen permission",result.screenPermission);
   if(process.platform==="darwin" && result.screenPermission.status!=="granted") throw Error("Screen recording requires interactive macOS consent");
-  await page.evaluate(async()=>{await window.electronAPI.setRecordingPreferences({systemAudioEnabled:true,microphoneEnabled: navigator.platform.includes("Linux")});if(navigator.platform.includes("Linux")) await window.electronAPI.setCountdownDelay(0);await window.electronAPI.showRecordingHud()});
+  await page.evaluate(async()=>{await window.electronAPI.setRecordingPreferences({systemAudioEnabled:true,microphoneEnabled: navigator.platform.includes("Linux")});if(navigator.platform.includes("Linux")) await window.electronAPI.setCountdownDelay(0);if(new URL(location.href).searchParams.get("windowType")==="editor") await window.electronAPI.showRecordingHud()});
   // A compositor-free X11 desktop may replace the transparent HUD after its
   // 1.2 s frame probe and 4 s presentation deadline.
   if(process.platform === "linux") await wait(6500);
@@ -126,7 +126,7 @@ try {
       editor=context.pages().find(target=>new URL(target.url()).searchParams.get("windowType")==="editor");
       if(!editor) await wait(500);
     }
-    if(!editor) throw Error("No editor after stopping the real recording");
+    if(!editor) throw Error("No editor after stopping the real recording: "+JSON.stringify(context.pages().map(p=>p.url())));
     await editor.waitForFunction(()=>[...document.querySelectorAll("video")].some(v=>Number.isFinite(v.duration)&&v.duration>290),{},{timeout:60000});
     const session=await editor.evaluate(()=>window.electronAPI.getCurrentRecordingSession());
     result.hideOverlayCursorByDefault=session?.session?.hideOverlayCursorByDefault ?? null;

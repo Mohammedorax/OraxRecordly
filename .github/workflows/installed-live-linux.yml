@@ -79,7 +79,7 @@ jobs:
           name: five-minute-live-recording
           path: capture/
           retention-days: 7
-      - name: Export actual recording with installed editor
+      - name: Export captured recording with installed editor
         run: |
           export QA_LIVE_RECORDING=$(python -c 'import json; print(json.load(open("capture/permission.json"))["recording"])')
           if [[ "${{ matrix.recording }}" == imported ]]; then
