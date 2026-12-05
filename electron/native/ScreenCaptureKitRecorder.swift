@@ -82,6 +82,8 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 	private var finalizationWaiters: [CheckedContinuation<CaptureFinalizationResult, Never>] = []
 	private var inlineAudioInput: AVAssetWriterInput?
 	private var firstInlineAudioSampleTime: CMTime?
+	// The three AAC encoders can apply backpressure independently.
+	private var queuedAudio = [ObjectIdentifier: [CMSampleBuffer]]()
 	private var capturesSystemAudio = false
 	private var capturesMicrophone = false
 	private var writesSystemAudioToSeparateTrack = false
@@ -494,7 +496,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 			guard let systemAudioInput else { return }
 			appendAudioSampleBuffer(sampleBuffer, to: systemAudioInput, of: systemAudioWriter, firstSampleTime: &firstSystemAudioSampleTime, lastPresentationTime: &lastSystemAudioPresentationTime, presentationTime: presentationTime)
 			// Also write system audio to the inline video track
-			if let inlineAudioInput, inlineAudioInput.isReadyForMoreMediaData {
+			if let inlineAudioInput {
 				appendAudioSampleBuffer(sampleBuffer, to: inlineAudioInput, of: assetWriter, firstSampleTime: &firstInlineAudioSampleTime, lastPresentationTime: &lastInlineAudioPresentationTime, presentationTime: presentationTime)
 			}
 			return
@@ -505,7 +507,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 				appendAudioSampleBuffer(sampleBuffer, to: microphoneOnlyInput, of: microphoneOnlyWriter, firstSampleTime: &firstMicrophoneSampleTime, lastPresentationTime: &lastMicrophonePresentationTime, presentationTime: presentationTime)
 			}
 			// Write mic to inline video track only if there's no system audio (avoids double-writing)
-			if !capturesSystemAudio, let inlineAudioInput, inlineAudioInput.isReadyForMoreMediaData {
+			if !capturesSystemAudio, let inlineAudioInput {
 				appendAudioSampleBuffer(sampleBuffer, to: inlineAudioInput, of: assetWriter, firstSampleTime: &firstInlineAudioSampleTime, lastPresentationTime: &lastInlineAudioPresentationTime, presentationTime: presentationTime)
 			}
 			return
@@ -659,11 +661,23 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 		// `endSession`, `markAsFinished` and `finishWriting` all raise when the
 		// writer is no longer in the `.writing` state (a mid-capture failure, for
 		// example a full disk), which would abort the helper the same way.
+		if assetWriter?.status == .writing {
+			videoInput?.markAsFinished()
+		}
+		for (input, writer) in [(inlineAudioInput, assetWriter), (systemAudioInput, systemAudioWriter), (microphoneOnlyInput, microphoneOnlyWriter)] {
+			guard let input, let writer else { continue }
+			let key = ObjectIdentifier(input)
+			let deadline = ProcessInfo.processInfo.systemUptime + 2
+			while queuedAudio[key]?.isEmpty == false && ProcessInfo.processInfo.systemUptime < deadline {
+				guard await waitUntilReady(input, of: writer) else { break }
+				drainQueuedAudio(to: input, of: writer)
+			}
+		}
+		queuedAudio.removeAll()
 		let videoEndTime = max(stopTime, lastVideoPresentationTime + (lastSampleBuffer.map { frameDuration(for: $0) } ?? .zero))
 		let endTime = resolvedCaptureEndTime(videoEndTime: videoEndTime)
 		if let assetWriter, assetWriter.status == .writing {
 			assetWriter.endSession(atSourceTime: endTime)
-			videoInput?.markAsFinished()
 			inlineAudioInput?.markAsFinished()
 			await assetWriter.finishWriting()
 		}
@@ -848,23 +862,34 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 	private func appendAudioSampleBuffer(_ sampleBuffer: CMSampleBuffer, to input: AVAssetWriterInput, of writer: AVAssetWriter?, firstSampleTime: inout CMTime?, lastPresentationTime: inout CMTime, presentationTime: CMTime) {
 		// A writer that failed mid-capture (a full disk, say) raises on every
 		// further append, which would abort the helper and lose the whole file.
-		guard writer?.status == .writing, input.isReadyForMoreMediaData else { return }
+		guard let writer, writer.status == .writing else { return }
 		guard !lastPresentationTime.isValid || CMTimeCompare(presentationTime, lastPresentationTime) > 0 else { return }
 
-		if firstSampleTime == nil {
-			firstSampleTime = presentationTime
-		}
+		// For PCM, a timing entry describes one sample, while sampleBuffer.duration
+		// describes the whole packet. Preserve the sample cadence when rebasing PTS.
+		var timing = CMSampleTimingInfo()
+		guard CMSampleBufferGetSampleTimingInfo(sampleBuffer, at: 0, timingInfoOut: &timing) == noErr else { return }
+		timing.presentationTimeStamp = presentationTime
+		timing.decodeTimeStamp = .invalid
+		guard let retimed = try? CMSampleBuffer(copying: sampleBuffer, withNewTiming: [timing]) else { return }
 
-		// presentationTime is already relative to the video's first frame
-		// (computed by adjustedPresentationTime), so use it directly.
-		let timing = CMSampleTimingInfo(duration: sampleBuffer.duration, presentationTimeStamp: presentationTime, decodeTimeStamp: sampleBuffer.decodeTimeStamp)
-		if let retimedSampleBuffer = try? CMSampleBuffer(copying: sampleBuffer, withNewTiming: [timing]) {
-			let appended = input.append(retimedSampleBuffer)
-			if appended {
-				lastPresentationTime = presentationTime
-				if input === inlineAudioInput {
-					lastInlineAudioDuration = sampleBuffer.duration
-				}
+		let key = ObjectIdentifier(input)
+		drainQueuedAudio(to: input, of: writer)
+		// Bound memory if the disk or encoder stalls for several seconds.
+		guard (queuedAudio[key]?.count ?? 0) < 512 else { return }
+		queuedAudio[key, default: []].append(retimed)
+		if firstSampleTime == nil { firstSampleTime = presentationTime }
+		lastPresentationTime = presentationTime
+		drainQueuedAudio(to: input, of: writer)
+	}
+
+	private func drainQueuedAudio(to input: AVAssetWriterInput, of writer: AVAssetWriter) {
+		let key = ObjectIdentifier(input)
+		while let sample = queuedAudio[key]?.first, writer.status == .writing, input.isReadyForMoreMediaData {
+			guard input.append(sample) else { return }
+			queuedAudio[key]?.removeFirst()
+			if input === inlineAudioInput {
+				lastInlineAudioDuration = sample.duration
 			}
 		}
 	}
