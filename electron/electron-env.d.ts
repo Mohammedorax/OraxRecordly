@@ -611,7 +611,10 @@ interface Window {
 		discardExportedTemp: (tempPath: string) => Promise<{ success: boolean; error?: string }>;
 		getExportDirectory: () => Promise<{ success: boolean; path?: string; error?: string }>;
 		/** Free space on the volume a capture or export will write to. */
-		getAvailableDiskSpace: (targetPath?: string, targetKind?: "export-temp" | "output-file") => Promise<{
+		getAvailableDiskSpace: (
+			targetPath?: string,
+			targetKind?: "export-temp" | "output-file",
+		) => Promise<{
 			success: boolean;
 			path?: string;
 			availableBytes?: number;
@@ -748,7 +751,9 @@ interface Window {
 			canceled?: boolean;
 			error?: string;
 		}>;
-		enhanceSpeechAudio: (input: string) => Promise<{ success: boolean; path?: string; storageFull?: boolean }>;
+		enhanceSpeechAudio: (
+			input: string,
+		) => Promise<{ success: boolean; path?: string; storageFull?: boolean }>;
 		openAudioFilePicker: () => Promise<{ success: boolean; path?: string; canceled?: boolean }>;
 		openWhisperExecutablePicker: () => Promise<{
 			success: boolean;

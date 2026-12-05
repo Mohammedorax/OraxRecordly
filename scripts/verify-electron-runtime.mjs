@@ -10,7 +10,9 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
-const executableName = fs.readFileSync(path.join("node_modules", "electron", "path.txt"), "utf8").trim();
+const executableName = fs
+	.readFileSync(path.join("node_modules", "electron", "path.txt"), "utf8")
+	.trim();
 const executablePath = path.join("node_modules", "electron", "dist", executableName);
 
 if (!fs.existsSync(executablePath)) {

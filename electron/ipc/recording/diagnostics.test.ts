@@ -358,7 +358,9 @@ describe("getCompanionAudioFallbackPaths", () => {
 
 	it("reads a native macOS companion start from the audio track clock", async () => {
 		const micPath = path.join(tempRoot, "recording.mic.m4a");
-		execFileMock.mockImplementation((_file, _args, _options, callback) => callback(null, "0.044000\n", ""));
+		execFileMock.mockImplementation((_file, _args, _options, callback) =>
+			callback(null, "0.044000\n", ""),
+		);
 		const { getCompanionAudioStartDelayMs } = await import("./diagnostics");
 		await expect(getCompanionAudioStartDelayMs(micPath)).resolves.toBe(44);
 	});

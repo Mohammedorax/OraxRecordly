@@ -18,7 +18,7 @@ import {
 	registerOwnedExportPath,
 	releaseOwnedExportPath,
 	replaceOwnedExportPath,
-	useOwnedExportPath,
+	withOwnedExportPath,
 	writeToExportStream,
 } from "../export/exportStream";
 import {
@@ -761,7 +761,7 @@ export function registerExportHandlers() {
 				};
 			}
 			try {
-				const mux = await useOwnedExportPath(videoPath, async () => {
+				const mux = await withOwnedExportPath(videoPath, async () => {
 					const finalized = await muxNativeVideoExportAudio(videoPath, options ?? {});
 					// muxNativeVideoExportAudio removes the intermediate on success, so
 					// transfer ownership to the replacement before letting cleanup run.
@@ -1049,28 +1049,32 @@ export function registerExportHandlers() {
 	 * Recording and exporting both fail only after the disk fills, which costs a
 	 * take or a rendered export. The renderer asks first and refuses early instead.
 	 */
-	ipcMain.handle("get-available-disk-space", async (_event, targetPath?: string, targetKind?: "export-temp" | "output-file") => {
-		try {
-			let directory: string;
-			if (targetKind === "export-temp") {
-				directory = app.getPath("temp");
-			} else if (typeof targetPath === "string" && targetPath.length > 0) {
-				directory = targetKind === "output-file" ? path.dirname(targetPath) : targetPath;
-			} else {
-				directory = await getRecordingsDir();
+	ipcMain.handle(
+		"get-available-disk-space",
+		async (_event, targetPath?: string, targetKind?: "export-temp" | "output-file") => {
+			try {
+				let directory: string;
+				if (targetKind === "export-temp") {
+					directory = app.getPath("temp");
+				} else if (typeof targetPath === "string" && targetPath.length > 0) {
+					directory =
+						targetKind === "output-file" ? path.dirname(targetPath) : targetPath;
+				} else {
+					directory = await getRecordingsDir();
+				}
+				const stats = await fs.statfs(directory);
+				return {
+					success: true,
+					path: directory,
+					availableBytes: stats.bavail * stats.bsize,
+				};
+			} catch (error) {
+				// An unsupported or unreadable volume must not stop the user: the write
+				// itself still reports a real failure.
+				return { success: false, error: String(error) };
 			}
-			const stats = await fs.statfs(directory);
-			return {
-				success: true,
-				path: directory,
-				availableBytes: stats.bavail * stats.bsize,
-			};
-		} catch (error) {
-			// An unsupported or unreadable volume must not stop the user: the write
-			// itself still reports a real failure.
-			return { success: false, error: String(error) };
-		}
-	});
+		},
+	);
 
 	// Resolving the native encoder runs `ffmpeg -encoders` plus probe encodes.
 	// Warming it while the export menu is open keeps that cost off the export.

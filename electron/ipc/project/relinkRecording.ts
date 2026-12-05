@@ -1,8 +1,8 @@
 import path from "node:path";
+import { app, BrowserWindow, dialog, type WebContents } from "electron";
+import { type ClipRegion, getClipSourceEndMs } from "../../../src/components/video-editor/types";
 import { getFfmpegBinaryPath } from "../ffmpeg/binary";
 import { probeNativeVideoMetadata } from "../ffmpeg/metadata";
-import { getClipSourceEndMs, type ClipRegion } from "../../../src/components/video-editor/types";
-import { app, BrowserWindow, dialog, type WebContents } from "electron";
 import { normalizePath, normalizeVideoSourcePath } from "../utils";
 import {
 	hasProjectFileExtension,

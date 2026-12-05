@@ -121,7 +121,8 @@ describe("editor export lifecycle", () => {
 	});
 
 	it("checks the export scratch and destination volumes before encoding", async () => {
-		const diskSpace = vi.fn()
+		const diskSpace = vi
+			.fn()
 			.mockResolvedValueOnce({ success: true, availableBytes: 4 * 1024 ** 3 })
 			.mockResolvedValueOnce({ success: true, availableBytes: 1024 });
 		const { handleExport, playback } = createRunner(diskSpace, "D:/output/movie.mp4");

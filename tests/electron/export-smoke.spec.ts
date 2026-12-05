@@ -70,7 +70,9 @@ test.describe("Electron end-to-end export", () => {
 			// that does rebuild it is a recovery onto the other renderer, where the
 			// preview no longer matches the pipeline that produced the file.
 			expect(run.report.previewKept).toBe(run.report.pipelineModel === "modern");
-			await test.info().attach("verified-mp4", { path: run.outputPath, contentType: "video/mp4" });
+			await test
+				.info()
+				.attach("verified-mp4", { path: run.outputPath, contentType: "video/mp4" });
 		} finally {
 			await run.cleanup();
 		}

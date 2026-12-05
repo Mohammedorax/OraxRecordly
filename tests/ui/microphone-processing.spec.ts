@@ -1,7 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { installDesktopBridge, installDesktopBridgeOverrides } from "./bridge";
 
-test("Linux microphone processing persists independently of microphone permission", async ({ page }) => {
+test("Linux microphone processing persists independently of microphone permission", async ({
+	page,
+}) => {
 	await installDesktopBridge(page, "preview.mp4", "linux");
 	await installDesktopBridgeOverrides(page, () => {
 		window.electronAPI.getRecordingPreferences = async () => ({
@@ -12,7 +14,10 @@ test("Linux microphone processing persists independently of microphone permissio
 		});
 		window.electronAPI.setRecordingPreferences = async (patch) => {
 			if (typeof patch.microphoneVoiceProcessing === "boolean") {
-				localStorage.setItem("test.voiceProcessing", String(patch.microphoneVoiceProcessing));
+				localStorage.setItem(
+					"test.voiceProcessing",
+					String(patch.microphoneVoiceProcessing),
+				);
 			}
 			return { success: true };
 		};

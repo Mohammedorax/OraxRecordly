@@ -1,7 +1,7 @@
 import { type ComponentProps, type Dispatch, type SetStateAction, useMemo } from "react";
 import type { AspectRatio } from "@/utils/aspectRatioUtils";
-import { useSpeechEnhancement } from "../audio/useSpeechEnhancement";
 import { useClipAudioReset } from "../audio/useClipAudioReset";
+import { useSpeechEnhancement } from "../audio/useSpeechEnhancement";
 import type { useAutoCaptionController } from "../captions/useAutoCaptionController";
 import type { useAnnotationRegionCommands } from "../hooks/useAnnotationRegionCommands";
 import type { useAudioRegionCommands } from "../hooks/useAudioRegionCommands";
@@ -71,7 +71,10 @@ export function useEditorSettingsPanelProps(input: Input): ComponentProps<typeof
 		(region) => region.id === timeline.selectedAudioId,
 	);
 
-	const { changeSpeechEnhancement, isEnhancing } = useSpeechEnhancement(selectedAudio, timeline.setAudioRegions);
+	const { changeSpeechEnhancement, isEnhancing } = useSpeechEnhancement(
+		selectedAudio,
+		timeline.setAudioRegions,
+	);
 	const clipAudioReset = useClipAudioReset(timeline);
 
 	// `captionCurrentTimeMs` is only read by the caption editor section. Deriving it from

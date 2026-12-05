@@ -20,10 +20,7 @@ export async function createUntitledProject(
 			await file.close();
 		}
 		for (let suffix = 0; ; suffix++) {
-			const target = path.join(
-				directory,
-				`${name}${suffix ? ` ${suffix}` : ""}.recordly`,
-			);
+			const target = path.join(directory, `${name}${suffix ? ` ${suffix}` : ""}.recordly`);
 			try {
 				const backupExists = await fs.lstat(getProjectBackupPath(target)).then(
 					() => true,

@@ -3,12 +3,7 @@ import { closeSync, openSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import {
-	ensureSampleVideo,
-	repoRoot,
-	resolveElectronBinary,
-	waitForJson,
-} from "./helpers";
+import { ensureSampleVideo, repoRoot, resolveElectronBinary, waitForJson } from "./helpers";
 
 /**
  * One automated export through the shipped application.

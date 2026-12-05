@@ -85,7 +85,7 @@ export async function replaceOwnedExportPath(previous: string, next: string): Pr
 	await releaseOwnedExportPath(previous);
 }
 
-export async function useOwnedExportPath<T>(
+export async function withOwnedExportPath<T>(
 	candidate: string,
 	operation: () => Promise<T>,
 ): Promise<{ result: T } | null> {
@@ -111,7 +111,7 @@ export async function moveOwnedExportPath(
 	move: () => Promise<void>,
 ): Promise<boolean> {
 	const tempPath = normalizeOwnedPath(candidate);
-	const moved = await useOwnedExportPath(tempPath, async () => {
+	const moved = await withOwnedExportPath(tempPath, async () => {
 		await move();
 		await releaseOwnedExportPath(tempPath);
 	});
@@ -125,7 +125,7 @@ export async function discardOwnedExportPath(candidate: string): Promise<boolean
 		await pending.catch(() => undefined);
 		return discardOwnedExportPath(tempPath);
 	}
-	const discarded = await useOwnedExportPath(tempPath, async () => {
+	const discarded = await withOwnedExportPath(tempPath, async () => {
 		await fsp.rm(tempPath, { force: true });
 		await releaseOwnedExportPath(tempPath);
 	});

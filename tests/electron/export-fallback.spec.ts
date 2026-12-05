@@ -79,7 +79,9 @@ test.describe("export renderer fallbacks", () => {
 			expect(run.report.success, JSON.stringify(run.report)).toBe(true);
 			expect(run.report.pipelineModel).toBe("legacy");
 			await expectPlayableExport(run.outputPath);
-			await test.info().attach("verified-mp4", { path: run.outputPath, contentType: "video/mp4" });
+			await test
+				.info()
+				.attach("verified-mp4", { path: run.outputPath, contentType: "video/mp4" });
 		} finally {
 			await run.cleanup();
 		}

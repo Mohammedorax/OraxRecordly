@@ -615,10 +615,16 @@ export function buildNativeStaticLayoutChunks(
 }
 
 export function isNativeCudaCompositorUnavailable(stderr: string): boolean {
-	if (/no space left on device|permission denied|invalid data found when processing input/i.test(stderr)) {
+	if (
+		/no space left on device|permission denied|invalid data found when processing input/i.test(
+			stderr,
+		)
+	) {
 		return false;
 	}
-	return /cuda|nvenc|hwaccel|hardware device|no device available|unrecognized option ['"](?:rc|rc-lookahead|surfaces)['"]/i.test(stderr);
+	return /cuda|nvenc|hwaccel|hardware device|no device available|unrecognized option ['"](?:rc|rc-lookahead|surfaces)['"]/i.test(
+		stderr,
+	);
 }
 
 export function isNativeCudaOutOfMemory(stderr: string): boolean {

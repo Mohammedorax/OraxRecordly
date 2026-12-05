@@ -1352,7 +1352,9 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 		void (async () => {
 			const result = await window.electronAPI.getRecordingAudioLabConfig();
 			if (result.requestedBrowserMicrophoneProfile) {
-				browserMicrophoneProfile.current = normalizeBrowserMicrophoneProfile(result.browserMicrophoneProfile);
+				browserMicrophoneProfile.current = normalizeBrowserMicrophoneProfile(
+					result.browserMicrophoneProfile,
+				);
 				setCanChangeVoiceProcessing(false);
 			}
 			requestedBrowserMicrophoneProfile.current =

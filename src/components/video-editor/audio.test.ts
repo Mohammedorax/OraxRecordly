@@ -208,15 +208,21 @@ describe("Audio region normalization", () => {
 
 		it("keeps the original audio available after saving an enhanced region", () => {
 			const result = normalizeProjectEditor({
-				audioRegions: [{
-					id: "audio-1",
-					startMs: 75, endMs: 950, volume: 0.6,
-					audioPath: "/enhanced/speech.flac",
-					originalAudioPath: "/recordings/voice.wav",
-				}],
+				audioRegions: [
+					{
+						id: "audio-1",
+						startMs: 75,
+						endMs: 950,
+						volume: 0.6,
+						audioPath: "/enhanced/speech.flac",
+						originalAudioPath: "/recordings/voice.wav",
+					},
+				],
 			});
 			expect(result.audioRegions[0]).toMatchObject({
-				startMs: 75, endMs: 950, volume: 0.6,
+				startMs: 75,
+				endMs: 950,
+				volume: 0.6,
 				audioPath: "/enhanced/speech.flac",
 				originalAudioPath: "/recordings/voice.wav",
 			});

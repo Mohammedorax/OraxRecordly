@@ -30,11 +30,13 @@ describe("backendPolicy", () => {
 	it("uses native compositing on Linux only for compatible auto exports", () => {
 		expect(shouldPreferNativeStaticLayoutBeforeBreeze("linux", "auto")).toBe(true);
 		for (const available of [true, false]) {
-			expect(planLightningExportRoutes({
-				backendPreference: "auto",
-				platform: "linux",
-				nativeStaticLayoutAvailable: available,
-			}).selectedRoute).toBe(available ? "native-static-layout" : "webcodecs");
+			expect(
+				planLightningExportRoutes({
+					backendPreference: "auto",
+					platform: "linux",
+					nativeStaticLayoutAvailable: available,
+				}).selectedRoute,
+			).toBe(available ? "native-static-layout" : "webcodecs");
 		}
 	});
 

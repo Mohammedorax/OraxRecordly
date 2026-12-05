@@ -415,7 +415,11 @@ function isLoadableProjectData(projectData: unknown): projectData is Record<stri
 /** Offer recovery only for an unreadable primary or a backup selected in the open dialog. */
 export async function openProjectWithBackupRecovery(
 	filePath: string,
-	confirmRecovery: (projectName: string, selectedBackup: boolean, modified: Date) => Promise<boolean>,
+	confirmRecovery: (
+		projectName: string,
+		selectedBackup: boolean,
+		modified: Date,
+	) => Promise<boolean>,
 	allowExplicitBackup = false,
 ) {
 	const selectedBackup = allowExplicitBackup && /\.bak$/i.test(filePath);
@@ -515,7 +519,9 @@ export async function loadProjectFromPath(projectPath: string) {
 	const projectObj = project as Record<string, unknown>;
 	const editorObj = projectObj?.editor as Record<string, unknown> | undefined;
 	const audioTracks = editorObj?.audioTracks as { sourcePath?: unknown }[] | undefined;
-	const audioRegions = editorObj?.audioRegions as { audioPath?: unknown; originalAudioPath?: unknown }[] | undefined;
+	const audioRegions = editorObj?.audioRegions as
+		| { audioPath?: unknown; originalAudioPath?: unknown }[]
+		| undefined;
 	const approvedProjectPaths: Array<string | null | undefined> = [mediaSources.videoPath];
 	if (Array.isArray(audioTracks)) {
 		for (const track of audioTracks) {

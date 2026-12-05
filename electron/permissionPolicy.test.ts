@@ -86,7 +86,11 @@ describe("shouldGrantMediaPermission", () => {
 
 	it("grants media to the opaque fallback only from the trusted HUD main frame", () => {
 		const url = `${FILE_HUD_URL}&hudBackground=opaque`;
-		const request = makeRequest({ currentDocumentUrl: url, requestingUrl: url, securityOrigins: ["file://"] });
+		const request = makeRequest({
+			currentDocumentUrl: url,
+			requestingUrl: url,
+			securityOrigins: ["file://"],
+		});
 		expect(shouldGrantMediaPermission(request, TRUSTED_DOCUMENT_BASE_URLS)).toBe(true);
 		for (const change of [
 			{ isMainFrame: false },
@@ -94,7 +98,9 @@ describe("shouldGrantMediaPermission", () => {
 			{ securityOrigins: ["https://example.com"] },
 			{ requestingUrl: FILE_HUD_URL },
 		]) {
-			expect(shouldGrantMediaPermission({ ...request, ...change }, TRUSTED_DOCUMENT_BASE_URLS)).toBe(false);
+			expect(
+				shouldGrantMediaPermission({ ...request, ...change }, TRUSTED_DOCUMENT_BASE_URLS),
+			).toBe(false);
 		}
 	});
 

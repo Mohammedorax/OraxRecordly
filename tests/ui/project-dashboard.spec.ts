@@ -292,9 +292,7 @@ test("cards rename inline and preserve folder chips", async ({ page }) => {
 	);
 });
 
-test("dashboard supports creation sort and independent folders", async ({
-	page,
-}) => {
+test("dashboard supports creation sort and independent folders", async ({ page }) => {
 	await installDesktopBridge(page);
 	await page.addInitScript(() => {
 		localStorage.setItem(

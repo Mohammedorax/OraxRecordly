@@ -8,7 +8,10 @@ import { type DiskSpaceVerdict, evaluateDiskSpace } from "./diskSpace";
  * or a failed call all come back as `"ok"`, because refusing to record on a
  * failed measurement would be worse than the failure it guards against.
  */
-export async function checkCaptureDiskSpace(targetPath?: string, targetKind?: "export-temp" | "output-file"): Promise<{
+export async function checkCaptureDiskSpace(
+	targetPath?: string,
+	targetKind?: "export-temp" | "output-file",
+): Promise<{
 	verdict: DiskSpaceVerdict;
 	availableBytes: number | null;
 }> {

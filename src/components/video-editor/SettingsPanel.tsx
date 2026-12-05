@@ -2821,8 +2821,14 @@ export function SettingsPanel({
 						<span>{tSettings("audio.enhanceSpeech", "Enhance speech")}</span>
 						<span role="status" className="text-muted-foreground">
 							{selectedAudioEnhancing
-								? tSettings("audio.enhancingSpeech", "Processing audio on this device…")
-								: tSettings("audio.speechHint", "Reduce background noise and smooth voice levels. Turn off to hear the original.")}
+								? tSettings(
+										"audio.enhancingSpeech",
+										"Processing audio on this device…",
+									)
+								: tSettings(
+										"audio.speechHint",
+										"Reduce background noise and smooth voice levels. Turn off to hear the original.",
+									)}
 						</span>
 					</span>
 					<Switch

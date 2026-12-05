@@ -211,7 +211,11 @@ function LaunchWindowContent() {
 			)}
 
 			<MicPopover
-				voiceProcessing={platform === "linux" && canChangeVoiceProcessing ? microphoneVoiceProcessing : undefined}
+				voiceProcessing={
+					platform === "linux" && canChangeVoiceProcessing
+						? microphoneVoiceProcessing
+						: undefined
+				}
 				onChangeVoiceProcessing={setMicrophoneVoiceProcessing}
 				disabled={recording}
 				systemAudioEnabled={systemAudioEnabled}
