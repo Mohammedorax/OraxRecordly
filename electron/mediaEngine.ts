@@ -29,3 +29,17 @@ export function startExportHelper(
 		stdio: ["ignore", "pipe", "pipe"],
 	});
 }
+
+export function startQuietExportHelper(executable: string, args: string[]) {
+	return spawn(executable, args, {
+		...HIDDEN_WINDOW_OPTIONS,
+		stdio: ["ignore", "ignore", "pipe"],
+	});
+}
+
+export function startRawFrameEncoder(executable: string, args: string[]) {
+	return spawn(executable, args, {
+		...HIDDEN_WINDOW_OPTIONS,
+		stdio: ["pipe", "ignore", "pipe"],
+	});
+}

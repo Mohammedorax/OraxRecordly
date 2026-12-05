@@ -1,4 +1,4 @@
-import { startExportHelper } from "../../mediaEngine";
+import { startExportHelper, startQuietExportHelper, startRawFrameEncoder } from "../../mediaEngine";
 import { type NativeVideoMetadataProbe, probeNativeVideoMetadata } from "../ffmpeg/metadata";
 import { isOwnedExportPath } from "./exportStream";
 
@@ -10,8 +10,8 @@ export {
 	probeNativeVideoMetadata,
 } from "../ffmpeg/metadata";
 
-import type { ChildProcessByStdio } from "node:child_process";
-import { execFile, spawn } from "node:child_process";
+import type { ChildProcess, ChildProcessByStdio } from "node:child_process";
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -344,7 +344,7 @@ export interface NativeStaticLayoutExportMetrics extends NativeVideoAudioMuxMetr
 
 export interface NativeStaticLayoutExportSession {
 	terminating: boolean;
-	currentProcess: ReturnType<typeof spawn> | null;
+	currentProcess: ChildProcess | null;
 }
 
 export function cleanupNativeVideoExportSessions() {
@@ -1125,10 +1125,7 @@ async function runFfmpegWithMetrics(
 }> {
 	const startedAt = getNowMs();
 	return await new Promise((resolve) => {
-		const child = spawn(ffmpegPath, args, {
-			...HIDDEN_WINDOW_OPTIONS,
-			stdio: ["ignore", "ignore", "pipe"],
-		});
+		const child = startQuietExportHelper(ffmpegPath, args);
 		if (session) {
 			session.currentProcess = child;
 			if (session.terminating) {
@@ -1272,10 +1269,7 @@ async function runFfmpegAudioMux(
 		onProgress,
 	);
 	await new Promise<void>((resolve, reject) => {
-		const child = spawn(ffmpegPath, args, {
-			...HIDDEN_WINDOW_OPTIONS,
-			stdio: ["ignore", "ignore", "pipe"],
-		});
+		const child = startQuietExportHelper(ffmpegPath, args);
 		if (session) {
 			session.currentProcess = child;
 			if (session.terminating) {
@@ -2724,11 +2718,7 @@ async function runExperimentalNvidiaCudaStaticLayoutExport(
 		stderr: string;
 		summary: NvidiaCudaExportSummary;
 	}>((resolve, reject) => {
-		const child = spawn(nodeCommand.command, args, {
-			env,
-			stdio: ["ignore", "pipe", "pipe"],
-			windowsHide: true,
-		});
+		const child = startExportHelper(nodeCommand.command, args, { env });
 		const childPriorityApplied = setNativeStaticLayoutExportProcessPriority(
 			child.pid,
 			"NVIDIA CUDA export wrapper",
@@ -3802,10 +3792,7 @@ export async function probeNativeVideoEncoder(
 	);
 
 	return new Promise<boolean>((resolve) => {
-		const process = spawn(ffmpegPath, args, {
-			...HIDDEN_WINDOW_OPTIONS,
-			stdio: ["pipe", "ignore", "pipe"],
-		});
+		const process = startRawFrameEncoder(ffmpegPath, args);
 		let stderrOutput = "";
 		const timeout = setTimeout(() => {
 			try {

@@ -1,5 +1,5 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -1763,11 +1763,7 @@ export function registerRecordingHandlers(
 
 			setFfmpegCaptureOutputBuffer("");
 			setFfmpegCaptureTargetPath(outputPath);
-			const ffProc = spawn(ffmpegPath, args, {
-				...HIDDEN_WINDOW_OPTIONS,
-				cwd: recordingsDir,
-				stdio: ["pipe", "pipe", "pipe"],
-			});
+			const ffProc = startRecordingHelper(ffmpegPath, args, { cwd: recordingsDir });
 			setFfmpegCaptureProcess(ffProc);
 
 			ffProc.stdout.on("data", (chunk: Buffer) => {
