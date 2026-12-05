@@ -24,7 +24,7 @@ jobs:
         with:
           name: installer-${{ runner.os }}
           path: release
-          run-id: 47529881133
+          run-id: 47532345382
           github-token: ${{ github.token }}
       - name: Package and install Windows
         if: runner.os == 'Windows'
@@ -58,6 +58,14 @@ jobs:
           echo "INSTALLED_APP=$bundle/MacOS/$exe" >> "$GITHUB_ENV"
       - if: runner.os == 'Linux'
         run: sudo apt-get install -y pulseaudio ffmpeg
+      - name: Inspect Windows test audio devices
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Start-Service AudioEndpointBuilder
+          Start-Service Audiosrv
+          Get-PnpDevice -Class AudioEndpoint -PresentOnly -ErrorAction SilentlyContinue | Format-Table Status,FriendlyName
+          exit 0
       - name: Record through installed HUD
         shell: bash
         run: |
@@ -71,6 +79,18 @@ jobs:
             paplay "$RUNNER_TEMP/tone.wav" &
             xvfb-run -a -s "-screen 0 1920x1080x24" node scripts/qa-installed-capture.mjs
           else
+            python - <<'PY'
+          import wave, math, struct, os
+          with wave.open(os.path.join(os.environ["RUNNER_TEMP"],"tone.wav"),"wb") as wav:
+              wav.setparams((1,2,16000,0,"NONE",""))
+              samples=b"".join(struct.pack("<h",int(5000*math.sin(2*math.pi*660*i/16000))) for i in range(16000))
+              wav.writeframes(samples*90)
+          PY
+            if [[ "$RUNNER_OS" == macOS ]]; then
+              afplay "$RUNNER_TEMP/tone.wav" &
+            else
+              pwsh -NoProfile -Command 'try { (New-Object Media.SoundPlayer (Join-Path $env:RUNNER_TEMP tone.wav)).PlaySync() } catch { Write-Warning $_ }' &
+            fi
             node scripts/qa-installed-capture.mjs
           fi
       - uses: actions/upload-artifact@v4

@@ -21,6 +21,7 @@ try {
   };
   const page=await ready();
   result.screenPermission=await page.evaluate(()=>window.electronAPI.getScreenRecordingPermissionStatus());
+  console.log("Screen permission",result.screenPermission);
   if(process.platform==="darwin" && result.screenPermission.status!=="granted") throw Error("Screen recording requires interactive macOS consent");
   await page.evaluate(async()=>{await window.electronAPI.setRecordingPreferences({systemAudioEnabled:true,microphoneEnabled: navigator.platform.includes("Linux")});await window.electronAPI.showRecordingHud()});
   let hud;
@@ -37,7 +38,7 @@ try {
   const sources=await hud.evaluate(()=>window.electronAPI.getSources({types:["screen"],thumbnailSize:{width:0,height:0}}));
   if(!sources.length) throw Error("No capturable display");
   await hud.evaluate(source=>window.electronAPI.selectSource(source),sources[0]);
-  if(process.platform==="win32") {
+  if(process.platform==="win32" || process.platform==="darwin") {
     const started=await hud.evaluate(source=>window.electronAPI.startNativeScreenRecording(source,{capturesSystemAudio:true,capturesMicrophone:false}),sources[0]);
     console.log("Native recorder start",started);
     if(!started?.success) throw Error(JSON.stringify(started));
@@ -76,6 +77,9 @@ try {
 } finally {
   await fs.mkdir("capture",{recursive:true});
   await fs.writeFile("capture/permission.json",JSON.stringify(result,null,2));
-  await browser?.close().catch(()=>{});
   app.kill();
+  await Promise.race([new Promise(resolve=>app.once("exit",resolve)), wait(2000)]);
+  if(app.exitCode===null && app.signalCode===null) app.kill("SIGKILL");
+  await Promise.race([browser?.close().catch(()=>{}),wait(2000)]);
+
 }
