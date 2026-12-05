@@ -571,6 +571,7 @@ export function parseNativeVideoStreamStatsProbeOutput(
 			duration?: unknown;
 			nb_frames?: unknown;
 			nb_read_frames?: unknown;
+			nb_read_packets?: unknown;
 			avg_frame_rate?: unknown;
 			r_frame_rate?: unknown;
 		}>;
@@ -584,6 +585,7 @@ export function parseNativeVideoStreamStatsProbeOutput(
 		durationSec: parseOptionalPositiveNumber(stream.duration),
 		frameCount:
 			parseOptionalPositiveInteger(stream.nb_read_frames) ??
+			parseOptionalPositiveInteger(stream.nb_read_packets) ??
 			parseOptionalPositiveInteger(stream.nb_frames),
 		frameRate:
 			parseRationalFrameRate(stream.avg_frame_rate) ??
@@ -965,9 +967,12 @@ export async function probeNativeVideoStreamStats(
 			"error",
 			"-select_streams",
 			"v:0",
-			"-count_frames",
+			// The helpers write one video sample per MP4 packet. Scanning packets
+			// verifies the completed container without decoding an hour of video
+			// inside the export watchdog.
+			"-count_packets",
 			"-show_entries",
-			"stream=duration,nb_frames,nb_read_frames,avg_frame_rate,r_frame_rate",
+			"stream=duration,nb_frames,nb_read_packets,avg_frame_rate,r_frame_rate",
 			"-of",
 			"json",
 			inputPath,

@@ -1037,7 +1037,7 @@ describe("parseNativeVideoStreamStatsProbeOutput", () => {
 					streams: [
 						{
 							duration: "44.999000",
-							nb_read_frames: "1349",
+							nb_read_packets: "1349",
 							avg_frame_rate: "30000/1001",
 						},
 					],
