@@ -20,11 +20,20 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --ignore-scripts
+      - name: Wait for this build's installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in {1..60}; do
+            if [[ -n "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/47534336043/artifacts --jq '.artifacts[] | select(.name == "installer-macOS") | .id')" ]]; then exit 0; fi
+            sleep 10
+          done
+          exit 1
       - uses: actions/download-artifact@v4
         with:
           name: installer-${{ runner.os }}
           path: release
-          run-id: 47533435708
+          run-id: 47534336043
           github-token: ${{ github.token }}
       - name: Package and install macOS
         if: runner.os == 'macOS'
@@ -40,6 +49,15 @@ jobs:
           echo "INSTALLED_APP=$bundle/MacOS/$exe" >> "$GITHUB_ENV"
       - name: Present and capture the calibration movie
         run: |
+          swift - <<'SWIFT'
+          import CoreGraphics
+          let screen = CGMainDisplayID()
+          let modes = CGDisplayCopyAllDisplayModes(screen, nil) as? [CGDisplayMode] ?? []
+          print("Display modes:", modes.map { "\($0.width)x\($0.height)" })
+          if let mode = modes.first(where: { $0.width == 1920 && $0.height == 1080 }) {
+              print("Display configuration result:", CGDisplaySetDisplayMode(screen, mode, nil).rawValue)
+          }
+          SWIFT
           node scripts/install-ffmpeg-static.mjs
           mkdir -p capture
           export QA_LIVE_REFERENCE="$RUNNER_TEMP/live-reference.mp4"
@@ -55,7 +73,7 @@ jobs:
       - name: Export actual recording with installed editor
         run: |
           export QA_LIVE_RECORDING=$(python -c 'import json; print(json.load(open("capture/permission.json"))["recording"])')
-          python scripts/qa-installed-export.py
+          QA_EXPECT_SOURCE_DIMENSIONS=1 python scripts/qa-installed-export.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

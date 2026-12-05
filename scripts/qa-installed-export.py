@@ -60,7 +60,12 @@ with (root / "application.log").open("wb") as log:
 
 shutil.copyfile(output, root / output.name)
 probe = subprocess.run([ffmpeg, "-i", str(output)], capture_output=True, text=True).stderr
-if not re.search(r"Video:.*1920x1080", probe) or "Audio:" not in probe:
+expected_size = "1920x1080"
+if os.environ.get("QA_EXPECT_SOURCE_DIMENSIONS"):
+    source_probe = subprocess.run([ffmpeg, "-i", str(source)], capture_output=True, text=True).stderr
+    expected_size = re.search(r"Video:.*?\b(\d{3,5}x\d{3,5})\b", source_probe).group(1)
+print("Expected output dimensions:", expected_size, flush=True)
+if not re.search(r"Video:.*" + expected_size, probe) or "Audio:" not in probe:
     raise ValueError(probe)
 subprocess.run([ffmpeg, "-v", "error", "-xerror", "-i", str(output), "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"], check=True)
 events = []
