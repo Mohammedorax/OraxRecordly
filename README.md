@@ -8,6 +8,10 @@
 
 مسجّل شاشة ومحرّر مفتوح المصدر لصناعة فيديوهات العرض والشرح، مع لقطات شاشة ومحرّر صور مدمج.
 
+**[تحميل OraxRecordly لويندوز وmacOS ولينكس](https://github.com/Mohammedorax/OraxRecordly/releases/latest)** · [الموقع الرسمي](https://mohammedorax.github.io/OraxRecordly_WEB/)
+
+![واجهة تطبيق OraxRecordly](https://mohammedorax.github.io/OraxRecordly_WEB/images/app/app-01.webp)
+
 ---
 
 ## نسبة العمل إلى المشروع الأصلي
