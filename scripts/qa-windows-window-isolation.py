@@ -29,18 +29,12 @@ with tempfile.TemporaryDirectory() as directory:
     user32.GetWindowThreadProcessId(wintypes.HWND(handle), ctypes.byref(owner))
     if not handle or owner.value != os.getpid():
         raise RuntimeError("Could not identify the calibration window")
-    cover = tk.Toplevel(window)
-    cover.overrideredirect(True)
-    cover.geometry(window.geometry())
-    cover.configure(bg="#00ff00")
-    cover.attributes("-topmost", True)
-    cover.lift()
-    cover.update()
     opts = dict(windowHandle=handle, captureSystemAudio=False, captureMic=False, fps=24, outputPath=str(output))
     proc = subprocess.Popen([str(helper), json.dumps(opts)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     ready = threading.Event()
     def read_output():
         for line in proc.stdout:
+            print(line.decode(errors="replace").rstrip(), flush=True)
             if b"Recording started" in line:
                 ready.set()
     thread = threading.Thread(target=read_output, daemon=True)
@@ -52,7 +46,14 @@ with tempfile.TemporaryDirectory() as directory:
             if time.monotonic() > deadline or proc.poll() is not None:
                 raise RuntimeError("Window capture did not start")
             time.sleep(.02)
-        until = time.monotonic() + 2
+        cover = tk.Toplevel(window)
+        cover.overrideredirect(True)
+        cover.geometry(window.geometry())
+        cover.configure(bg="#00ff00")
+        cover.attributes("-topmost", True)
+        cover.lift()
+        cover.update()
+        until = time.monotonic() + 4
         while time.monotonic() < until:
             window.update()
             time.sleep(.03)
@@ -70,7 +71,7 @@ with tempfile.TemporaryDirectory() as directory:
         window.destroy()
     if proc.returncode:
         raise RuntimeError(f"Window capture exited with status {proc.returncode}")
-    pixel = subprocess.check_output([str(ffmpeg), "-v", "error", "-ss", "1", "-i", str(output),
+    pixel = subprocess.check_output([str(ffmpeg), "-v", "error", "-ss", "2", "-i", str(output),
         "-an", "-vf", "crop=20:20:(iw-20)/2:(ih-20)/2,scale=1:1,format=rgb24", "-frames:v", "1", "-f", "rawvideo", "-"])
     if len(pixel) != 3 or pixel[0] < 180 or pixel[1] > 60 or pixel[2] > 60:
         raise AssertionError(f"Selected red window was not isolated, center RGB {list(pixel)}")
