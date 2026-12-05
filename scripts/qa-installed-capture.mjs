@@ -25,15 +25,15 @@ try {
   await page.evaluate(async()=>{await window.electronAPI.setRecordingPreferences({systemAudioEnabled:true,microphoneEnabled: navigator.platform.includes("Linux")});await window.electronAPI.showRecordingHud()});
   let hud;
   for(let n=0;n<60&&!hud;n++) {
-    for(const p of context.pages()) if(await p.locator('button[title="Record"],button[title*="source" i]').count().catch(()=>0)) { hud=p;break; }
+    for(const p of context.pages()) if(await p.getByRole('button', {name:/^(Record|تسجيل|اختر مصدراً للتسجيل|Choose.*source.*record)/i}).count().catch(()=>0)) { hud=p;break; }
     if(!hud) await wait(500);
   }
-  if(!hud) throw Error("Recording controls unavailable");
+  if(!hud) throw Error("Recording controls unavailable: "+JSON.stringify(await Promise.all(context.pages().map(async p=>[p.url(),await p.locator("body").innerText().catch(()=>"")]))));
   const sources=await hud.evaluate(()=>window.electronAPI.getSources({types:["screen"],thumbnailSize:{width:0,height:0}}));
   if(!sources.length) throw Error("No capturable display");
   await hud.evaluate(source=>window.electronAPI.selectSource(source),sources[0]);
-  await hud.locator('button[title="Record"]').click({timeout:20000});
-  const stop=hud.getByRole("button",{name:"Stop",exact:true});
+  await hud.getByRole('button',{name:/^(Record|تسجيل)$/i}).click({timeout:20000});
+  const stop=hud.getByRole("button",{name:/^(Stop|إيقاف)$/i});
   await stop.waitFor({timeout:30000});
   await wait(15000);
   await stop.click();
