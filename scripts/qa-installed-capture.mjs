@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "playwright";
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-const app = spawn(process.env.INSTALLED_APP, ["--remote-debugging-port=19873", "--remote-debugging-address=127.0.0.1"], { stdio:"inherit" });
+const app = spawn(process.env.INSTALLED_APP, [...(process.env.QA_SOFTWARE_GPU ? ["--disable-gpu"] : []), "--remote-debugging-port=19873", "--remote-debugging-address=127.0.0.1"], { stdio:"inherit" });
 let browser;
 const result = {};
 try {

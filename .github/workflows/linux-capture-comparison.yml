@@ -1,0 +1,58 @@
+name: Linux installed capture comparison
+on:
+  push:
+    branches: [codex/export-platform-qa]
+    paths: ['.github/workflows/linux-capture-comparison.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: previous, package: 47532345382, software: '' }
+          - { label: current, package: 47535264888, software: '' }
+          - { label: current-software, package: 47535264888, software: '1' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer-Linux
+          path: release
+          run-id: ${{ matrix.package }}
+          github-token: ${{ github.token }}
+      - name: Inspect capture startup and grants
+        env:
+          QA_SOFTWARE_GPU: ${{ matrix.software }}
+        run: |
+          sudo apt-get install -y ./release/*.deb pulseaudio ffmpeg openbox xcompmgr
+          pkg=$(dpkg-deb -f release/*.deb Package)
+          export INSTALLED_APP=$(dpkg -L "$pkg" | grep -Ei '^/opt/[^/]+/recordly$' | head -1)
+          test -x "$INSTALLED_APP"
+          pulseaudio --exit-idle-time=-1 --start
+          pactl load-module module-null-sink sink_name=qa
+          pactl set-default-sink qa
+          pactl set-default-source qa.monitor
+          pactl list short sources
+          df -h / /tmp
+          mkdir -p capture
+          ffmpeg -loglevel error -re -f lavfi -i 'sine=frequency=880' -f pulse default &
+          xvfb-run -a -s "-screen 0 1920x1080x24" bash -c '
+            openbox >/tmp/qa-openbox.log 2>&1 &
+            xcompmgr -a >/tmp/qa-xcompmgr.log 2>&1 &
+            sleep 2
+            node scripts/qa-installed-capture.mjs
+          ' 2>&1 | tee capture/app.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-${{ matrix.label }}
+          path: capture/
+          retention-days: 7
