@@ -12,7 +12,7 @@ let window = CalibrationWindow(contentRect: frame, styleMask: [.titled, .fullSiz
 window.title = "Recordly calibration movie"
 window.titlebarAppearsTransparent = true
 window.setFrame(frame, display: true)
-window.level = .floating
+window.level = .normal
 let player = AVPlayer(url: URL(fileURLWithPath: CommandLine.arguments[1]))
 let layer = AVPlayerLayer(player: player)
 layer.videoGravity = .resizeAspect

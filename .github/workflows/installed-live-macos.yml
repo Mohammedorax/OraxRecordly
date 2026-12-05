@@ -61,7 +61,7 @@ jobs:
           node scripts/install-ffmpeg-static.mjs
           node_modules/ffmpeg-static/ffmpeg -v error -ss 5 -i "$RUNNER_TEMP"/isolation/capture/*.mp4 -frames:v 1 -vf 'crop=32:32,scale=1:1' -pix_fmt rgb24 -f rawvideo "$RUNNER_TEMP/isolation/pixel"
           python -c 'from pathlib import Path; import os; r,g,b=(Path(os.environ["RUNNER_TEMP"])/"isolation/pixel").read_bytes(); print(r,g,b); assert r>180 and g<60 and b<60'
-      - name: Present and capture the calibration movie
+      - name: Present and capture the selectable calibration window
         run: |
           node scripts/install-ffmpeg-static.mjs
           mkdir -p capture
