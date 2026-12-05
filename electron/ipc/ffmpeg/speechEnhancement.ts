@@ -25,8 +25,33 @@ export const SPEECH_FILTER = [
 let queue: Promise<void> = Promise.resolve();
 const pending = new Map<string, Promise<string>>();
 
+// A timed-out or crashed export can leave its uniquely named partial file behind.
+const MAX_RENDER_TIME_MS = 2 * 60 * 60 * 1000;
+const PARTIAL_RETENTION_MS = 24 * 60 * 60 * 1000;
+let lastSweep = 0;
+
+async function removeStaleSpeechPartials(directory: string) {
+	const now = Date.now();
+	if (now - lastSweep < 60 * 60 * 1000) return;
+	lastSweep = now;
+	try {
+		for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+			if (!entry.isFile() || !/^[a-f0-9-]{36}\.part\.flac$/i.test(entry.name)) continue;
+			const partial = path.join(directory, entry.name);
+			const stat = await fs.lstat(partial).catch(() => null);
+			if (stat?.isFile() && now - stat.mtimeMs > PARTIAL_RETENTION_MS) {
+				await fs.rm(partial, { force: true }).catch(() => undefined);
+			}
+		}
+	} catch (error) {
+		console.warn("Could not sweep partial speech enhancement files:", error);
+	}
+}
+
 async function renderSpeechCopy(source: string, output: string) {
-	await fs.mkdir(path.dirname(output), { recursive: true });
+	const directory = path.dirname(output);
+	await fs.mkdir(directory, { recursive: true });
+	await removeStaleSpeechPartials(directory);
 	const temporary = path.join(path.dirname(output), `${randomUUID()}.part.flac`);
 	try {
 		const cached = await fs.stat(output).catch(() => null);
@@ -58,7 +83,7 @@ async function renderSpeechCopy(source: string, output: string) {
 					"1",
 					temporary,
 				],
-				{ windowsHide: true, timeout: 2 * 60 * 60 * 1000 },
+				{ windowsHide: true, timeout: MAX_RENDER_TIME_MS },
 			);
 			await fs.rename(temporary, output);
 		}

@@ -457,6 +457,7 @@ interface SettingsPanelProps {
 	selectedAudioId?: string | null;
 	selectedAudioVolume?: number | null;
 	selectedAudioEnhanced?: boolean;
+	onAudioRelink?: () => void;
 	selectedAudioEnhancing?: boolean;
 	onAudioEnhancementChange?: (enabled: boolean) => void;
 	selectedAudioNormalize?: boolean | null;
@@ -910,6 +911,7 @@ export function SettingsPanel({
 	selectedAudioId,
 	selectedAudioVolume,
 	selectedAudioEnhanced,
+	onAudioRelink,
 	selectedAudioEnhancing,
 	onAudioEnhancementChange,
 	selectedAudioNormalize,
@@ -2797,6 +2799,14 @@ export function SettingsPanel({
 						{t("common.actions.reset", "Reset")}
 					</Button>
 				</div>
+				<Button
+					variant="outline"
+					size="sm"
+					disabled={selectedAudioEnhancing}
+					onClick={onAudioRelink}
+				>
+					{tSettings("audio.relink", "Relink audio file")}
+				</Button>
 				<SliderControl
 					label={tSettings("audio.volume", "Volume")}
 					value={selectedAudioVolume ?? 1}

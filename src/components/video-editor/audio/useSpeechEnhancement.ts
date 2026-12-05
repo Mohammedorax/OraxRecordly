@@ -8,6 +8,7 @@ import {
 } from "react";
 import { toast } from "@/components/ui/toast";
 import { useScopedT } from "@/contexts/I18nContext";
+import { probeAudioDurationMs } from "../timeline/hooks/actions/useTimelineAudioActions";
 import type { AudioRegion } from "../types";
 
 export function useSpeechEnhancement(
@@ -94,5 +95,61 @@ export function useSpeechEnhancement(
 		[finish, selected, setRegions, t],
 	);
 
-	return { changeSpeechEnhancement, isEnhancing: selected ? pendingIds.has(selected.id) : false };
+	const relinkAudio = useCallback(async () => {
+		if (!selected || requests.current.has(selected.id)) return;
+		const { id, audioPath } = selected;
+		const token = Symbol();
+		requests.current.set(id, token);
+		setPendingIds((old) => new Set(old).add(id));
+		try {
+			const result = await window.electronAPI.openAudioFilePicker();
+			if (!result.success || !result.path) return;
+			const replacement = result.path;
+			const duration = await probeAudioDurationMs(replacement);
+			if (requests.current.get(id) !== token) return;
+			const requiredDuration =
+				(selected.sourceStartMs ?? 0) + selected.endMs - selected.startMs;
+			if (!Number.isFinite(duration) || duration < requiredDuration) {
+				toast.error(
+					t(
+						"audio.invalidReplacement",
+						"Choose a readable audio file long enough to cover this edit.",
+					),
+				);
+				return;
+			}
+			setRegions((regions) =>
+				regions.map((region) => {
+					const required = (region.sourceStartMs ?? 0) + region.endMs - region.startMs;
+					return region.id === id &&
+						region.audioPath === audioPath &&
+						required <= duration
+						? {
+								...region,
+								audioPath: replacement,
+								originalAudioPath: undefined,
+								sourceDurationMs: duration,
+							}
+						: region;
+				}),
+			);
+		} catch {
+			if (requests.current.get(id) === token) {
+				toast.error(
+					t(
+						"audio.invalidReplacement",
+						"Choose a readable audio file long enough to cover this edit.",
+					),
+				);
+			}
+		} finally {
+			if (requests.current.get(id) === token) finish(id);
+		}
+	}, [selected, finish, setRegions, t]);
+
+	return {
+		changeSpeechEnhancement,
+		relinkAudio,
+		isEnhancing: selected ? pendingIds.has(selected.id) : false,
+	};
 }

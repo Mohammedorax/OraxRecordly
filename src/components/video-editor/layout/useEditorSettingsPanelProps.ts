@@ -71,7 +71,7 @@ export function useEditorSettingsPanelProps(input: Input): ComponentProps<typeof
 		(region) => region.id === timeline.selectedAudioId,
 	);
 
-	const { changeSpeechEnhancement, isEnhancing } = useSpeechEnhancement(
+	const { changeSpeechEnhancement, isEnhancing, relinkAudio } = useSpeechEnhancement(
 		selectedAudio,
 		timeline.setAudioRegions,
 	);
@@ -131,6 +131,7 @@ export function useEditorSettingsPanelProps(input: Input): ComponentProps<typeof
 			selectedAudioEnhanced: Boolean(selectedAudio?.originalAudioPath),
 			selectedAudioEnhancing: isEnhancing,
 			onAudioEnhancementChange: changeSpeechEnhancement,
+			onAudioRelink: relinkAudio,
 			onAudioNormalizeChange: audioCommands.handleAudioNormalizeChange,
 			onAudioDelete: audioCommands.handleAudioDelete,
 			shadowIntensity: appearance.shadowIntensity,
@@ -362,6 +363,7 @@ export function useEditorSettingsPanelProps(input: Input): ComponentProps<typeof
 			audioCommands.handleAudioVolumeChange,
 			audioCommands.handleAudioNormalizeChange,
 			changeSpeechEnhancement,
+			relinkAudio,
 			isEnhancing,
 			audioCommands.handleAudioDelete,
 			captionCommands.handleClearAutoCaptions,

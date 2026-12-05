@@ -159,7 +159,7 @@ test("clip deletion and undo ripple connected annotations and imported audio tog
 });
 
 test("split and trim imported audio independently from the picture", async ({ page }) => {
-	await page.route("**/tests/ui/fixtures/audio-cut.m4a", (route) =>
+	await page.route(/\/tests\/ui\/fixtures\/(audio-cut|replacement)\.m4a$/, (route) =>
 		route.fulfill({ path: "tests/ui/fixtures/audio-cut.m4a", contentType: "audio/mp4" }),
 	);
 	await page.evaluate(() => {
@@ -186,6 +186,23 @@ test("split and trim imported audio independently from the picture", async ({ pa
 	await expect.poll(async () => (await spanFor(right)).start).toBeGreaterThan(initial.start + 20);
 	await expect(right).toHaveAttribute("data-end-ms", "6000");
 	await right.click({ position: { x: 25, y: 15 } });
+	const trimmed = await spanFor(right);
+	await page.evaluate(() => {
+		window.electronAPI.openAudioFilePicker = async () => ({
+			success: true,
+			path: `${location.origin}/tests/ui/fixtures/replacement.m4a`,
+		});
+	});
+	const replacementLoaded = page.waitForResponse(
+		(response) => response.url().endsWith("/replacement.m4a") && response.ok(),
+	);
+	await page.getByRole("button", { name: "Relink audio file", exact: true }).click();
+	await replacementLoaded;
+	await expect(
+		page.getByRole("button", { name: "Relink audio file", exact: true }),
+	).toBeEnabled();
+	expect(await spanFor(right)).toEqual(trimmed);
+
 	await page.getByRole("button", { name: "Delete Audio", exact: true }).click();
 	await expect(audio).toHaveCount(1);
 	await expect(clip).toHaveCount(1);

@@ -51,6 +51,19 @@ describe.skipIf(!ffmpeg || !existsSync(ffmpeg))("offline speech enhancement", ()
 			source,
 		]);
 		const original = await fs.readFile(source);
+		const cache = path.join(directory, "enhanced-audio");
+		await fs.mkdir(cache);
+		const stalePartial = path.join(cache, "11111111-1111-1111-1111-111111111111.part.flac");
+		const livePartial = path.join(cache, "22222222-2222-2222-2222-222222222222.part.flac");
+		const projectCopy = path.join(cache, "project-copy.flac");
+		await Promise.all(
+			[stalePartial, livePartial, projectCopy].map((file) =>
+				fs.writeFile(file, "preserve unless abandoned"),
+			),
+		);
+		const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
+		await fs.utimes(stalePartial, old, old);
+		await fs.utimes(projectCopy, old, old);
 		const [output, parallel] = await Promise.all([
 			enhanceSpeechAudio(source),
 			enhanceSpeechAudio(source),
@@ -59,7 +72,9 @@ describe.skipIf(!ffmpeg || !existsSync(ffmpeg))("offline speech enhancement", ()
 		expect(output).toBe(parallel);
 		expect(await enhanceSpeechAudio(source)).toBe(output);
 		expect(await fs.readFile(source)).toEqual(original);
-		expect(await fs.readdir(path.dirname(output))).toEqual([path.basename(output)]);
+		expect((await fs.readdir(cache)).sort()).toEqual(
+			[path.basename(output), path.basename(livePartial), path.basename(projectCopy)].sort(),
+		);
 		expect(approveOutput).toHaveBeenCalledWith(output);
 		const pcm = execFileSync(ffmpeg!, ["-v", "error", "-i", output, "-f", "s16le", "pipe:1"]);
 		expect(pcm.length).toBe(2 * 48000 * 2 * 2);

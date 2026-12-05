@@ -374,6 +374,8 @@
 	},
 	"audio": {
 		"title": "Audio",
+		"relink": "Relink audio file",
+		"invalidReplacement": "Choose a readable audio file long enough to cover this edit.",
 		"enhanceSpeech": "Enhance speech",
 		"enhancingSpeech": "Processing audio on this device…",
 		"speechHint": "Reduce background noise and smooth voice levels. Turn off to hear the original.",
