@@ -1,0 +1,67 @@
+"""Export a five-minute HD synchronization reference through the installed editor."""
+import json
+import os
+from pathlib import Path
+import re
+import statistics
+import subprocess
+import time
+
+root = Path("qa-output").resolve()
+root.mkdir(exist_ok=True)
+ffmpeg = str(next(p for p in Path("node_modules/ffmpeg-static").resolve().glob("ffmpeg*") if p.name in {"ffmpeg", "ffmpeg.exe"}))
+source = root / "reference.mp4"
+output = root / "output.mp4"
+report = Path(str(output) + ".report.json")
+duration = 300
+markers = [2, 150, 298]
+flash = "+".join(f"between(t,{t},{t + .25})" for t in markers)
+beep = "+".join(f"between(t,{t},{t + .25})" for t in markers)
+subprocess.run([ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i",
+    f"color=black:s=1920x1080:r=24,drawbox=color=white:t=fill:enable='{flash}'",
+    "-f", "lavfi", "-i", f"aevalsrc='0.5*sin(2*PI*880*t)*({beep})':s=48000",
+    "-t", str(duration), "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(source)], check=True)
+env = dict(os.environ, RECORDLY_SMOKE_EXPORT="1", RECORDLY_SMOKE_EXPORT_INPUT=str(source),
+           RECORDLY_SMOKE_EXPORT_OUTPUT=str(output), RECORDLY_SMOKE_EXPORT_QUALITY="source", RECORDLY_SMOKE_EXPORT_FPS="24")
+with (root / "application.log").open("wb") as log:
+    app = subprocess.Popen([env["INSTALLED_APP"]], env=env, stdout=log, stderr=subprocess.STDOUT)
+    try:
+        deadline = time.monotonic() + 2700
+        while not report.exists():
+            if app.poll() is not None:
+                raise RuntimeError(f"Installed app exited: {app.returncode}")
+            if time.monotonic() > deadline:
+                raise TimeoutError("Export report missing after 45 minutes")
+            time.sleep(2)
+        result = json.loads(report.read_text(encoding="utf8"))
+        if not result.get("success"):
+            raise RuntimeError(result)
+    finally:
+        if app.poll() is None:
+            app.terminate()
+            try:
+                app.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                app.kill()
+                app.wait()
+
+probe = subprocess.run([ffmpeg, "-i", str(output)], capture_output=True, text=True).stderr
+if not re.search(r"Video:.*1920x1080", probe) or "Audio:" not in probe:
+    raise ValueError(probe)
+subprocess.run([ffmpeg, "-v", "error", "-xerror", "-i", str(output), "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"], check=True)
+events = []
+for marker in markers:
+    start = marker - 1
+    common = [ffmpeg, "-v", "error", "-ss", str(start), "-i", str(output), "-t", "2"]
+    pixels = subprocess.check_output(common + ["-an", "-vf", "crop=64:64:(iw-64)/2:(ih-64)/2,scale=1:1,format=gray", "-f", "rawvideo", "-"])
+    samples = subprocess.check_output(common + ["-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"])
+    import struct
+    pcm = [v[0] for v in struct.iter_unpack("<h", samples)]
+    picture = next(i for i, value in enumerate(pixels) if value > 170) / 24
+    sound = next(i for i, value in enumerate(pcm) if abs(value) > 2000) / 8000
+    delta = round((picture - sound) * 1000, 1)
+    events.append({"markerSeconds": marker, "audioVideoOffsetMs": delta})
+    if abs(delta) > 85:
+        raise ValueError(events)
+(root / "sync.json").write_text(json.dumps(events, indent=2))
+print(events)

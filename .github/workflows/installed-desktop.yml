@@ -1,0 +1,91 @@
+name: Installed desktop acceptance
+on:
+  push:
+    branches: [codex/export-platform-qa]
+    paths:
+      - '.github/workflows/installed-desktop.yml'
+      - 'scripts/qa-installed-export.py'
+permissions:
+  contents: read
+jobs:
+  installed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxt-dev libxtst-dev libxkbfile-dev libxi-dev libxrandr-dev libxinerama-dev pulseaudio ffmpeg
+      - run: npm ci --ignore-scripts
+      - run: node scripts/install-ffmpeg-static.mjs
+      - run: node node_modules/electron/install.js
+      - run: npm run build:platform-native-helpers
+      - run: npm run build:app
+      - name: Package and install Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          npx electron-builder --win nsis --x64 --publish never
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $directory = Join-Path $env:RUNNER_TEMP InstalledRecordly
+          $setup = Get-Item release/*-windows-x64.exe
+          $process = Start-Process -FilePath $setup.FullName -ArgumentList @('/S', "/D=$directory") -Wait -PassThru
+          if ($process.ExitCode) { exit $process.ExitCode }
+          $exe = Get-Item "$directory/OraxRecordly.exe"
+          "INSTALLED_APP=$($exe.FullName)" >> $env:GITHUB_ENV
+      - name: Package and install Linux
+        if: runner.os == 'Linux'
+        run: |
+          npx electron-builder --linux deb --x64 --publish never
+          sudo apt-get install -y ./release/*.deb
+          pkg=$(dpkg-deb -f release/*.deb Package)
+          exe=$(dpkg -L "$pkg" | grep '^/opt/' | while read -r f; do if [ -f "$f" ] && [ -x "$f" ] && [[ "${f##*/}" == *[Rr]ecordly ]]; then echo "$f"; fi; done)
+          test -x "$exe"
+          echo "INSTALLED_APP=$exe" >> "$GITHUB_ENV"
+      - name: Package and install macOS
+        if: runner.os == 'macOS'
+        run: |
+          npx electron-builder --mac dir --arm64 --publish never -c.mac.identity=null
+          codesign --force --deep --sign - release/mac-arm64/*.app
+          npx electron-builder --mac dmg --arm64 --prepackaged release/mac-arm64 --publish never
+          mkdir "$RUNNER_TEMP/recordly-mount"
+          hdiutil attach release/*.dmg -readonly -nobrowse -mountpoint "$RUNNER_TEMP/recordly-mount"
+          ditto "$RUNNER_TEMP/recordly-mount/OraxRecordly.app" /Applications/OraxRecordly.app
+          hdiutil detach "$RUNNER_TEMP/recordly-mount"
+          echo 'INSTALLED_APP=/Applications/OraxRecordly.app/Contents/MacOS/OraxRecordly' >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ runner.os }}
+          path: |
+            release/*.deb
+            release/*.dmg
+            release/*-windows-x64.exe
+          if-no-files-found: error
+          retention-days: 7
+      - name: Export and check synchronization
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            pulseaudio --start
+            xvfb-run -a -s "-screen 0 1920x1080x24" python scripts/qa-installed-export.py
+          else
+            python scripts/qa-installed-export.py
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: media-${{ runner.os }}
+          path: |
+            qa-output/output.mp4
+            qa-output/*.log
+            qa-output/*.json
+          retention-days: 7
