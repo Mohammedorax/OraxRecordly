@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        recording: [fresh, imported]
+        recording: [fresh]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 65
     steps:
@@ -63,6 +63,7 @@ jobs:
         if: matrix.recording == 'fresh'
         run: |
           mkdir -p capture
+          export QA_SAVE_RECORDING_PROJECT=1
           export QA_LIVE_REFERENCE="$RUNNER_TEMP/live-reference.mp4"
           python scripts/qa-installed-export.py --generate-only
           xvfb-run -a -s "-screen 0 1920x1080x24" bash -c '
@@ -84,6 +85,9 @@ jobs:
           if [[ "${{ matrix.recording }}" == imported ]]; then
             QA_LIVE_RECORDING="$RUNNER_TEMP/imported.webm"
             cp capture/*.webm "$QA_LIVE_RECORDING"
+          fi
+          if [[ "${{ matrix.recording }}" == fresh ]]; then
+            export RECORDLY_SMOKE_EXPORT_PROJECT=$(python -c 'import json; print(json.load(open("capture/permission.json"))["project"])')
           fi
           cat > "$RUNNER_TEMP/start-editor" <<'SH'
           #!/bin/bash

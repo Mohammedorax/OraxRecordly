@@ -105,6 +105,24 @@ try {
   for(const name of await fs.readdir(path.dirname(result.recording))) {
     if(name!==path.basename(result.recording) && name.startsWith(path.parse(result.recording).name+".")) await fs.copyFile(path.join(path.dirname(result.recording),name),path.join("capture",name));
   }
+  if(process.env.QA_SAVE_RECORDING_PROJECT === "1") {
+    let editor;
+    for(let attempt=0;attempt<60 && !editor;attempt++) {
+      editor=context.pages().find(target=>new URL(target.url()).searchParams.get("windowType")==="editor");
+      if(!editor) await wait(500);
+    }
+    if(!editor) throw Error("No editor after stopping the real recording");
+    await editor.waitForFunction(()=>[...document.querySelectorAll("video")].some(v=>Number.isFinite(v.duration)&&v.duration>290),{},{timeout:60000});
+    await editor.keyboard.press("Control+s");
+    for(let attempt=0;attempt<60 && !result.project;attempt++) {
+      const current=await editor.evaluate(()=>window.electronAPI.loadCurrentProjectFile());
+      if(current?.success && current.path) {
+        result.project=current.path;
+        console.log("Saved actual project",current.path,"recorded cursor preference",current.project.editor?.showCursor);
+      } else await wait(500);
+    }
+    if(!result.project) throw Error("The editor did not save its recording project");
+  }
 } finally {
   await fs.mkdir("capture",{recursive:true});
   await fs.writeFile("capture/permission.json",JSON.stringify(result,null,2));
