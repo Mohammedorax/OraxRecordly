@@ -223,6 +223,7 @@ export default function VideoEditor() {
 		t,
 		project,
 		appearance,
+		effectiveShowCursor,
 		timeline,
 		exportSettings,
 		initialPreferences: initialEditorPreferences,
