@@ -12,6 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
+        recording: [fresh, imported]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 65
     steps:
@@ -25,7 +26,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for attempt in {1..60}; do
-            if [[ -n "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/47534336043/artifacts --jq '.artifacts[] | select(.name == "installer-Linux") | .id')" ]]; then exit 0; fi
+            if [[ -n "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/47534889775/artifacts --jq '.artifacts[] | select(.name == "installer-Linux") | .id')" ]]; then exit 0; fi
             sleep 10
           done
           exit 1
@@ -33,7 +34,7 @@ jobs:
         with:
           name: installer-${{ runner.os }}
           path: release
-          run-id: 47534336043
+          run-id: 47534889775
           github-token: ${{ github.token }}
       - name: Package and install Linux
         if: runner.os == 'Linux'
@@ -43,7 +44,7 @@ jobs:
           exe=$(dpkg -L "$pkg" | grep '^/opt/' | while read -r f; do if [ -f "$f" ] && [ -x "$f" ] && [[ "${f##*/}" == *[Rr]ecordly ]]; then echo "$f"; fi; done)
           test -x "$exe"
           echo "INSTALLED_APP=$exe" >> "$GITHUB_ENV"
-      - name: Present audiovisual reference on a real X11 desktop and record it
+      - name: Prepare desktop audio and codecs
         run: |
           sudo apt-get install -y pulseaudio ffmpeg
           node scripts/install-ffmpeg-static.mjs
@@ -51,12 +52,23 @@ jobs:
           pactl load-module module-null-sink sink_name=qa
           pactl set-default-sink qa
           pactl set-default-source qa.monitor
+      - uses: actions/download-artifact@v4
+        if: matrix.recording == 'imported'
+        with:
+          name: five-minute-live-recording
+          path: capture
+          run-id: 47532861209
+          github-token: ${{ github.token }}
+      - name: Present audiovisual reference on a real X11 desktop and record it
+        if: matrix.recording == 'fresh'
+        run: |
           mkdir -p capture
           export QA_LIVE_REFERENCE="$RUNNER_TEMP/live-reference.mp4"
           python scripts/qa-installed-export.py --generate-only
           xvfb-run -a -s "-screen 0 1920x1080x24" node scripts/qa-installed-capture.mjs
           ls -lh capture
       - uses: actions/upload-artifact@v4
+        if: matrix.recording == 'fresh'
         with:
           name: five-minute-live-recording
           path: capture/
@@ -64,6 +76,10 @@ jobs:
       - name: Export actual recording with installed editor
         run: |
           export QA_LIVE_RECORDING=$(python -c 'import json; print(json.load(open("capture/permission.json"))["recording"])')
+          if [[ "${{ matrix.recording }}" == imported ]]; then
+            QA_LIVE_RECORDING="$RUNNER_TEMP/imported.webm"
+            cp capture/*.webm "$QA_LIVE_RECORDING"
+          fi
           cat > "$RUNNER_TEMP/start-editor" <<'SH'
           #!/bin/bash
           exec "$REAL_INSTALLED_APP" --remote-debugging-port=19874 --remote-debugging-address=127.0.0.1 "$@"
@@ -84,7 +100,7 @@ jobs:
           ps -eo pid,pcpu,pmem,comm,args --sort=-pcpu | head -15 > qa-output/processes.txt || true
       - uses: actions/upload-artifact@v4
         with:
-          name: early-live-linux-diagnostics
+          name: early-live-linux-diagnostics-${{ matrix.recording }}
           path: |
             qa-output/*.log
             qa-output/processes.txt
@@ -97,7 +113,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: installed-live-linux
+          name: installed-live-linux-${{ matrix.recording }}
           path: |
             capture/
             qa-output/
