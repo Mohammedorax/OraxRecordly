@@ -2,7 +2,7 @@ name: Installed capture
 on:
   push:
     branches: [codex/export-platform-qa]
-    paths: ['scripts/qa-installed-capture.mjs', '.github/workflows/installed-capture.yml']
+    paths: ['.github/workflows/installed-capture.yml']
 permissions:
   actions: read
   contents: read
