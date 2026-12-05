@@ -6,6 +6,7 @@ on:
       - '.github/workflows/installed-desktop.yml'
       - 'scripts/qa-installed-export.py'
       - 'electron/ipc/export/native-video.ts'
+      - 'electron/native/ScreenCaptureKitRecorder.swift'
 permissions:
   contents: read
 jobs:
@@ -79,6 +80,28 @@ jobs:
         shell: bash
         run: |
           node -e 'const fs=require("node:fs"),p=require("node:path"),cp=require("node:child_process");const exe=process.env.INSTALLED_APP;const resources=process.platform==="darwin"?p.resolve(p.dirname(exe),"../Resources"):p.join(p.dirname(exe),"resources");const tool=p.join(resources,"ffprobe",process.platform==="win32"?"ffprobe.exe":"ffprobe");cp.execFileSync(tool,["-version"],{stdio:"inherit"});'
+      - name: Verify static-screen capture duration and system audio on macOS
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p capture
+          node_modules/ffmpeg-static/ffmpeg -hide_banner -loglevel error -f lavfi -i sine=frequency=660:duration=90 "$RUNNER_TEMP/tone.wav"
+          afplay "$RUNNER_TEMP/tone.wav" &
+          node scripts/qa-installed-capture.mjs
+          python - <<'PY'
+          import json, os, pathlib, subprocess
+          movie, = pathlib.Path("capture").glob("*.mp4")
+          probe = pathlib.Path(os.environ["INSTALLED_APP"]).parents[1] / "Resources/ffprobe/ffprobe"
+          metadata = json.loads(subprocess.check_output([probe, "-v", "error", "-show_streams", "-of", "json", movie]))
+          durations = {s["codec_type"]: float(s["duration"]) for s in metadata["streams"]}
+          print(durations)
+          assert 14 <= durations["video"] <= 20 and abs(durations["video"] - durations["audio"]) < 0.3
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'macOS'
+        with:
+          name: static-screen-capture
+          path: capture/
+          retention-days: 7
       - name: Export and check synchronization
         shell: bash
         run: |

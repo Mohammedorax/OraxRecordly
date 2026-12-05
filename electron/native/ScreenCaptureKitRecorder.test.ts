@@ -18,6 +18,14 @@ describe("ScreenCaptureKitRecorder finalization coordination", () => {
 		expect(commandLoop.match(/service\.stop\(\)/g)).toHaveLength(1);
 	});
 
+	it("extends a static last frame through the active recording time at Stop", () => {
+		expect(recorderSource).toContain("self.pauseStartedHostTime ?? CMClockGetTime(CMClockGetHostTimeClock())");
+		expect(recorderSource).toContain("stopHostTime - self.firstSampleTime - self.accumulatedPausedDuration");
+		expect(recorderSource).toContain("self.finishCapture(at: stopTime)");
+		expect(recorderSource).toContain("max(lastVideoPresentationTime + duration, stopTime - duration)");
+		expect(recorderSource).toContain("let videoEndTime = max(stopTime,");
+	});
+
 	it("marks manual stops as participants in the shared finalization", () => {
 		expect(recorderSource).toContain("finalizeCapture(interactive: true)");
 		expect(recorderSource).toContain("finalization.outputResult.get()");

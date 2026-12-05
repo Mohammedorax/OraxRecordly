@@ -588,6 +588,11 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 				self.isFinalizing = true
 				self.interactiveStopParticipated = interactive
 				self.isRecording = false
+				// A static display can stop delivering complete frames long before Stop.
+				let stopHostTime = self.pauseStartedHostTime ?? CMClockGetTime(CMClockGetHostTimeClock())
+				let stopTime = self.frameCount > 0
+					? max(.zero, stopHostTime - self.firstSampleTime - self.accumulatedPausedDuration)
+					: .zero
 				self.windowValidationTask = nil
 				self.trackedWindowId = nil
 				self.finalizationWaiters.append(continuation)
@@ -595,7 +600,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 				Task {
 					let outputResult: Result<String, Error>
 					do {
-						outputResult = .success(try await self.finishCapture())
+						outputResult = .success(try await self.finishCapture(at: stopTime))
 					} catch {
 						outputResult = .failure(error)
 					}
@@ -618,7 +623,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 		}
 	}
 
-	private func finishCapture() async throws -> String {
+	private func finishCapture(at stopTime: CMTime) async throws -> String {
 
 		if let activeStream = stream {
 			do {
@@ -639,11 +644,12 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 		if let originalBuffer = lastSampleBuffer,
 		   let videoInput = videoInput,
 		   await waitUntilReady(videoInput, of: assetWriter) {
-			let additionalTime = lastVideoPresentationTime + frameDuration(for: originalBuffer)
+			let duration = frameDuration(for: originalBuffer)
+			let additionalTime = max(lastVideoPresentationTime + duration, stopTime - duration)
 			if let adaptor = videoPixelBufferAdaptor, let pixelBuffer = lastCroppedPixelBuffer {
 				adaptor.append(pixelBuffer, withPresentationTime: additionalTime)
 			} else {
-				let timing = CMSampleTimingInfo(duration: originalBuffer.duration, presentationTimeStamp: additionalTime, decodeTimeStamp: originalBuffer.decodeTimeStamp)
+				let timing = CMSampleTimingInfo(duration: duration, presentationTimeStamp: additionalTime, decodeTimeStamp: .invalid)
 				if let additionalSampleBuffer = try? CMSampleBuffer(copying: originalBuffer, withNewTiming: [timing]) {
 				videoInput.append(additionalSampleBuffer)
 				}
@@ -653,7 +659,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 		// `endSession`, `markAsFinished` and `finishWriting` all raise when the
 		// writer is no longer in the `.writing` state (a mid-capture failure, for
 		// example a full disk), which would abort the helper the same way.
-		let videoEndTime = lastVideoPresentationTime + (lastSampleBuffer.map { frameDuration(for: $0) } ?? .zero)
+		let videoEndTime = max(stopTime, lastVideoPresentationTime + (lastSampleBuffer.map { frameDuration(for: $0) } ?? .zero))
 		let endTime = resolvedCaptureEndTime(videoEndTime: videoEndTime)
 		if let assetWriter, assetWriter.status == .writing {
 			assetWriter.endSession(atSourceTime: endTime)
