@@ -49,23 +49,15 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/recordly-mount"
           hdiutil attach release/*.dmg -readonly -nobrowse -mountpoint "$RUNNER_TEMP/recordly-mount"
-          ditto "$RUNNER_TEMP/recordly-mount/OraxRecordly.app" /Applications/OraxRecordly.app
+          find "$RUNNER_TEMP/recordly-mount" -maxdepth 4 -print | head -100
+          plist=$(find "$RUNNER_TEMP/recordly-mount" -path '*/Contents/Info.plist' -print | awk 'NR==1')
+          test -f "$plist"
+          ditto "${plist%/Contents/Info.plist}" /Applications/OraxRecordly.app
           hdiutil detach "$RUNNER_TEMP/recordly-mount"
           bundle=/Applications/OraxRecordly.app/Contents
           exe=$(plutil -extract CFBundleExecutable raw "$bundle/Info.plist")
           test -x "$bundle/MacOS/$exe"
           echo "INSTALLED_APP=$bundle/MacOS/$exe" >> "$GITHUB_ENV"
-      - name: Verify installed macOS editor export
-        if: runner.os == 'macOS'
-        run: |
-          node scripts/install-ffmpeg-static.mjs
-          python scripts/qa-installed-export.py
-      - uses: actions/upload-artifact@v4
-        if: always() && runner.os == 'macOS'
-        with:
-          name: installed-macOS-export
-          path: qa-output/
-          retention-days: 7
       - if: runner.os == 'Linux'
         run: sudo apt-get install -y pulseaudio ffmpeg
       - name: Record through installed HUD

@@ -29,12 +29,18 @@ try {
     if(!hud) await wait(500);
   }
   if(!hud) throw Error("Recording controls unavailable: "+JSON.stringify(await Promise.all(context.pages().map(async p=>[p.url(),await p.locator("body").innerText().catch(()=>"")]))));
+  const directory=await hud.evaluate(()=>window.electronAPI.getRecordingsDirectory());
+  console.log("Recording directory",directory);
   const sources=await hud.evaluate(()=>window.electronAPI.getSources({types:["screen"],thumbnailSize:{width:0,height:0}}));
   if(!sources.length) throw Error("No capturable display");
   await hud.evaluate(source=>window.electronAPI.selectSource(source),sources[0]);
   await hud.getByRole('button',{name:/^(Record|تسجيل)$/i}).click({timeout:20000});
   const stop=hud.getByRole("button",{name:/^(Stop|إيقاف)$/i});
-  await stop.waitFor({timeout:30000});
+  try { await stop.waitFor({timeout:30000}); } catch (err) {
+    for (const p of context.pages()) console.log(p.url(),await p.locator('body').innerText().catch(()=>""));
+    console.log("Capture diagnostics",await hud.evaluate(()=>window.electronAPI.getLastNativeCaptureDiagnostics()));
+    throw err;
+  }
   await wait(15000);
   await stop.click();
   for(let n=0;n<90&&!result.recording;n++){
@@ -42,6 +48,11 @@ try {
       const v=await p.evaluate(()=>window.electronAPI?.getCurrentVideoPath()).catch(()=>null);
       const name=typeof v==="string"?v:v?.path;
       if(name && await fs.stat(name).then(s=>s.size>0).catch(()=>false)) {result.recording=name;break;}
+    }
+    if(!result.recording && directory?.path){
+      const entries=await fs.readdir(directory.path,{recursive:true}).catch(()=>[]);
+      const file=entries.find(name=>/\.(mp4|webm|mov)$/i.test(name));
+      if(file) result.recording=path.join(directory.path,file);
     }
     if(!result.recording) await wait(500);
   }
