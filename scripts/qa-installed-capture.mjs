@@ -42,7 +42,11 @@ try {
     const started=await hud.evaluate(source=>window.electronAPI.startNativeScreenRecording(source,{capturesSystemAudio:true,capturesMicrophone:false}),sources[0]);
     console.log("Native recorder start",started);
     if(!started?.success) throw Error(JSON.stringify(started));
-    await wait(15000);
+    if (process.platform === "darwin" && process.env.QA_LIVE_REFERENCE) {
+      const player = spawn(process.env.QA_REFERENCE_PLAYER, [process.env.QA_LIVE_REFERENCE], {stdio: "inherit"});
+      const code = await new Promise((resolve,reject) => { player.once("error",reject);player.once("exit",resolve); });
+      if (code !== 0) throw Error("Reference presentation failed: "+code);
+    } else await wait(15000);
     const stopped=await hud.evaluate(()=>window.electronAPI.stopNativeScreenRecording());
     console.log("Native recorder stop",stopped);
     if(!stopped?.success) throw Error(JSON.stringify(stopped));

@@ -1,0 +1,66 @@
+name: Live macOS recording and export
+on:
+  push:
+    branches: [codex/export-platform-qa]
+    paths: ['.github/workflows/installed-live-macos.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  capture:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer-${{ runner.os }}
+          path: release
+          run-id: 47533435708
+          github-token: ${{ github.token }}
+      - name: Package and install macOS
+        if: runner.os == 'macOS'
+        run: |
+          mkdir "$RUNNER_TEMP/recordly-mount"
+          hdiutil attach release/*.dmg -readonly -nobrowse -mountpoint "$RUNNER_TEMP/recordly-mount"
+          test -f "$RUNNER_TEMP/recordly-mount/OraxRecordly.app/Contents/Info.plist"
+          ditto "$RUNNER_TEMP/recordly-mount/OraxRecordly.app" /Applications/OraxRecordly.app
+          hdiutil detach "$RUNNER_TEMP/recordly-mount"
+          bundle=/Applications/OraxRecordly.app/Contents
+          exe=$(plutil -extract CFBundleExecutable raw "$bundle/Info.plist")
+          test -x "$bundle/MacOS/$exe"
+          echo "INSTALLED_APP=$bundle/MacOS/$exe" >> "$GITHUB_ENV"
+      - name: Present and capture the calibration movie
+        run: |
+          node scripts/install-ffmpeg-static.mjs
+          mkdir -p capture
+          export QA_LIVE_REFERENCE="$RUNNER_TEMP/live-reference.mp4"
+          export QA_REFERENCE_PLAYER="$RUNNER_TEMP/present"
+          swiftc scripts/qa-macos-present.swift -o "$QA_REFERENCE_PLAYER"
+          python scripts/qa-installed-export.py --generate-only
+          node scripts/qa-installed-capture.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: five-minute-live-recording
+          path: capture/
+          retention-days: 7
+      - name: Export actual recording with installed editor
+        run: |
+          export QA_LIVE_RECORDING=$(python -c 'import json; print(json.load(open("capture/permission.json"))["recording"])')
+          python scripts/qa-installed-export.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-live-macos
+          path: |
+            capture/
+            qa-output/
+          retention-days: 7
