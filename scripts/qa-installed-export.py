@@ -20,18 +20,19 @@ duration = 300
 markers = [2, 150, 298]
 flash = "+".join(f"between(t,{t},{t + .25})" for t in markers)
 beep = "+".join(f"between(t,{t},{t + .25})" for t in markers)
-subprocess.run([ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i",
-    f"color=0x444444:s=1920x1080:r=24,drawbox=color=white:t=fill:enable='{flash}'",
-    "-f", "lavfi", "-i", f"aevalsrc='0.5*sin(2*PI*880*t)*({beep})':s=48000",
-    "-t", str(duration), "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(source)], check=True)
-if "--generate-only" in sys.argv:
-    sys.exit(0)
 if os.environ.get("QA_LIVE_RECORDING"):
     source = Path(os.environ["QA_LIVE_RECORDING"]).resolve()
+else:
+    subprocess.run([ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i",
+        f"color=0x444444:s=1920x1080:r=24,drawbox=color=white:t=fill:enable='{flash}'",
+        "-f", "lavfi", "-i", f"aevalsrc='0.5*sin(2*PI*880*t)*({beep})':s=48000",
+        "-t", str(duration), "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(source)], check=True)
+    if "--generate-only" in sys.argv:
+        sys.exit(0)
 env = dict(os.environ, RECORDLY_SMOKE_EXPORT="1", RECORDLY_SMOKE_EXPORT_INPUT=str(source), RECORDLY_SMOKE_EXPORT_USE_NATIVE="1", ELECTRON_ENABLE_LOGGING="1",
            RECORDLY_SMOKE_EXPORT_OUTPUT=str(output), RECORDLY_SMOKE_EXPORT_QUALITY="source", RECORDLY_SMOKE_EXPORT_FPS="24")
 with (root / "application.log").open("wb") as log:
-    app = subprocess.Popen([env["INSTALLED_APP"]], env=env, stdout=log, stderr=subprocess.STDOUT)
+    app = subprocess.Popen([env["INSTALLED_APP"], "--enable-logging=stderr", "--v=0"], env=env, stdout=log, stderr=subprocess.STDOUT)
     try:
         deadline = time.monotonic() + 2400
         next_log = 0
@@ -42,7 +43,7 @@ with (root / "application.log").open("wb") as log:
             if app.poll() is not None:
                 raise RuntimeError(f"Installed app exited: {app.returncode}")
             if time.monotonic() > deadline:
-                raise TimeoutError("Export report missing after 45 minutes")
+                raise TimeoutError("Export report missing after 40 minutes")
             time.sleep(2)
         result = json.loads(report.read_text(encoding="utf8"))
         shutil.copyfile(report, root / report.name)
