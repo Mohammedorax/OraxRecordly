@@ -3503,12 +3503,9 @@ export async function exportNativeStaticLayoutVideo(
 				);
 			let fullResult = await renderComposite();
 			metrics.chunkExecMs += fullResult.elapsedMs;
-			if (
-				!fullResult.success &&
-				!session.terminating &&
-				compositeBackend === "cuda" &&
-				/cuda|nvenc|hwaccel|hardware device|no device available/i.test(fullResult.stderr)
-			) {
+			// FFmpeg builds without NVENC may reject private options (e.g. -rc)
+			// before reporting which encoder is unavailable.
+			if (!fullResult.success && !session.terminating && compositeBackend === "cuda") {
 				compositeBackend = "cpu";
 				metrics.fallbackChunkCount++;
 				fullResult = await renderComposite();
