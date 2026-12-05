@@ -82,24 +82,13 @@ describe("ScreenCaptureKitRecorder colour metadata", () => {
 });
 
 describe("ScreenCaptureKitRecorder window capture", () => {
-	it("records the display and crops it to the selected window bounds", () => {
-		expect(recorderSource).not.toContain("streamConfig.sourceRect");
-		expect(recorderSource).not.toContain("desktopIndependentWindow");
-		expect(recorderSource).toContain(
-			"visibleFrame = CGRect(x: x, y: y, width: width, height: height)",
-		);
-		expect(recorderSource).toContain(
-			"let captureRect = visibleFrame.intersection(display.frame)",
-		);
-		expect(recorderSource).toContain("appendCroppedVideoFrame(sampleBuffer");
+	it("binds to the selected window even if another window covers it", () => {
+		expect(recorderSource).toContain("SCContentFilter(desktopIndependentWindow: window)");
+		expect(recorderSource).not.toContain("activeStream.updateContentFilter");
 	});
-
-	it("refreshes the crop and capture display while the window moves or resizes", () => {
-		expect(recorderSource).toContain(
-			"guard let display = Self.captureDisplay(for: window.frame",
-		);
-		expect(recorderSource).toContain("try await activeStream.updateContentFilter(filter)");
-		expect(recorderSource).toContain("self.windowCropRect = cropRect");
+	it("keeps explicit display region capture available", () => {
+		expect(recorderSource).toContain("let regionInDisplaySpace = CGRect(");
+		expect(recorderSource).toContain("appendCroppedVideoFrame(sampleBuffer");
 	});
 });
 

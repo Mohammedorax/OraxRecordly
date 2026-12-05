@@ -80,6 +80,12 @@ jobs:
         shell: bash
         run: |
           node -e 'const fs=require("node:fs"),p=require("node:path"),cp=require("node:child_process");const exe=process.env.INSTALLED_APP;const resources=process.platform==="darwin"?p.resolve(p.dirname(exe),"../Resources"):p.join(p.dirname(exe),"resources");const tool=p.join(resources,"ffprobe",process.platform==="win32"?"ffprobe.exe":"ffprobe");cp.execFileSync(tool,["-version"],{stdio:"inherit"});'
+      - name: Verify installed Windows window isolation
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $helper = Join-Path (Split-Path $env:INSTALLED_APP) 'resources/app.asar.unpacked/electron/native/bin/win32-x64/wgc-capture.exe'
+          python scripts/qa-windows-window-isolation.py $helper (Resolve-Path node_modules/ffmpeg-static/ffmpeg.exe).Path
       - name: Verify static-screen capture duration and system audio on macOS
         if: runner.os == 'macOS'
         run: |
@@ -102,6 +108,21 @@ jobs:
           name: static-screen-capture
           path: capture/
           retention-days: 7
+      - name: Verify installed macOS window isolation
+        if: runner.os == 'macOS'
+        run: |
+          swiftc scripts/qa-macos-window-isolation.swift -o "$RUNNER_TEMP/windows"
+          "$RUNNER_TEMP/windows" &
+          fixture=$!
+          trap 'kill "$fixture" || true' EXIT
+          sleep 2
+          mkdir -p "$RUNNER_TEMP/window-isolation/capture"
+          script="$PWD/scripts/qa-installed-capture.mjs"
+          ffmpeg="$PWD/node_modules/ffmpeg-static/ffmpeg"
+          cd "$RUNNER_TEMP/window-isolation"
+          QA_CAPTURE_WINDOW='Recordly isolation red' node "$script"
+          "$ffmpeg" -v error -ss 5 -i capture/*.mp4 -frames:v 1 -vf 'crop=32:32,scale=1:1' -pix_fmt rgb24 -f rawvideo pixel
+          python -c 'from pathlib import Path; r,g,b=Path("pixel").read_bytes(); print(r,g,b); assert r>180 and g<60 and b<60'
       - name: Export and check synchronization
         shell: bash
         run: |

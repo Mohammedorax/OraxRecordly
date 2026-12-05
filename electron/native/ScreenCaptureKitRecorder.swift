@@ -47,8 +47,6 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 	private var videoInput: AVAssetWriterInput?
 	private var videoPixelBufferAdaptor: AVAssetWriterInputPixelBufferAdaptor?
 	private var windowCropRect: CGRect?
-	private var windowCropDisplayId: CGDirectDisplayID?
-	private var excludedProcessIds = Set<Int32>()
 	private var lastCroppedPixelBuffer: CVPixelBuffer?
 	private let imageContext = CIContext(options: [.cacheIntermediates: false])
 	private var systemAudioWriter: AVAssetWriter?
@@ -136,7 +134,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 		// narrows it to a drawn region, which is two assignments on one path.
 		var outputWidth: Int
 		var outputHeight: Int
-		excludedProcessIds = Set(config.excludedProcessIds ?? [])
+		let excludedProcessIds = Set(config.excludedProcessIds ?? [])
 		let excludedApplications = availableContent.applications.filter {
 			excludedProcessIds.contains($0.processID)
 		}
@@ -147,44 +145,20 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 				throw NSError(domain: "RecordlyCapture", code: 3, userInfo: [NSLocalizedDescriptionKey: "Window not found"])
 			}
 
-			// Accessibility reports the visible frame at the native border.
-			let visibleFrame: CGRect
-			if let x = config.windowX,
-			   let y = config.windowY,
-			   let width = config.windowWidth,
-			   let height = config.windowHeight,
-			   width > 0,
-			   height > 0 {
-				visibleFrame = CGRect(x: x, y: y, width: width, height: height)
-			} else {
-				visibleFrame = window.frame
+			filter = SCContentFilter(desktopIndependentWindow: window)
+			let display = Self.captureDisplay(for: window.frame, from: availableContent.displays)
+			let scale = CGFloat(Self.scaleFactor(for: display?.displayID ?? CGMainDisplayID()))
+			outputWidth = max(2, Int((window.frame.width * scale).rounded())) & ~1
+			outputHeight = max(2, Int((window.frame.height * scale).rounded())) & ~1
+			streamConfig.width = outputWidth
+			streamConfig.height = outputHeight
+			if #available(macOS 14.0, *) {
+				streamConfig.ignoreShadowsSingleWindow = true
 			}
-			guard let display = Self.captureDisplay(for: visibleFrame, from: availableContent.displays) else {
-				throw NSError(domain: "RecordlyCapture", code: 4, userInfo: [NSLocalizedDescriptionKey: "Window display not found"])
-			}
-			let scaleFactor = ScreenCaptureRecorder.scaleFactor(for: display.displayID)
-			let captureRect = visibleFrame.intersection(display.frame)
-			filter = SCContentFilter(
-				display: display,
-				excludingApplications: excludedApplications,
-				exceptingWindows: []
-			)
-			windowCropRect = CGRect(
-				x: (captureRect.minX - display.frame.minX) / display.frame.width,
-				y: (captureRect.minY - display.frame.minY) / display.frame.height,
-				width: captureRect.width / display.frame.width,
-				height: captureRect.height / display.frame.height
-			)
-			windowCropDisplayId = display.displayID
-			outputWidth = max(2, Int(captureRect.width) * scaleFactor) & ~1
-			outputHeight = max(2, Int(captureRect.height) * scaleFactor) & ~1
-			streamConfig.width = max(2, Int(display.frame.width) * scaleFactor)
-			streamConfig.height = max(2, Int(display.frame.height) * scaleFactor)
-			streamConfig.pixelFormat = kCVPixelFormatType_32BGRA
+			windowCropRect = nil
 		} else {
 			trackedWindowId = nil
 			windowCropRect = nil
-			windowCropDisplayId = nil
 			let displayId = config.displayId ?? CGMainDisplayID()
 			guard let display = availableContent.displays.first(where: { $0.displayID == displayId }) else {
 				throw NSError(domain: "RecordlyCapture", code: 4, userInfo: [NSLocalizedDescriptionKey: "Display not found"])
@@ -204,7 +178,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 
 			// A region the user drew turns a whole-display capture into a cropped one.
 			// The stream still carries the full display and every frame is cut by the
-			// same cropper the window capture uses, so the region is held for the whole
+			// region cropper, so the region is held for the whole
 			// recording no matter what moves in front of it.
 			//
 			// The region arrives in physical pixels relative to the display; the crop
@@ -231,7 +205,6 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 						width: clipped.width / displayBounds.width,
 						height: clipped.height / displayBounds.height
 					)
-					windowCropDisplayId = display.displayID
 					outputWidth = max(2, Int(clipped.width * scale))
 					outputHeight = max(2, Int(clipped.height * scale))
 				}
@@ -705,8 +678,6 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 		videoInput = nil
 		videoPixelBufferAdaptor = nil
 		windowCropRect = nil
-		windowCropDisplayId = nil
-		excludedProcessIds.removeAll()
 		lastCroppedPixelBuffer = nil
 		systemAudioWriter = nil
 		systemAudioInput = nil
@@ -950,7 +921,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 					continue
 				}
 
-				guard let window = availableContent.windows.first(where: { $0.windowID == trackedWindowId }) else {
+				guard availableContent.windows.contains(where: { $0.windowID == trackedWindowId }) else {
 					print("WINDOW_UNAVAILABLE")
 					fflush(stdout)
 					let finalization = await self.finalizeCapture(interactive: false)
@@ -970,43 +941,6 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 					return
 				}
 
-				guard let display = Self.captureDisplay(for: window.frame, from: availableContent.displays) else {
-					continue
-				}
-				let captureRect = window.frame.intersection(display.frame)
-				guard captureRect.width > 0, captureRect.height > 0 else { continue }
-				let cropRect = CGRect(
-					x: (captureRect.minX - display.frame.minX) / display.frame.width,
-					y: (captureRect.minY - display.frame.minY) / display.frame.height,
-					width: captureRect.width / display.frame.width,
-					height: captureRect.height / display.frame.height
-				)
-
-				if self.windowCropDisplayId != display.displayID, let activeStream = self.stream {
-					let excludedApplications = availableContent.applications.filter {
-						self.excludedProcessIds.contains($0.processID)
-					}
-					let filter = SCContentFilter(
-						display: display,
-						excludingApplications: excludedApplications,
-						exceptingWindows: []
-					)
-					do {
-						try await activeStream.updateContentFilter(filter)
-					} catch {
-						continue
-					}
-				}
-
-				await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-					self.queue.async {
-						if self.isRecording {
-							self.windowCropRect = cropRect
-							self.windowCropDisplayId = display.displayID
-						}
-						continuation.resume()
-					}
-				}
 			}
 		}
 	}

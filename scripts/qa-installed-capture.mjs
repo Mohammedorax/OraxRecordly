@@ -38,11 +38,15 @@ try {
   await wait(1500);
   const directory=await hud.evaluate(()=>window.electronAPI.getRecordingsDirectory());
   console.log("Recording directory",directory);
-  const sources=await hud.evaluate(()=>window.electronAPI.getSources({types:["screen"],thumbnailSize:{width:0,height:0}}));
-  if(!sources.length) throw Error("No capturable display");
-  await hud.evaluate(source=>window.electronAPI.selectSource(source),sources[0]);
+  const windowName = process.env.QA_CAPTURE_WINDOW;
+  const sources = await hud.evaluate(kind => window.electronAPI.getSources({
+    types: [kind], thumbnailSize: {width: 0, height: 0}
+  }), windowName ? "window" : "screen");
+  const source = windowName ? sources.find(item => item.name === windowName) : sources[0];
+  if (!source) throw Error("Requested calibration source unavailable: " + JSON.stringify(sources.map(s => s.name)));
+  await hud.evaluate(source=>window.electronAPI.selectSource(source),source);
   if(process.platform==="win32" || process.platform==="darwin") {
-    const started=await hud.evaluate(source=>window.electronAPI.startNativeScreenRecording(source,{capturesSystemAudio:true,capturesMicrophone:false}),sources[0]);
+    const started=await hud.evaluate(source=>window.electronAPI.startNativeScreenRecording(source,{capturesSystemAudio:true,capturesMicrophone:false}),source);
     console.log("Native recorder start",started);
     if(!started?.success) throw Error(JSON.stringify(started));
     if (process.platform === "darwin" && process.env.QA_LIVE_REFERENCE) {
