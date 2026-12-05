@@ -8,6 +8,7 @@ import {
 	sendWhisperModelDownloadProgress,
 } from "../captions/whisper";
 import { LEGACY_PROJECT_FILE_EXTENSIONS, PROJECT_FILE_EXTENSION } from "../constants";
+import { enhanceSpeechAudio, isSpeechStorageFull } from "../ffmpeg/speechEnhancement";
 import { hasProjectFileExtension } from "../project/manager";
 import { openProjectWithRecoveryDialog } from "../project/recoveryDialog";
 import { rememberProjectPickedForRelink } from "../project/relinkRecording";
@@ -100,6 +101,15 @@ export function registerCaptionHandlers() {
 			}
 		},
 	);
+
+	ipcMain.handle("enhance-speech-audio", async (_event, input: string) => {
+		try {
+			return { success: true, path: await enhanceSpeechAudio(input) };
+		} catch (error) {
+			console.error("Speech enhancement failed:", error);
+			return { success: false, storageFull: isSpeechStorageFull(error) };
+		}
+	});
 
 	ipcMain.handle("open-audio-file-picker", async () => {
 		try {

@@ -59,6 +59,9 @@ function LaunchWindowContent() {
 		cancelRecording,
 		microphoneEnabled,
 		setMicrophoneEnabled,
+		microphoneVoiceProcessing,
+		canChangeVoiceProcessing,
+		setMicrophoneVoiceProcessing,
 		microphoneDeviceId,
 		setMicrophoneDeviceId,
 		systemAudioEnabled,
@@ -208,6 +211,8 @@ function LaunchWindowContent() {
 			)}
 
 			<MicPopover
+				voiceProcessing={platform === "linux" && canChangeVoiceProcessing ? microphoneVoiceProcessing : undefined}
+				onChangeVoiceProcessing={setMicrophoneVoiceProcessing}
 				disabled={recording}
 				systemAudioEnabled={systemAudioEnabled}
 				onToggleSystemAudio={() => setSystemAudioEnabled(!systemAudioEnabled)}

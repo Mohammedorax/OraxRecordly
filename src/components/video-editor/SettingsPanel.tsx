@@ -456,6 +456,9 @@ interface SettingsPanelProps {
 	onClipDelete?: (id: string) => void;
 	selectedAudioId?: string | null;
 	selectedAudioVolume?: number | null;
+	selectedAudioEnhanced?: boolean;
+	selectedAudioEnhancing?: boolean;
+	onAudioEnhancementChange?: (enabled: boolean) => void;
 	selectedAudioNormalize?: boolean | null;
 	onAudioVolumeChange?: (volume: number) => void;
 	onAudioNormalizeChange?: (normalize: boolean) => void;
@@ -906,6 +909,9 @@ export function SettingsPanel({
 	onClipDelete,
 	selectedAudioId,
 	selectedAudioVolume,
+	selectedAudioEnhanced,
+	selectedAudioEnhancing,
+	onAudioEnhancementChange,
 	selectedAudioNormalize,
 	onAudioVolumeChange,
 	onAudioNormalizeChange,
@@ -2785,6 +2791,7 @@ export function SettingsPanel({
 						onClick={() => {
 							onAudioVolumeChange?.(1);
 							onAudioNormalizeChange?.(false);
+							onAudioEnhancementChange?.(false);
 						}}
 					>
 						{t("common.actions.reset", "Reset")}
@@ -2807,6 +2814,22 @@ export function SettingsPanel({
 						aria-label={tSettings("audio.normalize", "Normalize")}
 						checked={Boolean(selectedAudioNormalize)}
 						onCheckedChange={(v) => onAudioNormalizeChange?.(v)}
+					/>
+				</div>
+				<div className="flex items-center justify-between gap-3 py-2">
+					<span className="flex flex-col gap-1 text-xs">
+						<span>{tSettings("audio.enhanceSpeech", "Enhance speech")}</span>
+						<span role="status" className="text-muted-foreground">
+							{selectedAudioEnhancing
+								? tSettings("audio.enhancingSpeech", "Processing audio on this device…")
+								: tSettings("audio.speechHint", "Reduce background noise and smooth voice levels. Turn off to hear the original.")}
+						</span>
+					</span>
+					<Switch
+						aria-label={tSettings("audio.enhanceSpeech", "Enhance speech")}
+						checked={Boolean(selectedAudioEnhanced)}
+						disabled={selectedAudioEnhancing}
+						onCheckedChange={(value) => onAudioEnhancementChange?.(value)}
 					/>
 				</div>
 			</section>

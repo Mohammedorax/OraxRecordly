@@ -136,6 +136,9 @@ type UseScreenRecorderReturn = {
 	isMacOS: boolean;
 	microphoneEnabled: boolean;
 	setMicrophoneEnabled: (enabled: boolean) => void;
+	microphoneVoiceProcessing: boolean;
+	canChangeVoiceProcessing: boolean;
+	setMicrophoneVoiceProcessing: (enabled: boolean) => void;
 	microphoneDeviceId: string | undefined;
 	setMicrophoneDeviceId: (deviceId: string | undefined) => void;
 	systemAudioEnabled: boolean;
@@ -386,6 +389,8 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 	const [countdownActive, setCountdownActive] = useState(false);
 	const [isMacOS, setIsMacOS] = useState(false);
 	const [microphoneEnabled, setMicrophoneEnabled] = useState(false);
+	const [microphoneVoiceProcessing, setVoiceProcessing] = useState(true);
+	const [canChangeVoiceProcessing, setCanChangeVoiceProcessing] = useState(true);
 	const [microphoneDeviceId, setMicrophoneDeviceId] = useState<string | undefined>(undefined);
 	const [systemAudioEnabled, setSystemAudioEnabled] = useState(false);
 	const [countdownDelay, setCountdownDelayState] = useState(3);
@@ -1346,9 +1351,10 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 
 		void (async () => {
 			const result = await window.electronAPI.getRecordingAudioLabConfig();
-			browserMicrophoneProfile.current = normalizeBrowserMicrophoneProfile(
-				result.browserMicrophoneProfile,
-			);
+			if (result.requestedBrowserMicrophoneProfile) {
+				browserMicrophoneProfile.current = normalizeBrowserMicrophoneProfile(result.browserMicrophoneProfile);
+				setCanChangeVoiceProcessing(false);
+			}
 			requestedBrowserMicrophoneProfile.current =
 				result.requestedBrowserMicrophoneProfile ?? null;
 			console.info("Browser microphone profile:", browserMicrophoneProfile.current);
@@ -1380,6 +1386,11 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			const result = await window.electronAPI.getRecordingPreferences();
 			if (result.success) {
 				setMicrophoneEnabled(result.microphoneEnabled);
+				const processVoice = result.microphoneVoiceProcessing !== false;
+				setVoiceProcessing(processVoice);
+				if (!requestedBrowserMicrophoneProfile.current) {
+					browserMicrophoneProfile.current = processVoice ? "processed" : "raw";
+				}
 				if (result.microphoneDeviceId) {
 					setMicrophoneDeviceId(result.microphoneDeviceId);
 				}
@@ -1396,6 +1407,13 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 	const persistMicrophoneDeviceId = useCallback((deviceId: string | undefined) => {
 		setMicrophoneDeviceId(deviceId);
 		void window.electronAPI.setRecordingPreferences({ microphoneDeviceId: deviceId });
+	}, []);
+
+	const persistMicrophoneVoiceProcessing = useCallback((enabled: boolean) => {
+		if (requestedBrowserMicrophoneProfile.current) return;
+		setVoiceProcessing(enabled);
+		browserMicrophoneProfile.current = enabled ? "processed" : "raw";
+		void window.electronAPI.setRecordingPreferences({ microphoneVoiceProcessing: enabled });
 	}, []);
 
 	const persistSystemAudioEnabled = useCallback((enabled: boolean) => {
@@ -2333,6 +2351,9 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 		isMacOS,
 		microphoneEnabled,
 		setMicrophoneEnabled: persistMicrophoneEnabled,
+		microphoneVoiceProcessing,
+		canChangeVoiceProcessing,
+		setMicrophoneVoiceProcessing: persistMicrophoneVoiceProcessing,
 		microphoneDeviceId,
 		setMicrophoneDeviceId: persistMicrophoneDeviceId,
 		systemAudioEnabled,

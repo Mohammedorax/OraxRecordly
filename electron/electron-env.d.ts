@@ -748,6 +748,7 @@ interface Window {
 			canceled?: boolean;
 			error?: string;
 		}>;
+		enhanceSpeechAudio: (input: string) => Promise<{ success: boolean; path?: string; storageFull?: boolean }>;
 		openAudioFilePicker: () => Promise<{ success: boolean; path?: string; canceled?: boolean }>;
 		openWhisperExecutablePicker: () => Promise<{
 			success: boolean;
@@ -1218,6 +1219,7 @@ interface Window {
 		hideOsCursor: () => Promise<{ success: boolean }>;
 		/** Recording preferences (mic, system audio) */
 		getRecordingPreferences: () => Promise<{
+			microphoneVoiceProcessing?: boolean;
 			success: boolean;
 			microphoneEnabled: boolean;
 			microphoneDeviceId?: string;
@@ -1231,6 +1233,7 @@ interface Window {
 			microphoneEnabled?: boolean;
 			microphoneDeviceId?: string;
 			systemAudioEnabled?: boolean;
+			microphoneVoiceProcessing?: boolean;
 		}) => Promise<{ success: boolean; error?: string }>;
 		/** Countdown timer before recording */
 		getCountdownDelay: () => Promise<{ success: boolean; delay: number }>;

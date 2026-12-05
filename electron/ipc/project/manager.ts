@@ -515,7 +515,7 @@ export async function loadProjectFromPath(projectPath: string) {
 	const projectObj = project as Record<string, unknown>;
 	const editorObj = projectObj?.editor as Record<string, unknown> | undefined;
 	const audioTracks = editorObj?.audioTracks as { sourcePath?: unknown }[] | undefined;
-	const audioRegions = editorObj?.audioRegions as { audioPath?: unknown }[] | undefined;
+	const audioRegions = editorObj?.audioRegions as { audioPath?: unknown; originalAudioPath?: unknown }[] | undefined;
 	const approvedProjectPaths: Array<string | null | undefined> = [mediaSources.videoPath];
 	if (Array.isArray(audioTracks)) {
 		for (const track of audioTracks) {
@@ -526,6 +526,9 @@ export async function loadProjectFromPath(projectPath: string) {
 	}
 	if (Array.isArray(audioRegions)) {
 		for (const region of audioRegions) {
+			if (typeof region?.originalAudioPath === "string") {
+				approvedProjectPaths.push(region.originalAudioPath);
+			}
 			if (typeof region?.audioPath === "string") {
 				approvedProjectPaths.push(region.audioPath);
 			}

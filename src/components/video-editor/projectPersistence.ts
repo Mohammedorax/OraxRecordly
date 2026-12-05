@@ -658,12 +658,31 @@ export function normalizeProjectEditor(editor: Partial<ProjectEditorState>): Pro
 						? Math.round(region.endMs)
 						: rawStart + 1000;
 					const startMs = Math.max(0, Math.min(rawStart, rawEnd));
-					const endMs = Math.max(startMs + 1, rawEnd);
+					const sourceDurationMs =
+						isFiniteNumber(region.sourceDurationMs) && region.sourceDurationMs > 0
+							? Math.max(1, Math.round(region.sourceDurationMs))
+							: undefined;
+					const sourceStartMs = isFiniteNumber(region.sourceStartMs)
+						? clamp(
+								Math.round(region.sourceStartMs),
+								0,
+								(sourceDurationMs ?? Infinity) - 1,
+							)
+						: 0;
+					const endMs = Math.min(
+						Math.max(startMs + 1, rawEnd),
+						startMs + (sourceDurationMs ?? Infinity) - sourceStartMs,
+					);
 
 					return {
 						id: region.id,
 						startMs,
 						endMs,
+						...(sourceStartMs ? { sourceStartMs } : {}),
+						...(sourceDurationMs ? { sourceDurationMs } : {}),
+						...(typeof region.originalAudioPath === "string" && region.originalAudioPath
+							? { originalAudioPath: region.originalAudioPath }
+							: {}),
 						audioPath: typeof region.audioPath === "string" ? region.audioPath : "",
 						volume: isFiniteNumber(region.volume) ? clamp(region.volume, 0, 1) : 1,
 						normalize: Boolean(region.normalize),

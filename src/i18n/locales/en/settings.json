@@ -374,6 +374,11 @@
 	},
 	"audio": {
 		"title": "Audio",
+		"enhanceSpeech": "Enhance speech",
+		"enhancingSpeech": "Processing audio on this device…",
+		"speechHint": "Reduce background noise and smooth voice levels. Turn off to hear the original.",
+		"enhancementStorageFull": "The recordings drive is full. Free space or choose another recordings folder, then try again.",
+		"enhancementFailed": "Could not enhance the audio. Check the source file and available disk space.",
 		"volumeTitle": "Audio",
 		"volume": "Volume",
 		"normalize": "Normalize",

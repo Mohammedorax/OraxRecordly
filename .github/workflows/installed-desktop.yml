@@ -10,6 +10,8 @@ on:
       - 'electron/permissionPolicy.ts'
       - 'src/components/video-editor/project/useProjectSnapshotModel.ts'
       - 'electron/ipc/recording/diagnostics.ts'
+      - 'electron/ipc/ffmpeg/speechEnhancement.ts'
+      - 'src/components/video-editor/audio/audioRegionEditing.ts'
 permissions:
   contents: read
 jobs:

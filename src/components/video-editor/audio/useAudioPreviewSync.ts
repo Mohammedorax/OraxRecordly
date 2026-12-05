@@ -115,7 +115,6 @@ export function useAudioPreviewSync({
 	}, [ensureSourceAudioRunning]);
 
 	useEffect(() => {
-		let cancelled = false;
 		const existing = audioElementsRef.current;
 		const currentIds = new Set(resolvedUserTracks.map((track) => track.id));
 
@@ -150,7 +149,6 @@ export function useAudioPreviewSync({
 					const latestAudio = existing.get(track.id);
 
 					if (
-						cancelled ||
 						latestAudio !== audio ||
 						audioElementResourcesRef.current.get(track.id) !== track.sourceRef.path
 					) {
@@ -160,15 +158,12 @@ export function useAudioPreviewSync({
 
 					audioElementRevokersRef.current.set(track.id, resolved.revoke);
 					latestAudio.src = resolved.src;
+					setSourceLoadVersion((version) => version + 1);
 				})();
 			}
 
 			audio.volume = Math.max(0, Math.min(1, track.gain * previewVolume));
 		}
-
-		return () => {
-			cancelled = true;
-		};
 	}, [previewVolume, resolvedUserTracks]);
 
 	useEffect(() => {
@@ -338,11 +333,12 @@ export function useAudioPreviewSync({
 	}, []);
 
 	useEffect(() => {
+		void sourceLoadVersion;
 		const currentTimeMs = timelineTime * 1000;
 
 		for (const track of resolvedUserTracks) {
 			const audio = audioElementsRef.current.get(track.id);
-			if (!audio) continue;
+			if (!audio || !audioElementRevokersRef.current.has(track.id)) continue;
 
 			const startMs = track.timelineBinding.startMs;
 			const endMs = track.timelineBinding.endMs;
@@ -350,8 +346,9 @@ export function useAudioPreviewSync({
 
 			if (isPlaying && isInRegion) {
 				enablePitchPreservingPlayback(audio);
-				const audioOffset = (currentTimeMs - startMs) / 1000;
-				if (Math.abs(audio.currentTime - audioOffset) > 0.2) {
+				const audioOffset =
+					((track.sourceRef.sourceStartMs ?? 0) + currentTimeMs - startMs) / 1000;
+				if (Math.abs(audio.currentTime - audioOffset) > (audio.paused ? 0.001 : 0.2)) {
 					audio.currentTime = audioOffset;
 				}
 				const syncedPlaybackRate = getMediaSyncPlaybackRate({
@@ -369,7 +366,7 @@ export function useAudioPreviewSync({
 				audio.pause();
 			}
 		}
-	}, [isPlaying, resolvedUserTracks, timelineTime]);
+	}, [isPlaying, resolvedUserTracks, sourceLoadVersion, timelineTime]);
 
 	useEffect(() => {
 		if (resolvedSourceTracks.length === 0) {
