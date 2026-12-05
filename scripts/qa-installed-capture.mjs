@@ -12,6 +12,8 @@ try {
   }
   if(!browser) throw Error("Installed app did not expose a local test connection");
   const context=browser.contexts()[0];
+  context.on("weberror", e=>console.error("Renderer error",e.error()));
+  context.on("console", msg=>{ if(msg.type()==="error" || msg.type()==="warning") console.error(msg.text()) });
   const ready=async () => {
     for(let n=0;n<60;n++){
       for(const page of context.pages()) if(await page.evaluate(()=>Boolean(window.electronAPI)).catch(()=>false)) return page;
@@ -62,14 +64,18 @@ try {
     console.log("Native recorder stop",stopped);
     if(!stopped?.success) throw Error(JSON.stringify(stopped));
   } else {
-    await hud.getByRole('button',{name:/^(Record|تسجيل)$/i}).click({timeout:20000});
+    const trigger=hud.getByRole('button',{name:/^(Record|تسجيل)$/i});
+    await trigger.focus();
+    await trigger.press("Enter");
     const stop=hud.getByRole("button",{name:/^(Stop|إيقاف)$/i});
     try {
       await stop.waitFor({timeout:30000});
     } catch(error) {
       for (const target of context.pages()) {
         const body=await target.locator("body").innerText({timeout:1500}).catch(()=>"");
-        console.error("Window after record action", target.url(),body);
+        console.error("Window after record action", target.url(),body,
+          await target.locator("button").evaluateAll(buttons=>buttons.map(b=>[b.getAttribute("aria-label"),b.getAttribute("title"),b.disabled])));
+        await target.screenshot({path:"capture/controls.png",timeout:3000}).catch(()=>{});
       }
       throw error;
     }
