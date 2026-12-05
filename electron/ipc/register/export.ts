@@ -1049,12 +1049,16 @@ export function registerExportHandlers() {
 	 * Recording and exporting both fail only after the disk fills, which costs a
 	 * take or a rendered export. The renderer asks first and refuses early instead.
 	 */
-	ipcMain.handle("get-available-disk-space", async (_event, targetPath?: string) => {
+	ipcMain.handle("get-available-disk-space", async (_event, targetPath?: string, targetKind?: "export-temp" | "output-file") => {
 		try {
-			const directory =
-				typeof targetPath === "string" && targetPath.length > 0
-					? targetPath
-					: await getRecordingsDir();
+			let directory: string;
+			if (targetKind === "export-temp") {
+				directory = app.getPath("temp");
+			} else if (typeof targetPath === "string" && targetPath.length > 0) {
+				directory = targetKind === "output-file" ? path.dirname(targetPath) : targetPath;
+			} else {
+				directory = await getRecordingsDir();
+			}
 			const stats = await fs.statfs(directory);
 			return {
 				success: true,

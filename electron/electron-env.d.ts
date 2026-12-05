@@ -611,7 +611,7 @@ interface Window {
 		discardExportedTemp: (tempPath: string) => Promise<{ success: boolean; error?: string }>;
 		getExportDirectory: () => Promise<{ success: boolean; path?: string; error?: string }>;
 		/** Free space on the volume a capture or export will write to. */
-		getAvailableDiskSpace: (targetPath?: string) => Promise<{
+		getAvailableDiskSpace: (targetPath?: string, targetKind?: "export-temp" | "output-file") => Promise<{
 			success: boolean;
 			path?: string;
 			availableBytes?: number;

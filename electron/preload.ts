@@ -1298,8 +1298,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
 		}>;
 	},
 	/** Free space on the volume a capture or export will write to. */
-	getAvailableDiskSpace: (targetPath?: string) => {
-		return ipcRenderer.invoke("get-available-disk-space", targetPath) as Promise<{
+	getAvailableDiskSpace: (targetPath?: string, targetKind?: "export-temp" | "output-file") => {
+		return ipcRenderer.invoke("get-available-disk-space", targetPath, targetKind) as Promise<{
 			success: boolean;
 			path?: string;
 			availableBytes?: number;

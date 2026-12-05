@@ -178,8 +178,31 @@ export function useExportRunner(input: ExportRunnerInput) {
 			let exportedPipelineModel: ExportPipelineModel = exportPipelineModel;
 
 			try {
-				// Check free space before rendering a single frame.
-				const diskSpace = await checkCaptureDiskSpace();
+				let exportSaveDirectory: string | null = null;
+				if (
+					options?.destination !== "share" &&
+					settings.alwaysAskExportLocation !== true &&
+					!smokeExportConfig.enabled &&
+					window.electronAPI?.getExportDirectory
+				) {
+					const exportDirectoryResult = await window.electronAPI.getExportDirectory();
+					if (exportWasCancelled()) return;
+					if (exportDirectoryResult?.success && exportDirectoryResult.path) {
+						exportSaveDirectory = exportDirectoryResult.path;
+					}
+				}
+
+				// Rendering writes to Electron's temp directory even when the source recording
+				// and final destination are on different volumes.
+				let diskSpace = await checkCaptureDiskSpace(undefined, "export-temp");
+				if (exportWasCancelled()) return;
+				const outputFile = smokeExportConfig.enabled ? smokeExportConfig.outputPath : null;
+				if (diskSpace.verdict !== "insufficient" && (outputFile || exportSaveDirectory)) {
+					diskSpace = await checkCaptureDiskSpace(
+						outputFile || exportSaveDirectory || undefined,
+						outputFile ? "output-file" : undefined,
+					);
+				}
 				if (exportWasCancelled()) return;
 				if (diskSpace.verdict === "insufficient" && diskSpace.availableBytes !== null) {
 					const message = t(
@@ -201,19 +224,6 @@ export function useExportRunner(input: ExportRunnerInput) {
 						window.close();
 					}
 					return;
-				}
-
-				let exportSaveDirectory: string | null = null;
-				if (
-					settings.alwaysAskExportLocation !== true &&
-					!smokeExportConfig.enabled &&
-					window.electronAPI?.getExportDirectory
-				) {
-					const exportDirectoryResult = await window.electronAPI.getExportDirectory();
-					if (exportWasCancelled()) return;
-					if (exportDirectoryResult?.success && exportDirectoryResult.path) {
-						exportSaveDirectory = exportDirectoryResult.path;
-					}
 				}
 
 				if (
