@@ -103,6 +103,9 @@ jobs:
             fi
             node scripts/qa-installed-capture.mjs
           fi
+      - name: Verify macOS video and audio presentation end times
+        if: runner.os == 'macOS'
+        run: python scripts/qa-macos-capture-duration.py
       - name: Verify independent window capture from the Windows installation
         if: runner.os == 'Windows'
         shell: pwsh
