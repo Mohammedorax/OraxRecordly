@@ -12,6 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest]
+        input: [fresh, previous]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 65
     steps:
@@ -25,7 +26,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for attempt in {1..60}; do
-            if [[ -n "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/47536648684/artifacts --jq '.artifacts[] | select(.name == "installer-macOS") | .id')" ]]; then exit 0; fi
+            if [[ -n "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/47538256700/artifacts --jq '.artifacts[] | select(.name == "installer-macOS") | .id')" ]]; then exit 0; fi
             sleep 10
           done
           exit 1
@@ -33,7 +34,7 @@ jobs:
         with:
           name: installer-${{ runner.os }}
           path: release
-          run-id: 47536648684
+          run-id: 47538256700
           github-token: ${{ github.token }}
       - name: Package and install macOS
         if: runner.os == 'macOS'
@@ -47,7 +48,15 @@ jobs:
           exe=$(plutil -extract CFBundleExecutable raw "$bundle/Info.plist")
           test -x "$bundle/MacOS/$exe"
           echo "INSTALLED_APP=$bundle/MacOS/$exe" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        if: matrix.input == 'previous'
+        with:
+          name: five-minute-live-recording
+          path: capture
+          run-id: 47536492869
+          github-token: ${{ github.token }}
       - name: Verify freshly captured window isolation from the installed macOS package
+        if: matrix.input == 'fresh' 
         run: |
           mkdir -p "$RUNNER_TEMP/isolation/capture"
           swiftc scripts/qa-macos-window-isolation.swift -o "$RUNNER_TEMP/windows"
@@ -62,6 +71,7 @@ jobs:
           node_modules/ffmpeg-static/ffmpeg -v error -ss 5 -i "$RUNNER_TEMP"/isolation/capture/*.mp4 -frames:v 1 -vf 'crop=32:32,scale=1:1' -pix_fmt rgb24 -f rawvideo "$RUNNER_TEMP/isolation/pixel"
           python -c 'from pathlib import Path; import os; r,g,b=(Path(os.environ["RUNNER_TEMP"])/"isolation/pixel").read_bytes(); print(r,g,b); assert r>180 and g<60 and b<60'
       - name: Present and capture the selectable calibration window
+        if: matrix.input == 'fresh'
         run: |
           node scripts/install-ffmpeg-static.mjs
           mkdir -p capture
@@ -76,17 +86,18 @@ jobs:
           QA_CAPTURE_WINDOW='Recordly calibration movie' node scripts/qa-installed-capture.mjs
       - uses: actions/upload-artifact@v4
         with:
-          name: five-minute-live-recording
+          name: five-minute-live-recording-${{ matrix.input }}
           path: capture/
           retention-days: 7
       - name: Export actual recording with installed editor
         run: |
-          export QA_LIVE_RECORDING=$(python -c 'import json; print(json.load(open("capture/permission.json"))["recording"])')
+          node scripts/install-ffmpeg-static.mjs
+          export QA_LIVE_RECORDING=$(python -c 'from pathlib import Path; print(next(Path("capture").glob("*.mp4")).resolve())')
           QA_EXPECT_SOURCE_DIMENSIONS=1 python scripts/qa-installed-export.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: installed-live-macos
+          name: installed-live-macos-${{ matrix.input }}
           path: |
             capture/
             qa-output/
