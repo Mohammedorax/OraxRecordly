@@ -39,6 +39,21 @@ try {
   await hud.reload({waitUntil:"domcontentloaded"});
   await hud.waitForFunction(()=>!!window.electronAPI);
   await wait(1500);
+  if(process.env.QA_PROBE_MICROPHONE) {
+    result.microphone=await hud.evaluate(async()=>{
+      const inputs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="audioinput");
+      try {
+        const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+        const track=stream.getAudioTracks()[0];
+        const details={granted:!!track,device:track?.label,inputs:inputs.map(d=>d.label)};
+        stream.getTracks().forEach(t=>t.stop());
+        return details;
+      } catch(e) {
+        return {granted:false,name:e.name,message:e.message,inputs:inputs.map(d=>d.label)};
+      }
+    });
+    console.log("Microphone permission probe", result.microphone);
+  }
   const directory=await hud.evaluate(()=>window.electronAPI.getRecordingsDirectory());
   console.log("Recording directory",directory);
   const previousFiles = new Set(await fs.readdir(directory.path,{recursive:true}).catch(() => []));

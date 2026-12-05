@@ -1,0 +1,69 @@
+name: Final Linux installed microphone
+on:
+  push:
+    branches: [codex/export-platform-qa]
+    paths: ['.github/workflows/linux-installed-microphone.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer-Linux
+          path: release
+          run-id: 47539317556
+          github-token: ${{ github.token }}
+      - name: Record actual display, system output and distinct virtual microphone
+        run: |
+          set -o pipefail
+          sudo apt-get install -y ./release/*.deb pulseaudio ffmpeg openbox xcompmgr
+          pkg=$(dpkg-deb -f release/*.deb Package)
+          export INSTALLED_APP=$(dpkg -L "$pkg" | grep -Ei '^/opt/[^/]+/recordly$')
+          test -x "$INSTALLED_APP"
+          pulseaudio --exit-idle-time=-1 --start
+          pactl load-module module-null-sink sink_name=qa
+          pactl load-module module-null-sink sink_name=qa_mic_bus
+          pactl load-module module-remap-source master=qa_mic_bus.monitor source_name=qa_mic source_properties=device.description=QA_Microphone
+          pactl set-default-sink qa
+          pactl set-default-source qa_mic
+          pactl list short sources
+          ffmpeg -hide_banner -loglevel error -f lavfi -i sine=f=600:d=90 -ar 48000 "$RUNNER_TEMP/system.wav"
+          ffmpeg -hide_banner -loglevel error -f lavfi -i sine=f=1300:d=90 -ar 48000 "$RUNNER_TEMP/mic.wav"
+          paplay --device=qa "$RUNNER_TEMP/system.wav" &
+          paplay --device=qa_mic_bus "$RUNNER_TEMP/mic.wav" &
+          export QA_PROBE_MICROPHONE=1
+          mkdir -p capture
+          xvfb-run -a -s "-screen 0 1920x1080x24" bash -c '
+            openbox >/tmp/qa-openbox.log 2>&1 &
+            xcompmgr -a >/tmp/qa-compositor.log 2>&1 &
+            sleep 2
+            node scripts/qa-installed-capture.mjs
+          ' 2>&1 | tee capture/app.log
+          python - <<'PY'
+          import json, pathlib, subprocess, math, array
+          root=pathlib.Path("capture")
+          metadata=json.loads((root/"permission.json").read_text())
+          movie,=root.glob("*.webm")
+          samples=array.array("h",subprocess.check_output(["ffmpeg","-loglevel","error","-ss","4","-i",movie,"-vn","-t","1","-ac","1","-ar","8000","-f","s16le","-"]))
+          def rms(f):
+              theta=2*math.pi*f/8000
+              return abs(sum(x*complex(math.cos(i*theta),math.sin(i*theta)) for i,x in enumerate(samples)))/len(samples)
+          levels={"system600Hz":rms(600),"microphone1300Hz":rms(1300),"control780Hz":rms(780)}
+          (root/"audio-levels.json").write_text(json.dumps(levels))
+          print(levels,metadata)
+          assert metadata["microphone"]["granted"] and min(levels["system600Hz"],levels["microphone1300Hz"])>max(30,10*levels["control780Hz"])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-microphone
+          path: capture/
+          retention-days: 7
