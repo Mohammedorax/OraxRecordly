@@ -8,6 +8,7 @@ on:
       - 'electron/ipc/export/native-video.ts'
       - 'electron/native/ScreenCaptureKitRecorder.swift'
       - 'electron/permissionPolicy.ts'
+      - 'electron/ipc/recording/diagnostics.ts'
 permissions:
   contents: read
 jobs:
