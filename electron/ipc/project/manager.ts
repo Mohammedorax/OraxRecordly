@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, constants as fsConstants, realpathSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -5,7 +6,7 @@ import { app } from "electron";
 import type { ProjectPreviewData } from "../../../src/types/projectPreview";
 import { getDefaultRecordingsDir, RECORDINGS_DIR, USER_DATA_PATH } from "../../appPaths";
 import { buildMediaUrl, getMediaServerBaseUrl } from "../../mediaServer";
-import { isSupportedLocalMediaPath } from "../../mediaTypes";
+import { getMediaContentType, isSupportedLocalMediaPath } from "../../mediaTypes";
 import {
 	LEGACY_PROJECT_FILE_EXTENSIONS,
 	MAX_RECENT_PROJECTS,
@@ -15,6 +16,8 @@ import {
 	RECENT_PROJECTS_FILE,
 	RECORDINGS_SETTINGS_FILE,
 } from "../constants";
+import { getFfmpegBinaryPath } from "../ffmpeg/binary";
+import { probeNativeVideoMetadata } from "../ffmpeg/metadata";
 import {
 	approvedLocalReadPaths,
 	currentProjectPath,
@@ -31,6 +34,9 @@ import {
 	normalizeVideoSourcePath,
 	parseJsonWithByteOrderMark,
 } from "../utils";
+import { getProjectBackupPath, writeProjectFileAtomically } from "./atomicSave";
+import { createUntitledProject } from "./createUntitledProject";
+import { persistRecentMetadata } from "./recentMetadata";
 import { hasFreshProjectThumbnail } from "./thumbnailFreshness";
 
 export { normalizePath, normalizeVideoSourcePath };
@@ -202,9 +208,8 @@ export async function resolveProjectMediaSources(project: unknown): Promise<
 		};
 	}
 
-	try {
-		await fs.access(normalizedVideoPath, fsConstants.F_OK);
-	} catch {
+	const recording = await fs.stat(normalizedVideoPath).catch(() => null);
+	if (!recording?.isFile()) {
 		return {
 			success: false,
 			// The renderer turns this into an explanation instead of showing the raw
@@ -302,22 +307,6 @@ export async function rememberRecentProject(projectPath: string) {
 	await saveRecentProjectPaths([projectPath, ...existingPaths]);
 }
 
-/**
- * Drops a path from the recent list.
- *
- * Used when a project can no longer be opened because its recording is gone: an
- * entry that always fails is worse than no entry, and it otherwise keeps coming
- * back every time the editor starts.
- */
-export async function forgetRecentProject(projectPath: string) {
-	const normalized = normalizePath(projectPath);
-	const existingPaths = await loadRecentProjectPaths();
-	const remaining = existingPaths.filter((value) => normalizePath(value) !== normalized);
-	if (remaining.length !== existingPaths.length) {
-		await saveRecentProjectPaths(remaining);
-	}
-}
-
 export async function buildProjectLibraryEntry(
 	projectPath: string,
 	projectsDir: string,
@@ -392,7 +381,7 @@ export async function listProjectLibraryEntries() {
 		.filter((entry): entry is ProjectLibraryEntry => entry != null)
 		.sort((left, right) => right.updatedAt - left.updatedAt);
 
-	await saveRecentProjectPaths(entries.map((entry) => entry.path));
+	await persistRecentMetadata(() => saveRecentProjectPaths(entries.map((entry) => entry.path)));
 
 	return {
 		projectsDir,
@@ -400,7 +389,7 @@ export async function listProjectLibraryEntries() {
 	};
 }
 
-function isLoadableProjectData(projectData: unknown) {
+function isLoadableProjectData(projectData: unknown): projectData is Record<string, unknown> {
 	if (!projectData || typeof projectData !== "object" || Array.isArray(projectData)) {
 		return false;
 	}
@@ -423,6 +412,50 @@ function isLoadableProjectData(projectData: unknown) {
 	);
 }
 
+/** Offer recovery only for an unreadable primary or a backup selected in the open dialog. */
+export async function openProjectWithBackupRecovery(
+	filePath: string,
+	confirmRecovery: (projectName: string, selectedBackup: boolean, modified: Date) => Promise<boolean>,
+	allowExplicitBackup = false,
+) {
+	const selectedBackup = allowExplicitBackup && /\.bak$/i.test(filePath);
+	const sourcePath = selectedBackup ? filePath.slice(0, -4) : filePath;
+	const canRecover =
+		hasProjectFileExtension(sourcePath) || path.extname(sourcePath).toLowerCase() === ".json";
+	const original = selectedBackup
+		? {
+				success: false,
+				canceled: false,
+				code: "project-invalid",
+				message: "Invalid project backup",
+			}
+		: await loadProjectFromPath(filePath);
+	if (original.success || original.code !== "project-invalid" || !canRecover) return original;
+
+	let backup: unknown;
+	let modified: Date;
+	try {
+		const backupPath = selectedBackup ? filePath : getProjectBackupPath(sourcePath);
+		modified = (await fs.stat(backupPath)).mtime;
+		backup = parseJsonWithByteOrderMark(await fs.readFile(backupPath, "utf-8"));
+	} catch {
+		return original;
+	}
+	if (!isLoadableProjectData(backup)) return original;
+	const mediaSources = await resolveProjectMediaSources(backup);
+	if (!mediaSources.success && mediaSources.code !== "media-missing") return original;
+
+	if (!(await confirmRecovery(path.basename(sourcePath), selectedBackup, modified))) {
+		return { success: false, canceled: true };
+	}
+	const recoveredPath = await createUntitledProject(
+		await getProjectsDir(),
+		JSON.stringify({ ...backup, projectId: randomUUID() }, null, 2),
+		"Recovered Project",
+	);
+	return loadProjectFromPath(recoveredPath);
+}
+
 /** Read a listed project's preview without changing the active project or recording session. */
 export async function readProjectPreview(projectPath: string): Promise<ProjectPreviewData> {
 	if (typeof projectPath !== "string") throw new Error("Invalid project path");
@@ -438,7 +471,7 @@ export async function readProjectPreview(projectPath: string): Promise<ProjectPr
 	if (!baseUrl) throw new Error("Media server is not ready");
 	await rememberApprovedLocalReadPath(media.videoPath);
 	return {
-		project: project as ProjectPreviewData["project"],
+		project: project as unknown as ProjectPreviewData["project"],
 		videoUrl: buildMediaUrl(baseUrl, media.videoPath),
 	};
 }
@@ -453,6 +486,10 @@ export async function loadProjectFromPath(projectPath: string) {
 		return {
 			success: false,
 			canceled: false,
+			code:
+				error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === "ENOENT"
+					? "project-invalid"
+					: undefined,
 			message: `Failed to read project file: ${error instanceof Error ? error.message : String(error)}`,
 		};
 	}
@@ -460,21 +497,17 @@ export async function loadProjectFromPath(projectPath: string) {
 		return {
 			success: false,
 			canceled: false,
+			code: "project-invalid",
 			message: "Invalid project file format",
 		};
 	}
 	const mediaSources = await resolveProjectMediaSources(project);
 
 	if (!mediaSources.success) {
-		// A project whose recording is gone can never open; stop offering it.
-		if (mediaSources.code === "media-missing") {
-			await forgetRecentProject(normalizedPath).catch((error) =>
-				console.warn("Could not drop the unusable recent project", error),
-			);
-		}
 		return {
 			success: false,
 			canceled: false,
+			path: normalizedPath,
 			code: mediaSources.code,
 			message: mediaSources.message,
 		};
@@ -499,7 +532,7 @@ export async function loadProjectFromPath(projectPath: string) {
 		}
 	}
 	await replaceApprovedSessionLocalReadPaths(approvedProjectPaths);
-	await rememberRecentProject(normalizedPath);
+	await persistRecentMetadata(() => rememberRecentProject(normalizedPath));
 
 	setCurrentProjectPath(normalizedPath);
 	setCurrentVideoPath(mediaSources.videoPath);
@@ -512,6 +545,49 @@ export async function loadProjectFromPath(projectPath: string) {
 		path: normalizedPath,
 		project,
 	};
+}
+
+export async function readMissingProjectRecording(projectPath: string) {
+	const project = parseJsonWithByteOrderMark(await fs.readFile(projectPath, "utf-8"));
+	if (!isLoadableProjectData(project)) throw new Error("Invalid project file format");
+	const media = await resolveProjectMediaSources(project);
+	if (media.success || media.code !== "media-missing") {
+		throw new Error("This project does not have a missing recording");
+	}
+	return project as Record<string, unknown> & { videoPath: string };
+}
+
+export async function relinkProjectRecording(
+	projectPath: string,
+	expectedVideoPath: string,
+	replacementPath: string,
+) {
+	const replacement = await fs.realpath(replacementPath);
+	if (
+		!getMediaContentType(replacement).startsWith("video/") ||
+		!(await fs.stat(replacement)).isFile()
+	) {
+		throw new Error("Select an existing video file");
+	}
+	await fs.access(replacement, fsConstants.R_OK);
+	await probeNativeVideoMetadata(getFfmpegBinaryPath(), replacement);
+
+	const realProjectPath = await fs.realpath(projectPath);
+	const project = await readMissingProjectRecording(realProjectPath);
+	if (project.videoPath !== expectedVideoPath) {
+		throw new Error("The recording path changed while the file picker was open");
+	}
+	await writeProjectFileAtomically(
+		realProjectPath,
+		JSON.stringify({ ...project, videoPath: replacement }, null, 2),
+		async () => {
+			const currentProject = await readMissingProjectRecording(realProjectPath);
+			if (JSON.stringify(currentProject) !== JSON.stringify(project)) {
+				throw new Error("The project changed while the recording was being verified");
+			}
+		},
+	);
+	return loadProjectFromPath(projectPath);
 }
 
 export function isTrustedProjectPath(filePath?: string | null): boolean {

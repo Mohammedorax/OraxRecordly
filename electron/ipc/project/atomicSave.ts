@@ -128,12 +128,16 @@ async function commitProjectFile(projectPath: string, contents: string): Promise
 export async function writeProjectFileAtomically(
 	projectPath: string,
 	contents: string,
+	beforeCommit?: () => Promise<void>,
 ): Promise<void> {
 	const queueKey = getQueueKey(projectPath);
 	const previousWrite = pendingWrites.get(queueKey) ?? Promise.resolve();
 	const currentWrite = previousWrite
 		.catch(() => undefined)
-		.then(() => commitProjectFile(projectPath, contents));
+		.then(async () => {
+			await beforeCommit?.();
+			await commitProjectFile(projectPath, contents);
+		});
 	pendingWrites.set(queueKey, currentWrite);
 
 	try {

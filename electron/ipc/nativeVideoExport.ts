@@ -145,23 +145,22 @@ export function getPreferredNativeVideoEncoders(platform: NodeJS.Platform): stri
 function getLibx264ModeArgs(encodingMode: NativeExportEncodingMode): string[] {
 	switch (encodingMode) {
 		case "fast":
-			return ["-preset", "ultrafast", "-tune", "zerolatency"];
+			return ["-preset", "veryfast", "-crf", "25"];
 		case "quality":
-			return ["-preset", "slow"];
+			return ["-preset", "slow", "-crf", "19"];
 		case "balanced":
 		default:
-			return ["-preset", "medium"];
+			return ["-preset", "medium", "-crf", "22"];
 	}
 }
 
-function getBitrateArgs(bitrate: number): string[] {
+function getBitrateArgs(bitrate: number, cappedQuality = false): string[] {
 	const effectiveBitrate = Math.max(1_500_000, Math.round(bitrate));
 	const maxRate = Math.max(effectiveBitrate, Math.round(effectiveBitrate * 1.2));
 	const bufferSize = Math.max(maxRate * 2, effectiveBitrate * 2);
 
 	return [
-		"-b:v",
-		String(effectiveBitrate),
+		...(cappedQuality ? [] : ["-b:v", String(effectiveBitrate)]),
 		"-maxrate",
 		String(maxRate),
 		"-bufsize",
@@ -317,7 +316,7 @@ export function buildNativeVideoExportArgs(
 		encoder,
 		"-g",
 		String(Math.max(1, Math.round(options.frameRate * 5))),
-		...getBitrateArgs(options.bitrate),
+		...getBitrateArgs(options.bitrate, encoder === "libx264"),
 	];
 
 	if (encoder === "libx264") {

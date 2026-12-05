@@ -742,6 +742,7 @@ interface Window {
 			path?: string;
 			project?: unknown;
 			extension?: string;
+			code?: string;
 			message?: string;
 			canceled?: boolean;
 			error?: string;
@@ -882,6 +883,7 @@ interface Window {
 			success: boolean;
 			path?: string;
 			project?: unknown;
+			code?: string;
 			message?: string;
 			canceled?: boolean;
 			error?: string;
@@ -890,6 +892,7 @@ interface Window {
 			success: boolean;
 			path?: string;
 			project?: unknown;
+			code?: string;
 			message?: string;
 			canceled?: boolean;
 			error?: string;
@@ -1083,6 +1086,18 @@ interface Window {
 			message?: string;
 			/** Machine-readable failure kind, e.g. `media-missing`. */
 			code?: string;
+			canceled?: boolean;
+			error?: string;
+		}>;
+		relinkProjectRecording: (
+			filePath: string,
+			labels: import("./ipc/project/relinkRecording").RecordingRelinkLabels,
+		) => Promise<{
+			success: boolean;
+			path?: string;
+			project?: unknown;
+			code?: string;
+			message?: string;
 			canceled?: boolean;
 			error?: string;
 		}>;

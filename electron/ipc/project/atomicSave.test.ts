@@ -93,6 +93,30 @@ describe("writeProjectFileAtomically", () => {
 		await expectNoTemporaryArtifacts();
 	});
 
+	it("checks an overlapping writer against the newly committed project before replacing it", async () => {
+		const requireUnusedName = async () => {
+			if ((await fs.readdir(tempDir)).includes(path.basename(projectPath))) {
+				throw new Error("Project name already in use");
+			}
+		};
+		const first = writeProjectFileAtomically(
+			projectPath,
+			'{"projectId":"first"}',
+			requireUnusedName,
+		);
+		const second = writeProjectFileAtomically(
+			projectPath,
+			'{"projectId":"second"}',
+			requireUnusedName,
+		);
+		await expect(Promise.allSettled([first, second])).resolves.toMatchObject([
+			{ status: "fulfilled" },
+			{ status: "rejected", reason: { message: "Project name already in use" } },
+		]);
+		await expect(fs.readFile(projectPath, "utf-8")).resolves.toBe('{"projectId":"first"}');
+		await expectNoTemporaryArtifacts();
+	});
+
 	it.skipIf(process.platform === "win32")(
 		"preserves exact project permission bits despite the process umask",
 		async () => {

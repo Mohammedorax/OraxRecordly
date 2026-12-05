@@ -5,11 +5,15 @@ import { chromium, defineConfig } from "@playwright/test";
 // language has been chosen yet, but the UI specs assert English copy. Seed an
 // explicit English choice for every browser context so the suite keeps testing
 // the English UI on purpose rather than by accident.
+const productionUi = process.env.RECORDLY_UI_PRODUCTION === "1";
+const port = productionUi ? 5179 : 5178;
+const baseURL = `http://127.0.0.1:${port}`;
+
 const ENGLISH_LOCALE_STORAGE_STATE = {
 	cookies: [],
 	origins: [
 		{
-			origin: "http://127.0.0.1:5178",
+			origin: baseURL,
 			localStorage: [{ name: "recordly.locale", value: "en" }],
 		},
 	],
@@ -105,7 +109,7 @@ export default defineConfig({
 	// workers starve each other on this class of box. The default is unchanged so
 	// a normal CI runner keeps its usual parallelism.
 	use: {
-		baseURL: "http://127.0.0.1:5178",
+		baseURL,
 		viewport: { width: 1440, height: 1000 },
 		trace: "retain-on-failure",
 		storageState: ENGLISH_LOCALE_STORAGE_STATE,
@@ -115,9 +119,10 @@ export default defineConfig({
 		env: { RECORDLY_RENDERER_ONLY: "1" },
 		// `tests/ui/vite.config.mts` inherits vite.config.ts and only disables HMR,
 		// so a suite run cannot be reloaded mid-test by concurrent edits to src/.
-		command:
-			"npx vite --config tests/ui/vite.config.mts --host 127.0.0.1 --port 5178 --strictPort",
-		url: "http://127.0.0.1:5178",
+		command: productionUi
+			? "node node_modules/vite/bin/vite.js preview --config tests/ui/vite.config.mts --host 127.0.0.1 --port 5179 --strictPort"
+			: "node node_modules/vite/bin/vite.js --config tests/ui/vite.config.mts --host 127.0.0.1 --port 5178 --strictPort",
+		url: baseURL,
 		reuseExistingServer: !process.env.CI,
 	},
 });

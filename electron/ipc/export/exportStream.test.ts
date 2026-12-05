@@ -11,6 +11,7 @@ vi.mock("electron", () => ({
 			if (key === "temp") {
 				return TMP_ROOT;
 			}
+			if (key === "userData") return path.join(TMP_ROOT, "profile");
 			throw new Error(`Unexpected app.getPath key: ${key}`);
 		},
 	},
@@ -19,9 +20,13 @@ vi.mock("electron", () => ({
 import {
 	cleanupAllExportStreams,
 	closeExportStream,
+	discardOwnedExportPath,
 	hasExportStream,
 	isOwnedExportPath,
+	moveOwnedExportPath,
 	openExportStream,
+	registerOwnedExportPath,
+	replaceOwnedExportPath,
 	writeToExportStream,
 } from "./exportStream";
 
@@ -45,10 +50,36 @@ describe("exportStream", () => {
 	});
 
 	afterEach(async () => {
+		vi.restoreAllMocks();
 		await cleanupAllExportStreams();
 		await Promise.allSettled(
 			openedTempPaths.map((tempPath) => fs.rm(tempPath, { force: true })),
 		);
+	});
+
+	it("completes a short positional write before reporting the output size", async () => {
+		const open = vi.spyOn(fs, "open");
+		const { streamId, tempPath } = await openExportStream();
+		const handle = await open.mock.results[0].value;
+		const write = handle.write.bind(handle);
+		vi.spyOn(handle, "write").mockImplementationOnce(() => write(Buffer.from([7]), 0, 1, 2));
+		await writeToExportStream(streamId, 2, new Uint8Array([7, 8, 9]));
+		expect((await closeExportStream(streamId)).bytesWritten).toBe(5);
+		expect(Array.from(await readBytes(tempPath))).toEqual([0, 0, 7, 8, 9]);
+	});
+
+	it("discards partial output after a failed write", async () => {
+		const open = vi.spyOn(fs, "open");
+		const { streamId, tempPath } = await openExportStream();
+		await writeToExportStream(streamId, 0, new Uint8Array([1]));
+		const handle = await open.mock.results[0].value;
+		vi.spyOn(handle, "write").mockRejectedValueOnce(new Error("disk full"));
+		await expect(writeToExportStream(streamId, 1, new Uint8Array([2]))).rejects.toThrow(
+			"disk full",
+		);
+		await expect(closeExportStream(streamId)).rejects.toThrow("disk full");
+		expect(isOwnedExportPath(tempPath)).toBe(false);
+		await expect(fs.stat(tempPath)).rejects.toMatchObject({ code: "ENOENT" });
 	});
 
 	it("persists multiple chunks in order and reports the highest watermark on close", async () => {
@@ -135,5 +166,64 @@ describe("exportStream", () => {
 		await expect(openExportStream({ extension: "MP4" })).rejects.toThrow(
 			/Invalid export stream extension/,
 		);
+	});
+
+	it("cleans only the abandoned renderer's open and completed files", async () => {
+		const active = await openExportStream(undefined, 4);
+		const finished = await openExportStream(undefined, 4);
+		const other = await openExportStream(undefined, 5);
+		await closeExportStream(finished.streamId);
+		await closeExportStream(other.streamId);
+		const nativePath = path.join(TMP_ROOT, "recordly-export-video-123-abcd.mp4");
+		const unownedPath = path.join(TMP_ROOT, "recordly-export-video-123-else.mp4");
+		await fs.writeFile(nativePath, "native");
+		await fs.writeFile(unownedPath, "keep");
+		await registerOwnedExportPath(nativePath, { rendererId: 4 });
+
+		await cleanupAllExportStreams(4);
+
+		expect(hasExportStream(active.streamId)).toBe(false);
+		for (const candidate of [
+			path.dirname(active.tempPath),
+			path.dirname(finished.tempPath),
+			nativePath,
+		]) {
+			await expect(fs.stat(candidate)).rejects.toMatchObject({ code: "ENOENT" });
+		}
+		await expect(fs.stat(other.tempPath)).resolves.toBeDefined();
+		await expect(fs.readFile(unownedPath, "utf8")).resolves.toBe("keep");
+	});
+
+	it("lets an in-progress save finish while abandoning its renderer", async () => {
+		const { streamId, tempPath } = await openExportStream(undefined, 6);
+		await writeToExportStream(streamId, 0, new Uint8Array([2, 4, 6]));
+		await closeExportStream(streamId);
+		const destination = path.join(path.dirname(tempPath), "selected-by-user.mp4");
+		let finishMove = () => {};
+		const ready = new Promise<void>((resolve) => {
+			finishMove = resolve;
+		});
+		const save = moveOwnedExportPath(tempPath, async () => {
+			await ready;
+			await fs.rename(tempPath, destination);
+		});
+		const abandonment = cleanupAllExportStreams(6);
+		finishMove();
+		await expect(save).resolves.toBe(true);
+		await abandonment;
+
+		await expect(readBytes(destination)).resolves.toEqual(new Uint8Array([2, 4, 6]));
+		expect(isOwnedExportPath(tempPath)).toBe(false);
+	});
+
+	it("preserves stream directory ownership when muxing replaces the temp file", async () => {
+		const { streamId, tempPath } = await openExportStream();
+		await closeExportStream(streamId);
+		const muxedPath = tempPath.replace(/\.mp4$/, "-final.mp4");
+		await fs.rename(tempPath, muxedPath);
+		await replaceOwnedExportPath(tempPath, muxedPath);
+
+		await expect(discardOwnedExportPath(muxedPath)).resolves.toBe(true);
+		await expect(fs.stat(path.dirname(tempPath))).rejects.toMatchObject({ code: "ENOENT" });
 	});
 });

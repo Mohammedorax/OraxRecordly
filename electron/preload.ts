@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { KeycastKeystroke, KeycastSettings } from "../src/lib/keycast/keycastModel";
+import type { RecordingRelinkLabels } from "./ipc/project/relinkRecording";
 import type { RecordingSessionData } from "./ipc/types";
 
 type NativeVideoExportWriteResult = { success: boolean; error?: string };
@@ -1141,6 +1142,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	},
 	openProjectsDirectory: () => {
 		return ipcRenderer.invoke("open-projects-directory");
+	},
+	relinkProjectRecording: (filePath: string, labels: RecordingRelinkLabels) => {
+		return ipcRenderer.invoke("relink-project-recording", filePath, labels);
 	},
 	installDownloadedUpdate: () => {
 		return ipcRenderer.invoke("install-downloaded-update");

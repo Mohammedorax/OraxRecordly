@@ -15,6 +15,19 @@ import {
 	isNativeCudaOutOfMemory,
 } from "./nativeVideoExport";
 
+it.each([
+	["fast", "25"],
+	["balanced", "22"],
+	["quality", "19"],
+] as const)("encodes software H.264 with capped constant quality in %s mode", (encodingMode, crf) => {
+	const args = buildNativeVideoExportArgs("libx264", {
+		width: 1280, height: 720, frameRate: 30, bitrate: 4_000_000, encodingMode,
+	}, "output.mp4");
+	expect(args[args.indexOf("-crf") + 1]).toBe(crf);
+	expect(args[args.indexOf("-maxrate") + 1]).toBe("4800000");
+	expect(args).not.toContain("-b:v");
+});
+
 describe("buildTrimmedSourceAudioFilter", () => {
 	it("concatenates trimmed source segments into a single output label", () => {
 		expect(
