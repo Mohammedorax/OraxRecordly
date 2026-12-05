@@ -8,8 +8,9 @@ final class CalibrationWindow: NSWindow {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }
 let frame = NSRect(x: screen.frame.minX, y: screen.frame.minY, width: 1920, height: 1080)
-let window = CalibrationWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+let window = CalibrationWindow(contentRect: frame, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
 window.title = "Recordly calibration movie"
+window.titlebarAppearsTransparent = true
 window.setFrame(frame, display: true)
 window.level = .floating
 let player = AVPlayer(url: URL(fileURLWithPath: CommandLine.arguments[1]))
