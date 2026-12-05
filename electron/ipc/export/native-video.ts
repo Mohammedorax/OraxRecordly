@@ -3457,6 +3457,9 @@ export async function exportNativeStaticLayoutVideo(
 		if (!didRenderVideo && hasNativeStaticLayoutTimeline(options)) {
 			throw new Error("Native timeline-map export requires a GPU compositor backend");
 		}
+		if (!didRenderVideo && options.cursorTelemetry?.length) {
+			throw new Error("Native cursor overlay requires a GPU compositor backend");
+		}
 		if (!didRenderVideo && hasNativeStaticLayoutSourceCrop(options)) {
 			throw new Error("Native crop export requires a GPU compositor backend");
 		}
