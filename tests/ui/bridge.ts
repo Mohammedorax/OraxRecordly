@@ -1,4 +1,4 @@
-import { fileURLToPath } from "node:url";
+import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 export async function installDesktopBridge(
 	page: Page,
@@ -9,9 +9,22 @@ export async function installDesktopBridge(
 	await page.route("**/tests/ui/fixtures/*.mp4", async (route) => {
 		const name = new URL(route.request().url()).pathname.split("/").pop();
 		if (name !== "preview.mp4" && name !== "filmstrip.mp4") return route.fallback();
+		const media = await readFile(new URL(`./fixtures/${name}`, import.meta.url));
+		const headers = { "accept-ranges": "bytes", "content-type": "video/mp4" };
+		const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range ?? "");
+		if (!range) return route.fulfill({ headers, body: media });
+		const start = Number(range[1]);
+		const end = Math.min(range[2] ? Number(range[2]) : media.length - 1, media.length - 1);
+		if (start > end) {
+			return route.fulfill({
+				status: 416,
+				headers: { ...headers, "content-range": `bytes */${media.length}` },
+			});
+		}
 		await route.fulfill({
-			contentType: "video/mp4",
-			path: fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url)),
+			status: 206,
+			headers: { ...headers, "content-range": `bytes ${start}-${end}/${media.length}` },
+			body: media.subarray(start, end + 1),
 		});
 	});
 	await page.addInitScript(
