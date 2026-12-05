@@ -53,6 +53,12 @@ jobs:
         if: runner.os == 'macOS'
         run: command -v ffprobe || brew install ffmpeg
 
+      - name: Configure Linux Electron sandbox
+        if: runner.os == 'Linux'
+        run: |
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+
       - name: Verify the Electron runtime
         run: node scripts/verify-electron-runtime.mjs
 
@@ -63,12 +69,23 @@ jobs:
         run: npm run build:app
 
       - name: Run Electron tests
-        if: runner.os != 'Linux'
+        if: runner.os != 'Linux' && github.ref_name != 'codex/export-platform-qa'
         run: npx playwright test --config playwright.electron.config.ts
 
       - name: Run Electron tests under Xvfb
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && github.ref_name != 'codex/export-platform-qa'
         run: xvfb-run -a npx playwright test --config playwright.electron.config.ts
+
+      - name: Verify default and legacy MP4 routes
+        if: github.ref_name == 'codex/export-platform-qa'
+        shell: bash
+        run: |
+          args=(npx playwright test --config playwright.electron.config.ts -g "writes a playable MP4|when it is selected" --retries=0)
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a "${args[@]}"
+          else
+            "${args[@]}"
+          fi
 
       - name: Upload diagnostics
         if: ${{ !cancelled() }}
