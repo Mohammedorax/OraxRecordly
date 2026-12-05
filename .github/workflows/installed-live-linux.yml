@@ -46,9 +46,9 @@ jobs:
           echo "INSTALLED_APP=$exe" >> "$GITHUB_ENV"
       - name: Prepare desktop audio and codecs
         run: |
-          sudo apt-get install -y pulseaudio ffmpeg
+          sudo apt-get install -y pulseaudio ffmpeg openbox xcompmgr
           node scripts/install-ffmpeg-static.mjs
-          pulseaudio --start
+          pulseaudio --exit-idle-time=-1 --start
           pactl load-module module-null-sink sink_name=qa
           pactl set-default-sink qa
           pactl set-default-source qa.monitor
@@ -65,7 +65,12 @@ jobs:
           mkdir -p capture
           export QA_LIVE_REFERENCE="$RUNNER_TEMP/live-reference.mp4"
           python scripts/qa-installed-export.py --generate-only
-          xvfb-run -a -s "-screen 0 1920x1080x24" node scripts/qa-installed-capture.mjs
+          xvfb-run -a -s "-screen 0 1920x1080x24" bash -c '
+            openbox >/tmp/qa-openbox.log 2>&1 &
+            xcompmgr -a >/tmp/qa-xcompmgr.log 2>&1 &
+            sleep 2
+            node scripts/qa-installed-capture.mjs
+          '
           ls -lh capture
       - uses: actions/upload-artifact@v4
         if: matrix.recording == 'fresh'

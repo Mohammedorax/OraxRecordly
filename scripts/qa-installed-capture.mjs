@@ -64,7 +64,15 @@ try {
   } else {
     await hud.getByRole('button',{name:/^(Record|تسجيل)$/i}).click({timeout:20000});
     const stop=hud.getByRole("button",{name:/^(Stop|إيقاف)$/i});
-    await stop.waitFor({timeout:30000});
+    try {
+      await stop.waitFor({timeout:30000});
+    } catch(error) {
+      for (const target of context.pages()) {
+        const body=await target.locator("body").innerText({timeout:1500}).catch(()=>"");
+        console.error("Window after record action", target.url(),body);
+      }
+      throw error;
+    }
     if(process.env.QA_LIVE_REFERENCE) {
       const player=spawn("ffplay",["-v","error","-autoexit","-fs",process.env.QA_LIVE_REFERENCE],{stdio:"inherit"});
       const status=await new Promise((resolve,reject)=>{player.once("error",reject);player.once("exit",resolve);});
