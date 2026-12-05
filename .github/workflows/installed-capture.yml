@@ -24,7 +24,7 @@ jobs:
         with:
           name: installer-${{ runner.os }}
           path: release
-          run-id: 47527535757
+          run-id: 47529881133
           github-token: ${{ github.token }}
       - name: Package and install Windows
         if: runner.os == 'Windows'
@@ -49,10 +49,8 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/recordly-mount"
           hdiutil attach release/*.dmg -readonly -nobrowse -mountpoint "$RUNNER_TEMP/recordly-mount"
-          find "$RUNNER_TEMP/recordly-mount" -maxdepth 4 -print | head -100
-          plist=$(find "$RUNNER_TEMP/recordly-mount" -path '*/Contents/Info.plist' -print | awk 'NR==1')
-          test -f "$plist"
-          ditto "${plist%/Contents/Info.plist}" /Applications/OraxRecordly.app
+          test -f "$RUNNER_TEMP/recordly-mount/OraxRecordly.app/Contents/Info.plist"
+          ditto "$RUNNER_TEMP/recordly-mount/OraxRecordly.app" /Applications/OraxRecordly.app
           hdiutil detach "$RUNNER_TEMP/recordly-mount"
           bundle=/Applications/OraxRecordly.app/Contents
           exe=$(plutil -extract CFBundleExecutable raw "$bundle/Info.plist")
