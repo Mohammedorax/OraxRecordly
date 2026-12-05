@@ -24,6 +24,9 @@ try {
   console.log("Screen permission",result.screenPermission);
   if(process.platform==="darwin" && result.screenPermission.status!=="granted") throw Error("Screen recording requires interactive macOS consent");
   await page.evaluate(async()=>{await window.electronAPI.setRecordingPreferences({systemAudioEnabled:true,microphoneEnabled: navigator.platform.includes("Linux")});await window.electronAPI.showRecordingHud()});
+  // A compositor-free X11 desktop may replace the transparent HUD after its
+  // 1.2 s frame probe and 4 s presentation deadline.
+  if(process.platform === "linux") await wait(6500);
   let hud;
   for(let n=0;n<60&&!hud;n++) {
     for(const p of context.pages()) if(await p.getByRole('button', {name:/^(Record|تسجيل|اختر مصدراً للتسجيل|Choose.*source.*record)/i}).count().catch(()=>0)) { hud=p;break; }
