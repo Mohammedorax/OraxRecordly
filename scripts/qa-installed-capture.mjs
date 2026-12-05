@@ -12,6 +12,7 @@ try {
   }
   if(!browser) throw Error("Installed app did not expose a local test connection");
   const context=browser.contexts()[0];
+  context.on("dialog", async dialog=>{ console.error("App dialog",dialog.type(),dialog.message()); await dialog.dismiss(); });
   context.on("weberror", e=>console.error("Renderer error",e.error()));
   context.on("console", msg=>{ if(msg.type()==="error" || msg.type()==="warning") console.error(msg.text()) });
   const ready=async () => {
@@ -25,7 +26,7 @@ try {
   result.screenPermission=await page.evaluate(()=>window.electronAPI.getScreenRecordingPermissionStatus());
   console.log("Screen permission",result.screenPermission);
   if(process.platform==="darwin" && result.screenPermission.status!=="granted") throw Error("Screen recording requires interactive macOS consent");
-  await page.evaluate(async()=>{await window.electronAPI.setRecordingPreferences({systemAudioEnabled:true,microphoneEnabled: navigator.platform.includes("Linux")});await window.electronAPI.showRecordingHud()});
+  await page.evaluate(async()=>{await window.electronAPI.setRecordingPreferences({systemAudioEnabled:true,microphoneEnabled: navigator.platform.includes("Linux")});if(navigator.platform.includes("Linux")) await window.electronAPI.setCountdownDelay(0);await window.electronAPI.showRecordingHud()});
   // A compositor-free X11 desktop may replace the transparent HUD after its
   // 1.2 s frame probe and 4 s presentation deadline.
   if(process.platform === "linux") await wait(6500);
