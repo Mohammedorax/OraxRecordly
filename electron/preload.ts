@@ -50,6 +50,7 @@ type NativeStaticLayoutChunkMetric = {
 	backend:
 		| "cuda-overlay"
 		| "cuda-scale-cpu-pad"
+		| "cpu-static-composite"
 		| "cuda-static-composite"
 		| "nvidia-cuda-compositor"
 		| "windows-d3d11-compositor";

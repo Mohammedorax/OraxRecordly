@@ -287,6 +287,19 @@ describe("native static layout command builders", () => {
 		expect(args).toEqual(expect.arrayContaining([...FFMPEG_BT709_VIDEO_COLOR_ARGS]));
 	});
 
+	it("renders the same masked composition without a CUDA device", () => {
+		const args = buildNativePrecompositedStaticLayoutArgs({
+			...baseConfig, staticBackgroundPath: "background.png", maskPath: "mask.pgm", borderRadius: 12,
+		}, "cpu");
+		expect(args).not.toContain("-hwaccel");
+		expect(args).toContain("libx264");
+		expect(args).toContain("-crf");
+		const filters = args[args.indexOf("-filter_complex") + 1];
+		expect(filters).toContain("alphamerge");
+		expect(filters).toContain("overlay=");
+		expect(filters).not.toContain("scale_cuda");
+	});
+
 	it("creates an opaque PGM mask for square video corners and a partial mask for radius", () => {
 		const squareMask = createNativeSquircleMaskPgmBuffer(4, 4, 0);
 		expect(squareMask.subarray(squareMask.length - 16)).toEqual(Buffer.alloc(16, 255));

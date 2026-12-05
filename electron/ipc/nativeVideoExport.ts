@@ -75,6 +75,7 @@ export interface NativeVideoAudioMuxMetrics {
 export type NativeStaticLayoutBackend =
 	| "cuda-overlay"
 	| "cuda-scale-cpu-pad"
+	| "cpu-static-composite"
 	| "cuda-static-composite"
 	| "nvidia-cuda-compositor"
 	| "windows-d3d11-compositor";
@@ -498,6 +499,7 @@ export function buildNativeStaticBackgroundRenderArgs(
 
 export function buildNativePrecompositedStaticLayoutArgs(
 	config: NativeStaticLayoutExportArgsConfig,
+	backend: "cuda" | "cpu" = "cuda",
 ): string[] {
 	if (!config.staticBackgroundPath) {
 		throw new Error("Native precomposited static layout requires a static background path");
@@ -507,11 +509,8 @@ export function buildNativePrecompositedStaticLayoutArgs(
 	const useMask = Boolean(config.maskPath && (config.borderRadius ?? 0) > 0.5);
 	const args = ["-y", "-hide_banner", "-loglevel", "error"];
 	pushFfmpegTimeSliceArgs(args, config.startSec, config.durationSec);
+	if (backend === "cuda") args.push("-hwaccel", "cuda", "-hwaccel_output_format", "cuda");
 	args.push(
-		"-hwaccel",
-		"cuda",
-		"-hwaccel_output_format",
-		"cuda",
 		"-i",
 		config.inputPath,
 		"-loop",
@@ -537,7 +536,11 @@ export function buildNativePrecompositedStaticLayoutArgs(
 		);
 	}
 
-	const foregroundFilter = `[0:v]scale_cuda=w=${config.contentWidth}:h=${config.contentHeight}:format=nv12:passthrough=0,hwdownload,format=nv12,${FFMPEG_AUTO_TO_FULL_RANGE_FILTER},fps=${config.frameRate},format=rgba[fgbase]`;
+	const scale =
+		backend === "cuda"
+			? `scale_cuda=w=${config.contentWidth}:h=${config.contentHeight}:format=nv12:passthrough=0,hwdownload,format=nv12,${FFMPEG_AUTO_TO_FULL_RANGE_FILTER}`
+			: `scale=w=${config.contentWidth}:h=${config.contentHeight}:in_range=auto:out_range=full`;
+	const foregroundFilter = `[0:v]${scale},fps=${config.frameRate},format=rgba[fgbase]`;
 	const maskFilter = useMask ? ";[2:v]format=gray[mask];[fgbase][mask]alphamerge[fg]" : "";
 	const foregroundLabel = useMask ? "fg" : "fgbase";
 	const filterComplex = `${foregroundFilter}${maskFilter};[1:v]format=rgba[bg];[bg][${foregroundLabel}]overlay=x=${config.offsetX}:y=${config.offsetY}:format=auto,trim=duration=${durationSec},setpts=PTS-STARTPTS,${FFMPEG_FULL_TO_VIDEO_RANGE_FILTER},format=yuv420p[out]`;
@@ -551,9 +554,11 @@ export function buildNativePrecompositedStaticLayoutArgs(
 		"-r",
 		String(config.frameRate),
 		"-c:v",
-		"h264_nvenc",
-		...getNvencStaticLayoutModeArgs(config.encodingMode),
-		...getBitrateArgs(config.bitrate),
+		backend === "cuda" ? "h264_nvenc" : "libx264",
+		...(backend === "cuda"
+			? getNvencStaticLayoutModeArgs(config.encodingMode)
+			: getLibx264ModeArgs(config.encodingMode)),
+		...getBitrateArgs(config.bitrate, backend === "cpu"),
 		"-pix_fmt",
 		"yuv420p",
 		...FFMPEG_BT709_VIDEO_COLOR_ARGS,

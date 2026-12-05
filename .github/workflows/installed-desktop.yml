@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/installed-desktop.yml'
       - 'scripts/qa-installed-export.py'
+      - 'electron/ipc/export/native-video.ts'
 permissions:
   contents: read
 jobs:

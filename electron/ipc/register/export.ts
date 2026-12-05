@@ -514,13 +514,15 @@ export function registerExportHandlers() {
 					success: true,
 					tempPath: result.outputPath,
 					encoderName:
-						primaryBackend === "nvidia-cuda-compositor"
-							? "nvidia-cuda-compositor"
-							: primaryBackend === "windows-d3d11-compositor"
-								? "windows-d3d11-compositor"
-								: result.metrics.chunkCount > 1
-									? "chunked-h264-nvenc"
-									: "static-layout-h264-nvenc",
+						primaryBackend === "cpu-static-composite"
+							? "static-layout-libx264"
+							: primaryBackend === "nvidia-cuda-compositor"
+								? "nvidia-cuda-compositor"
+								: primaryBackend === "windows-d3d11-compositor"
+									? "windows-d3d11-compositor"
+									: result.metrics.chunkCount > 1
+										? "chunked-h264-nvenc"
+										: "static-layout-h264-nvenc",
 					metrics: result.metrics,
 				};
 			} catch (error) {

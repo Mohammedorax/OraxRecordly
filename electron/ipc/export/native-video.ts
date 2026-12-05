@@ -3489,17 +3489,28 @@ export async function exportNativeStaticLayoutVideo(
 				throw new Error(getFfmpegFailureMessage(backgroundResult));
 			}
 
-			const fullResult = await runFfmpegWithMetrics(
-				ffmpegPath,
-				buildNativePrecompositedStaticLayoutArgs({
-					...fullConfig,
-					staticBackgroundPath,
-					maskPath,
-				}),
-				15 * 60 * 1000,
-				session,
-			);
+			const composite = { ...fullConfig, staticBackgroundPath, maskPath };
+			let compositeBackend: "cpu" | "cuda" = process.platform === "darwin" ? "cpu" : "cuda";
+			const renderComposite = () =>
+				runFfmpegWithMetrics(
+					ffmpegPath,
+					buildNativePrecompositedStaticLayoutArgs(composite, compositeBackend),
+					15 * 60 * 1000,
+					session,
+				);
+			let fullResult = await renderComposite();
 			metrics.chunkExecMs += fullResult.elapsedMs;
+			if (
+				!fullResult.success &&
+				!session.terminating &&
+				compositeBackend === "cuda" &&
+				/cuda|nvenc|hwaccel|hardware device|no device available/i.test(fullResult.stderr)
+			) {
+				compositeBackend = "cpu";
+				metrics.fallbackChunkCount++;
+				fullResult = await renderComposite();
+				metrics.chunkExecMs += fullResult.elapsedMs;
+			}
 			if (!fullResult.success) {
 				throw new Error(getFfmpegFailureMessage(fullResult));
 			}
@@ -3511,7 +3522,8 @@ export async function exportNativeStaticLayoutVideo(
 				index: 0,
 				startSec: 0,
 				durationSec: options.durationSec,
-				backend: "cuda-static-composite",
+				backend:
+					compositeBackend === "cuda" ? "cuda-static-composite" : "cpu-static-composite",
 				elapsedMs: fullResult.elapsedMs,
 				outputBytes: outputStat.size,
 			});
