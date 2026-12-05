@@ -78,10 +78,12 @@ jobs:
           export QA_LIVE_REFERENCE="$RUNNER_TEMP/live-reference.mp4"
           export QA_REFERENCE_PLAYER="$RUNNER_TEMP/present"
           swiftc scripts/qa-macos-present.swift -o "$QA_REFERENCE_PLAYER"
-          python scripts/qa-installed-export.py --generate-only
+          # The quiet carrier exercises continuous output through long silent intervals.
+          # It stays below the acceptance detector's threshold.
+          node_modules/ffmpeg-static/ffmpeg -v error -f lavfi -i "aevalsrc=0.002*sin(2*PI*210*t)+0.5*sin(2*PI*880*t)*(between(t\,2\,2.25)+between(t\,150\,150.25)+between(t\,298\,298.25)):s=48000" -t 300 -ac 2 "$RUNNER_TEMP/calibration.wav"
           export QA_PLAY_SIGNAL="$RUNNER_TEMP/begin-playback"
           export QA_PLAY_DONE="$RUNNER_TEMP/finished-playback"
-          ("$QA_REFERENCE_PLAYER" "$QA_LIVE_REFERENCE" "$QA_PLAY_SIGNAL" && touch "$QA_PLAY_DONE") &
+          (caffeinate -dim "$QA_REFERENCE_PLAYER" "$RUNNER_TEMP/calibration.wav" "$QA_PLAY_SIGNAL" && touch "$QA_PLAY_DONE") &
           sleep 2
           QA_CAPTURE_WINDOW='Recordly calibration movie' node scripts/qa-installed-capture.mjs
       - uses: actions/upload-artifact@v4
