@@ -69,7 +69,10 @@ if not re.search(r"Video:.*" + expected_size, probe) or "Audio:" not in probe:
     raise ValueError(probe)
 subprocess.run([ffmpeg, "-v", "error", "-xerror", "-i", str(output), "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"], check=True)
 events = []
-for marker in markers:
+if sys.platform.startswith("linux") and os.environ.get("QA_LIVE_RECORDING"):
+    from qa_live_recording_sync import live_recording_markers
+    events = live_recording_markers(ffmpeg, output)
+for marker in ([] if events else markers):
     start = marker - 1
     common = [ffmpeg, "-v", "error", "-ss", str(start), "-i", str(output), "-t", "6" if os.environ.get("QA_LIVE_RECORDING") else "2"]
     pixels = subprocess.check_output(common + ["-an", "-vf", "crop=64:64:(iw-64)/2:(ih-64)/2,scale=1:1,format=gray", "-f", "rawvideo", "-"])
@@ -80,7 +83,7 @@ for marker in markers:
     sound = next(i for i, value in enumerate(pcm) if abs(value) > 2000) / 8000
     delta = round((picture - sound) * 1000, 1)
     events.append({"markerSeconds": marker, "audioVideoOffsetMs": delta})
-    if abs(delta) > 85:
-        raise ValueError(events)
 (root / "sync.json").write_text(json.dumps(events, indent=2))
 print(events)
+if any(abs(event["audioVideoOffsetMs"]) > 85 for event in events):
+    raise ValueError(events)

@@ -2,7 +2,7 @@ name: Live Linux recording and export
 on:
   push:
     branches: [codex/export-platform-qa]
-    paths: ['.github/workflows/installed-live-linux.yml', 'scripts/qa-installed-capture.mjs']
+    paths: ['.github/workflows/installed-live-linux.yml', 'scripts/qa-installed-capture.mjs', 'scripts/qa_live_recording_sync.py']
 permissions:
   actions: read
   contents: read
