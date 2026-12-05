@@ -20,11 +20,21 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --ignore-scripts
+      - name: Wait for this build's installer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in {1..60}; do
+            if [[ -n "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/47536648684/artifacts --jq '.artifacts[] | select(.name == "installer-${{ runner.os }}") | .id')" ]]; then exit 0; fi
+            sleep 10
+          done
+          exit 1
       - uses: actions/download-artifact@v4
         with:
           name: installer-${{ runner.os }}
           path: release
-          run-id: 47535264888
+          run-id: 47536648684
           github-token: ${{ github.token }}
       - name: Package and install Windows
         if: runner.os == 'Windows'

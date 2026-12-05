@@ -20,7 +20,7 @@ user32.GetAncestor.restype = wintypes.HWND
 with tempfile.TemporaryDirectory() as directory:
     output = Path(directory) / "recording.mp4"
     window = tk.Tk()
-    window.overrideredirect(True)
+    window.title("Recordly calibration red")
     window.geometry("400x240+24+24")
     window.configure(bg="#ff0000")
     window.update()
@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory() as directory:
                 raise RuntimeError("Window capture did not start")
             time.sleep(.02)
         cover = tk.Toplevel(window)
-        cover.overrideredirect(True)
+        cover.title("Recordly calibration green")
         cover.geometry(window.geometry())
         cover.configure(bg="#00ff00")
         cover.attributes("-topmost", True)
