@@ -49,6 +49,7 @@ import {
 	getEditedAudioExtension,
 	getNativeVideoInputByteSize,
 	getPreferredNativeVideoEncoders,
+	isNativeCudaCompositorUnavailable,
 	isNativeCudaOutOfMemory,
 	parseAvailableFfmpegEncoders,
 } from "../nativeVideoExport";
@@ -3505,7 +3506,12 @@ export async function exportNativeStaticLayoutVideo(
 			metrics.chunkExecMs += fullResult.elapsedMs;
 			// FFmpeg builds without NVENC may reject private options (e.g. -rc)
 			// before reporting which encoder is unavailable.
-			if (!fullResult.success && !session.terminating && compositeBackend === "cuda") {
+			if (
+				!fullResult.success &&
+				!session.terminating &&
+				compositeBackend === "cuda" &&
+				isNativeCudaCompositorUnavailable(fullResult.stderr)
+			) {
 				compositeBackend = "cpu";
 				metrics.fallbackChunkCount++;
 				fullResult = await renderComposite();

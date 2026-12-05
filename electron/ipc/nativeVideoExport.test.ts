@@ -12,6 +12,7 @@ import {
 	buildTrimmedSourceAudioFilter,
 	createNativeSquircleMaskPgmBuffer,
 	FFMPEG_BT709_VIDEO_COLOR_ARGS,
+	isNativeCudaCompositorUnavailable,
 	isNativeCudaOutOfMemory,
 } from "./nativeVideoExport";
 
@@ -26,6 +27,13 @@ it.each([
 	expect(args[args.indexOf("-crf") + 1]).toBe(crf);
 	expect(args[args.indexOf("-maxrate") + 1]).toBe("4800000");
 	expect(args).not.toContain("-b:v");
+});
+
+it("retries a Linux FFmpeg build lacking NVENC options without retrying media or disk errors", () => {
+	expect(isNativeCudaCompositorUnavailable("Unrecognized option 'rc'.\nError splitting the argument list")).toBe(true);
+	expect(isNativeCudaCompositorUnavailable("Cannot load libcuda.so.1")).toBe(true);
+	expect(isNativeCudaCompositorUnavailable("h264_nvenc: No space left on device")).toBe(false);
+	expect(isNativeCudaCompositorUnavailable("Invalid data found when processing input")).toBe(false);
 });
 
 describe("buildTrimmedSourceAudioFilter", () => {
