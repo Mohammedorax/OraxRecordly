@@ -29,6 +29,9 @@ try {
     if(!hud) await wait(500);
   }
   if(!hud) throw Error("Recording controls unavailable: "+JSON.stringify(await Promise.all(context.pages().map(async p=>[p.url(),await p.locator("body").innerText().catch(()=>"")]))));
+  await hud.reload({waitUntil:"domcontentloaded"});
+  await hud.waitForFunction(()=>!!window.electronAPI);
+  await wait(1500);
   const directory=await hud.evaluate(()=>window.electronAPI.getRecordingsDirectory());
   console.log("Recording directory",directory);
   const sources=await hud.evaluate(()=>window.electronAPI.getSources({types:["screen"],thumbnailSize:{width:0,height:0}}));
@@ -46,8 +49,12 @@ try {
     await hud.getByRole('button',{name:/^(Record|تسجيل)$/i}).click({timeout:20000});
     const stop=hud.getByRole("button",{name:/^(Stop|إيقاف)$/i});
     await stop.waitFor({timeout:30000});
-    await wait(15000);
-    await stop.click();
+    if(process.env.QA_LIVE_REFERENCE) {
+      const player=spawn("ffplay",["-v","error","-autoexit","-fs",process.env.QA_LIVE_REFERENCE],{stdio:"inherit"});
+      const status=await new Promise((resolve,reject)=>{player.once("error",reject);player.once("exit",resolve);});
+      if(status!==0) throw Error("Reference presentation failed: "+status);
+    } else await wait(15000);
+    await stop.evaluate(button=>button.click());
   }
   for(let n=0;n<60&&!result.recording;n++) {
     const entries=await fs.readdir(directory.path,{recursive:true}).catch(()=>[]);
@@ -64,7 +71,7 @@ try {
   if(!result.recording) throw Error("No finalized recording");
   await fs.copyFile(result.recording,path.join("capture",path.basename(result.recording)));
   for(const name of await fs.readdir(path.dirname(result.recording))) {
-    if(name.startsWith(path.parse(result.recording).name+".") && /\.wav$/.test(name)) await fs.copyFile(path.join(path.dirname(result.recording),name),path.join("capture",name));
+    if(name!==path.basename(result.recording) && name.startsWith(path.parse(result.recording).name+".")) await fs.copyFile(path.join(path.dirname(result.recording),name),path.join("capture",name));
   }
 } finally {
   await fs.mkdir("capture",{recursive:true});

@@ -1,0 +1,59 @@
+name: Live Linux recording and export
+on:
+  push:
+    branches: [codex/export-platform-qa]
+    paths: ['.github/workflows/installed-live-linux.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  capture:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer-${{ runner.os }}
+          path: release
+          run-id: 47527535757
+          github-token: ${{ github.token }}
+      - name: Package and install Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y ./release/*.deb
+          pkg=$(dpkg-deb -f release/*.deb Package)
+          exe=$(dpkg -L "$pkg" | grep '^/opt/' | while read -r f; do if [ -f "$f" ] && [ -x "$f" ] && [[ "${f##*/}" == *[Rr]ecordly ]]; then echo "$f"; fi; done)
+          test -x "$exe"
+          echo "INSTALLED_APP=$exe" >> "$GITHUB_ENV"
+      - name: Present audiovisual reference on a real X11 desktop and record it
+        run: |
+          sudo apt-get install -y pulseaudio ffmpeg
+          node scripts/install-ffmpeg-static.mjs
+          pulseaudio --start
+          pactl load-module module-null-sink sink_name=qa
+          pactl set-default-sink qa
+          pactl set-default-source qa.monitor
+          mkdir -p capture
+          export QA_LIVE_REFERENCE="$RUNNER_TEMP/live-reference.mp4"
+          python scripts/qa-installed-export.py --generate-only
+          xvfb-run -a -s "-screen 0 1920x1080x24" node scripts/qa-installed-capture.mjs
+          ls -lh capture
+          export QA_LIVE_RECORDING=$(python -c 'import json; print(json.load(open("capture/permission.json"))["recording"])')
+          xvfb-run -a -s "-screen 0 1920x1080x24" python scripts/qa-installed-export.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-live-linux
+          path: |
+            capture/
+            qa-output/
+          retention-days: 7

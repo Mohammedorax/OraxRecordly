@@ -1,5 +1,6 @@
 """Export a five-minute HD synchronization reference through the installed editor."""
 import json
+import sys
 import os
 from pathlib import Path
 import re
@@ -12,7 +13,7 @@ root = Path("qa-output").resolve()
 root.mkdir(exist_ok=True)
 ffmpeg = str(next(p for p in Path("node_modules/ffmpeg-static").resolve().glob("ffmpeg*") if p.name in {"ffmpeg", "ffmpeg.exe"}))
 work = Path(tempfile.mkdtemp(prefix="recordly-installed-qa-")).resolve()
-source = work / "reference.mp4"
+source = Path(os.environ.get("QA_LIVE_REFERENCE", work / "reference.mp4")).resolve()
 output = work / "output.mp4"
 report = Path(str(output) + ".report.json")
 duration = 300
@@ -23,6 +24,10 @@ subprocess.run([ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i",
     f"color=0x444444:s=1920x1080:r=24,drawbox=color=white:t=fill:enable='{flash}'",
     "-f", "lavfi", "-i", f"aevalsrc='0.5*sin(2*PI*880*t)*({beep})':s=48000",
     "-t", str(duration), "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(source)], check=True)
+if "--generate-only" in sys.argv:
+    sys.exit(0)
+if os.environ.get("QA_LIVE_RECORDING"):
+    source = Path(os.environ["QA_LIVE_RECORDING"]).resolve()
 env = dict(os.environ, RECORDLY_SMOKE_EXPORT="1", RECORDLY_SMOKE_EXPORT_INPUT=str(source), RECORDLY_SMOKE_EXPORT_USE_NATIVE="1", ELECTRON_ENABLE_LOGGING="1",
            RECORDLY_SMOKE_EXPORT_OUTPUT=str(output), RECORDLY_SMOKE_EXPORT_QUALITY="source", RECORDLY_SMOKE_EXPORT_FPS="24")
 with (root / "application.log").open("wb") as log:
@@ -60,7 +65,7 @@ subprocess.run([ffmpeg, "-v", "error", "-xerror", "-i", str(output), "-map", "0:
 events = []
 for marker in markers:
     start = marker - 1
-    common = [ffmpeg, "-v", "error", "-ss", str(start), "-i", str(output), "-t", "2"]
+    common = [ffmpeg, "-v", "error", "-ss", str(start), "-i", str(output), "-t", "6" if os.environ.get("QA_LIVE_RECORDING") else "2"]
     pixels = subprocess.check_output(common + ["-an", "-vf", "crop=64:64:(iw-64)/2:(ih-64)/2,scale=1:1,format=gray", "-f", "rawvideo", "-"])
     samples = subprocess.check_output(common + ["-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"])
     import struct
