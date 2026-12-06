@@ -3,6 +3,11 @@ name: Build Electron App
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_existing_preview:
+        description: Publish the verified a80e0417 preview artifacts
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -12,6 +17,7 @@ permissions:
 
 jobs:
   build-windows:
+    if: ${{ !inputs.publish_existing_preview }}
     runs-on: windows-latest
     steps:
       - name: Checkout code
@@ -70,6 +76,7 @@ jobs:
           retention-days: 30
 
   build-macos:
+    if: ${{ !inputs.publish_existing_preview }}
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -142,6 +149,7 @@ jobs:
           retention-days: 30
 
   build-linux:
+    if: ${{ !inputs.publish_existing_preview }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -204,3 +212,33 @@ jobs:
             release/SHA256SUMS*.txt
           if-no-files-found: error
           retention-days: 30
+
+  publish-existing-preview:
+    if: ${{ inputs.publish_existing_preview }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v1.13.6-preview.a80e0417
+    steps:
+      - name: Download verified package artifacts
+        run: gh run download 47679421560 --dir packages
+      - name: Check package integrity and publish the preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=()
+          for platform in windows-x64 linux-x64 macos-x64 macos-arm64; do
+            (
+              cd "packages/${platform}-release"
+              sha256sum -c SHA256SUMS*.txt
+            )
+            while IFS= read -r -d '' file; do files+=("$file"); done < <(
+              find "packages/${platform}-release" -type f \( -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' -o -name '*.dmg' -o -name '*.zip' -o -name 'SHA256SUMS*.txt' \) -print0
+            )
+          done
+          gh release upload "$TAG" "${files[@]}" --clobber
+          gh release edit "$TAG" --draft=false --prerelease --latest=false
