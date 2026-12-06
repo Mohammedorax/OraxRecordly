@@ -28,11 +28,10 @@ function parseUrl(value: string): URL | null {
 }
 
 function hasExactCaptureWindowQuery(url: URL): boolean {
-	const entries = [...url.searchParams.entries()];
+	const query = url.searchParams;
 	return (
-		entries.length === 1 &&
-		entries[0]?.[0] === "windowType" &&
-		entries[0][1] === CAPTURE_WINDOW_TYPE
+		query.get("windowType") === CAPTURE_WINDOW_TYPE &&
+		(query.size === 1 || (query.size === 2 && query.get("hudBackground") === "opaque"))
 	);
 }
 

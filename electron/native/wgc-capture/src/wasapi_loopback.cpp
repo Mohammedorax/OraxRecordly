@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cwctype>
+#include <cstdio>
 
 #pragma comment(lib, "ole32.lib")
 
@@ -345,6 +346,22 @@ bool WasapiCapture::writeWavHeader(HANDLE file, DWORD dataSize) {
 void WasapiCapture::writePcmFrames(const int16_t* samples, UINT32 frameCount, WORD channels) {
     if (!samples || frameCount == 0 || channels == 0 || outputFile_ == INVALID_HANDLE_VALUE) {
         return;
+    }
+
+    const auto now = GetTickCount64();
+    if (now - lastLevelTime_ >= 125) {
+        lastLevelTime_ = now;
+        double energy = 0;
+        const size_t count = static_cast<size_t>(frameCount) * channels;
+        for (size_t i = 0; i < count; ++i) {
+            const double sample = samples[i] / 32768.0;
+            energy += sample * sample;
+        }
+        const double rms = std::sqrt(energy / count);
+        const int level = rms > 0 ? static_cast<int>(std::clamp(100.0 + 40.0 * std::log10(rms), 0.0, 100.0)) : 0;
+        std::fprintf(stdout, "RECORDLY_AUDIO_LEVEL %s %d\n",
+            (streamFlags_ & AUDCLNT_STREAMFLAGS_LOOPBACK) ? "system" : "microphone", level);
+        std::fflush(stdout);
     }
 
     const DWORD bytesToWrite = frameCount * channels * sizeof(int16_t);

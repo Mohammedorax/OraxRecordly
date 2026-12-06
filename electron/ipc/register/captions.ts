@@ -8,7 +8,10 @@ import {
 	sendWhisperModelDownloadProgress,
 } from "../captions/whisper";
 import { LEGACY_PROJECT_FILE_EXTENSIONS, PROJECT_FILE_EXTENSION } from "../constants";
-import { hasProjectFileExtension, loadProjectFromPath } from "../project/manager";
+import { enhanceSpeechAudio, isSpeechStorageFull } from "../ffmpeg/speechEnhancement";
+import { hasProjectFileExtension } from "../project/manager";
+import { openProjectWithRecoveryDialog } from "../project/recoveryDialog";
+import { rememberProjectPickedForRelink } from "../project/relinkRecording";
 import { setCurrentProjectPath } from "../state";
 import { approveUserPath, getRecordingsDir } from "../utils";
 
@@ -20,62 +23,91 @@ type OpenVideoFilePickerOptions = {
 };
 
 export function registerCaptionHandlers() {
-	ipcMain.handle("open-video-file-picker", async (_, options?: OpenVideoFilePickerOptions) => {
+	ipcMain.handle(
+		"open-video-file-picker",
+		async (event, options?: OpenVideoFilePickerOptions) => {
+			try {
+				const includeProjects = Boolean(options?.includeProjects);
+				const recordingsDir = await getRecordingsDir();
+				const result = await dialog.showOpenDialog({
+					title: includeProjects
+						? "Import Media or Recordly Project"
+						: "Select Video File",
+					defaultPath: recordingsDir,
+					filters: [
+						...(includeProjects
+							? [
+									{
+										name: "Media or Recordly Projects",
+										extensions: [
+											...VIDEO_FILE_EXTENSIONS,
+											...PROJECT_FILE_EXTENSIONS,
+											"bak",
+										],
+									},
+								]
+							: []),
+						{ name: "Video Files", extensions: VIDEO_FILE_EXTENSIONS },
+						...(includeProjects
+							? [
+									{
+										name: "Recordly Projects",
+										extensions: PROJECT_FILE_EXTENSIONS,
+									},
+									{ name: "Recordly Project Backups", extensions: ["bak"] },
+								]
+							: []),
+						{ name: "All Files", extensions: ["*"] },
+					],
+					properties: ["openFile"],
+				});
+
+				if (result.canceled || result.filePaths.length === 0) {
+					return { success: false, canceled: true };
+				}
+
+				const selectedPath = result.filePaths[0];
+
+				const isProject = includeProjects && hasProjectFileExtension(selectedPath);
+				const isBackup =
+					includeProjects && path.extname(selectedPath).toLowerCase() === ".bak";
+				if (isProject || isBackup) {
+					if (isProject) rememberProjectPickedForRelink(event.sender, selectedPath);
+					const projectResult = await openProjectWithRecoveryDialog(
+						event,
+						selectedPath,
+						true,
+					);
+					return projectResult.success
+						? { ...projectResult, kind: "project" }
+						: projectResult;
+				}
+
+				approveUserPath(selectedPath);
+				setCurrentProjectPath(null);
+				return {
+					success: true,
+					kind: "media",
+					path: selectedPath,
+					extension: path.extname(selectedPath).replace(/^\./, "").toLowerCase(),
+				};
+			} catch (error) {
+				console.error("Failed to open file picker:", error);
+				return {
+					success: false,
+					message: "Failed to open file picker",
+					error: String(error),
+				};
+			}
+		},
+	);
+
+	ipcMain.handle("enhance-speech-audio", async (_event, input: string, options?: unknown) => {
 		try {
-			const includeProjects = Boolean(options?.includeProjects);
-			const recordingsDir = await getRecordingsDir();
-			const result = await dialog.showOpenDialog({
-				title: includeProjects ? "Import Media or Recordly Project" : "Select Video File",
-				defaultPath: recordingsDir,
-				filters: [
-					...(includeProjects
-						? [
-								{
-									name: "Media or Recordly Projects",
-									extensions: [
-										...VIDEO_FILE_EXTENSIONS,
-										...PROJECT_FILE_EXTENSIONS,
-									],
-								},
-							]
-						: []),
-					{ name: "Video Files", extensions: VIDEO_FILE_EXTENSIONS },
-					...(includeProjects
-						? [{ name: "Recordly Projects", extensions: PROJECT_FILE_EXTENSIONS }]
-						: []),
-					{ name: "All Files", extensions: ["*"] },
-				],
-				properties: ["openFile"],
-			});
-
-			if (result.canceled || result.filePaths.length === 0) {
-				return { success: false, canceled: true };
-			}
-
-			const selectedPath = result.filePaths[0];
-
-			if (includeProjects && hasProjectFileExtension(selectedPath)) {
-				const projectResult = await loadProjectFromPath(selectedPath);
-				return projectResult.success
-					? { ...projectResult, kind: "project" }
-					: projectResult;
-			}
-
-			approveUserPath(selectedPath);
-			setCurrentProjectPath(null);
-			return {
-				success: true,
-				kind: "media",
-				path: selectedPath,
-				extension: path.extname(selectedPath).replace(/^\./, "").toLowerCase(),
-			};
+			return { success: true, path: await enhanceSpeechAudio(input, options) };
 		} catch (error) {
-			console.error("Failed to open file picker:", error);
-			return {
-				success: false,
-				message: "Failed to open file picker",
-				error: String(error),
-			};
+			console.error("Speech enhancement failed:", error);
+			return { success: false, storageFull: isSpeechStorageFull(error) };
 		}
 	});
 

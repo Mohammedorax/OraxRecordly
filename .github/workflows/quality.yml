@@ -72,3 +72,17 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         continue-on-error: true
         run: npm run i18n:check
+
+  macos-capture-helper:
+    name: macOS capture helper
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compile screen and audio capture
+        run: node scripts/build-native-helpers.mjs

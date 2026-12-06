@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({
+	powerSaveBlocker: { start: vi.fn(() => 1), isStarted: vi.fn(() => true), stop: vi.fn() },
 	app: {
 		getAppPath: vi.fn(() => process.cwd()),
 		getGPUFeatureStatus: vi.fn(() => ({
@@ -33,6 +34,11 @@ const fsMocks = vi.hoisted(() => ({
 	readFile: vi.fn(),
 	stat: vi.fn(async () => ({ size: 5_000_000_000 })),
 	unlink: vi.fn(async () => undefined),
+	rm: vi.fn(async () => undefined),
+	mkdtemp: vi.fn(async (prefix: string) => prefix + "abcdef"),
+	mkdir: vi.fn(async () => undefined),
+	rmdir: vi.fn(async () => undefined),
+	lstat: vi.fn(async () => ({ dev: 1n, ino: 2n, birthtimeNs: 3n, isDirectory: () => true })),
 }));
 
 vi.mock("node:fs/promises", () => ({
@@ -52,7 +58,8 @@ vi.mock("node:child_process", () => ({
 	spawn: vi.fn(),
 }));
 
-import { app } from "electron";
+import { app, powerSaveBlocker } from "electron";
+import { getActiveExportActivityCount } from "../../exportPowerGuard";
 import {
 	buildExperimentalNvidiaCudaStaticLayoutArgs,
 	buildExperimentalWindowsGpuStaticLayoutArgs,
@@ -60,6 +67,7 @@ import {
 	buildNativeStaticLayoutTimelineSegments,
 	buildNativeVideoAudioMuxArgs,
 	canCopyAudioCodecIntoMp4,
+	exportNativeStaticLayoutVideo,
 	getExperimentalNvidiaCudaExportSkipReason,
 	getExportHardwareInfo,
 	getNativeExportCapabilities,
@@ -71,6 +79,7 @@ import {
 	hasNvidiaGpuDeviceInGpuInfo,
 	mapNvidiaCudaWrapperProgressPercentage,
 	muxExportedVideoAudioBuffer,
+	muxNativeVideoExportAudio,
 	type NativeStaticLayoutExportOptions,
 	normalizeNativeStaticLayoutBackground,
 	parseFfmpegDurationSeconds,
@@ -880,8 +889,10 @@ describe("muxExportedVideoAudioBuffer", () => {
 
 		expect(typeof result.outputPath).toBe("string");
 		expect(result.outputPath.length).toBeGreaterThan(0);
-		// The >2 GiB fix relies on stat-only metric collection; readFile must stay unused.
-		expect(fsMocks.readFile).not.toHaveBeenCalled();
+		// Settings may be read, but the finished video must stay on disk.
+		expect(
+			fsMocks.readFile.mock.calls.filter(([file]) => String(file).endsWith(".mp4")),
+		).toEqual([]);
 		expect(result.metrics.muxedVideoBytes).toBe(5_000_000_000);
 	});
 
@@ -1037,7 +1048,7 @@ describe("parseNativeVideoStreamStatsProbeOutput", () => {
 					streams: [
 						{
 							duration: "44.999000",
-							nb_read_frames: "1349",
+							nb_read_packets: "1349",
 							avg_frame_rate: "30000/1001",
 						},
 					],
@@ -1487,4 +1498,43 @@ describe("parseFfmpegFrameRate", () => {
 		expect(parseFfmpegFrameRate("Video: h264, 1920x1080, 30 tbr")).toBe(30);
 		expect(parseFfmpegFrameRate("Video: h264")).toBeNull();
 	});
+});
+
+describe("native export audio failure recovery", () => {
+	it("rejects a requested source track when its path is missing", async () => {
+		await expect(
+			muxNativeVideoExportAudio("video.mp4", { audioMode: "copy-source" }),
+		).rejects.toThrow(/audio source is missing/i);
+	});
+
+	it("discards its partial audio file when the write runs out of space", async () => {
+		fsMocks.rm.mockClear();
+		fsMocks.writeFile.mockRejectedValueOnce(new Error("ENOSPC"));
+		await expect(
+			muxNativeVideoExportAudio("video.mp4", {
+				audioMode: "edited-track",
+				editedAudioData: new Uint8Array([1, 2, 3]).buffer,
+				editedAudioMimeType: "audio/wav",
+			}),
+		).rejects.toThrow("ENOSPC");
+		expect(fsMocks.rm).toHaveBeenCalledWith(
+			expect.stringMatching(/recordly-export-audio-.*\.wav$/),
+			{ force: true },
+		);
+		expect(fsMocks.rm).not.toHaveBeenCalledWith("video.mp4", expect.anything());
+	});
+});
+
+it("releases the suspension blocker when a source-copy probe declines the export", async () => {
+	vi.mocked(powerSaveBlocker.start).mockClear();
+	vi.mocked(powerSaveBlocker.stop).mockClear();
+	await expect(
+		exportNativeStaticLayoutVideo(
+			"ffmpeg",
+			createNvidiaCudaSkipOptions({ sourceCopyOnly: true }),
+		),
+	).rejects.toThrow("Source video requires rendering");
+	expect(powerSaveBlocker.start).toHaveBeenCalledOnce();
+	expect(powerSaveBlocker.stop).toHaveBeenCalledOnce();
+	expect(getActiveExportActivityCount()).toBe(0);
 });

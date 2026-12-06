@@ -14,6 +14,7 @@ type Input = {
 	t: (key: string, fallback?: string) => string;
 	project: ReturnType<typeof useProjectState>;
 	appearance: ReturnType<typeof useAppearanceState>;
+	effectiveShowCursor: boolean;
 	timeline: ReturnType<typeof useTimelineState>;
 	exportSettings: ReturnType<typeof useExportSettings>;
 	aspectRatio: AspectRatio;
@@ -25,6 +26,7 @@ export function useProjectSnapshotModel({
 	t,
 	project,
 	appearance,
+	effectiveShowCursor,
 	timeline,
 	exportSettings,
 	aspectRatio,
@@ -87,7 +89,7 @@ export function useProjectSnapshotModel({
 				zoomInEasing: appearance.zoomInEasing,
 				zoomOutEasing: appearance.zoomOutEasing,
 				connectedZoomEasing: appearance.connectedZoomEasing,
-				showCursor: appearance.showCursor,
+				showCursor: effectiveShowCursor,
 				loopCursor: appearance.loopCursor,
 				cursorStyle: appearance.cursorStyle,
 				cursorSize: appearance.cursorSize,
@@ -148,7 +150,7 @@ export function useProjectSnapshotModel({
 			appearance.zoomInEasing,
 			appearance.zoomOutEasing,
 			appearance.connectedZoomEasing,
-			appearance.showCursor,
+			effectiveShowCursor,
 			appearance.loopCursor,
 			appearance.cursorStyle,
 			appearance.cursorSize,

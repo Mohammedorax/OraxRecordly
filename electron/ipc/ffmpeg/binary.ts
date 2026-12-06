@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
+import path from "node:path";
 import { app } from "electron";
 
 const nodeRequire = createRequire(import.meta.url);
@@ -139,6 +140,11 @@ export function getFfmpegBinaryPath(): string {
 }
 
 export function getFfprobeBinaryPath(): string {
+	if (app.isPackaged) {
+		const executable = process.platform === "win32" ? "ffprobe.exe" : "ffprobe";
+		const bundledTool = path.join(process.resourcesPath, "ffprobe", executable);
+		if (existsSync(bundledTool)) return bundledTool;
+	}
 	const ffprobeStatic = loadFfprobeStatic();
 	if (ffprobeStatic && typeof ffprobeStatic === "string") {
 		const bundledPath = app.isPackaged

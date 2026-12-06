@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { KeycastKeystroke, KeycastSettings } from "../src/lib/keycast/keycastModel";
+import type { RecordingRelinkLabels } from "./ipc/project/relinkRecording";
 import type { RecordingSessionData } from "./ipc/types";
 
 type NativeVideoExportWriteResult = { success: boolean; error?: string };
@@ -49,6 +50,8 @@ type NativeStaticLayoutChunkMetric = {
 	backend:
 		| "cuda-overlay"
 		| "cuda-scale-cpu-pad"
+		| "source-video-copy"
+		| "cpu-static-composite"
 		| "cuda-static-composite"
 		| "nvidia-cuda-compositor"
 		| "windows-d3d11-compositor";
@@ -264,6 +267,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
 		}>;
 	},
 	nativeStaticLayoutExport: (options: {
+		allowSourceVideoCopy?: boolean;
+		sourceCopyOnly?: boolean;
+		audioOverlay?: import("../src/lib/exporter/nativeAudioOverlay").NativeAudioOverlay;
 		sessionId?: string;
 		inputPath: string;
 		width: number;
@@ -325,6 +331,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 			trimSegments?: Array<{ startMs: number; endMs: number }>;
 			editedTrackStrategy?: "filtergraph-fast-path" | "offline-render-fallback";
 			editedTrackSegments?: Array<{ startMs: number; endMs: number; speed: number }>;
+			editedAudioTempPath?: string;
 			editedAudioData?: ArrayBuffer;
 			editedAudioMimeType?: string | null;
 		};
@@ -405,6 +412,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 			trimSegments?: Array<{ startMs: number; endMs: number }>;
 			editedTrackStrategy?: "filtergraph-fast-path" | "offline-render-fallback";
 			editedTrackSegments?: Array<{ startMs: number; endMs: number; speed: number }>;
+			editedAudioTempPath?: string;
 			editedAudioData?: ArrayBuffer;
 			editedAudioMimeType?: string | null;
 		},
@@ -453,6 +461,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 			trimSegments?: Array<{ startMs: number; endMs: number }>;
 			editedTrackStrategy?: "filtergraph-fast-path" | "offline-render-fallback";
 			editedTrackSegments?: Array<{ startMs: number; endMs: number; speed: number }>;
+			editedAudioTempPath?: string;
 			editedAudioData?: ArrayBuffer;
 			editedAudioMimeType?: string | null;
 		},
@@ -475,6 +484,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 			trimSegments?: Array<{ startMs: number; endMs: number }>;
 			editedTrackStrategy?: "filtergraph-fast-path" | "offline-render-fallback";
 			editedTrackSegments?: Array<{ startMs: number; endMs: number; speed: number }>;
+			editedAudioTempPath?: string;
 			editedAudioData?: ArrayBuffer;
 			editedAudioMimeType?: string | null;
 		},
@@ -904,6 +914,16 @@ contextBridge.exposeInMainWorld("electronAPI", {
 		ipcRenderer.on("recording-state-changed", listener);
 		return () => ipcRenderer.removeListener("recording-state-changed", listener);
 	},
+	onNativeRecordingAudioLevel: (
+		callback: (level: { source: "microphone" | "system"; level: number }) => void,
+	) => {
+		const listener = (
+			_event: Electron.IpcRendererEvent,
+			level: Parameters<typeof callback>[0],
+		) => callback(level);
+		ipcRenderer.on("native-recording-audio-level", listener);
+		return () => ipcRenderer.removeListener("native-recording-audio-level", listener);
+	},
 	onRecordingInterrupted: (callback: (state: { reason: string; message: string }) => void) => {
 		const listener = (
 			_event: Electron.IpcRendererEvent,
@@ -994,6 +1014,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	openVideoFilePicker: (options?: { includeProjects?: boolean }) => {
 		return ipcRenderer.invoke("open-video-file-picker", options);
 	},
+	enhanceSpeechAudio: (
+		input: string,
+		options?: import("../src/lib/audioEnhancement").SpeechEnhancementOptions,
+	) => ipcRenderer.invoke("enhance-speech-audio", input, options),
 	openAudioFilePicker: () => {
 		return ipcRenderer.invoke("open-audio-file-picker");
 	},
@@ -1142,6 +1166,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	openProjectsDirectory: () => {
 		return ipcRenderer.invoke("open-projects-directory");
 	},
+	relinkProjectRecording: (filePath: string, labels: RecordingRelinkLabels) => {
+		return ipcRenderer.invoke("relink-project-recording", filePath, labels);
+	},
 	installDownloadedUpdate: () => {
 		return ipcRenderer.invoke("install-downloaded-update");
 	},
@@ -1285,6 +1312,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	getRecordingsDirectory: () => {
 		return ipcRenderer.invoke("get-recordings-directory");
 	},
+	getExportWorkingDirectory: () => ipcRenderer.invoke("get-export-working-directory"),
+	chooseExportWorkingDirectory: () => ipcRenderer.invoke("choose-export-working-directory"),
+	resetExportWorkingDirectory: () => ipcRenderer.invoke("reset-export-working-directory"),
 	getExportDirectory: () => {
 		return ipcRenderer.invoke("get-export-directory") as Promise<{
 			success: boolean;
@@ -1293,11 +1323,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
 		}>;
 	},
 	/** Free space on the volume a capture or export will write to. */
-	getAvailableDiskSpace: (targetPath?: string) => {
-		return ipcRenderer.invoke("get-available-disk-space", targetPath) as Promise<{
+	getAvailableDiskSpace: (targetPath?: string, targetKind?: "export-temp" | "output-file") => {
+		return ipcRenderer.invoke("get-available-disk-space", targetPath, targetKind) as Promise<{
 			success: boolean;
 			path?: string;
 			availableBytes?: number;
+			workingFolderUnavailable?: boolean;
 			error?: string;
 		}>;
 	},
@@ -1393,6 +1424,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 		microphoneEnabled?: boolean;
 		microphoneDeviceId?: string;
 		systemAudioEnabled?: boolean;
+		microphoneVoiceProcessing?: boolean;
 	}) => ipcRenderer.invoke("set-recording-preferences", prefs),
 	getCountdownDelay: () => ipcRenderer.invoke("get-countdown-delay"),
 	setCountdownDelay: (delay: number) => ipcRenderer.invoke("set-countdown-delay", delay),

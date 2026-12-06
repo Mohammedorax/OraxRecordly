@@ -93,6 +93,26 @@ describe("clip audio timeline", () => {
 		expect(starts).toHaveLength(1);
 		expect(starts[0]).toHaveBeenCalledWith(0);
 	});
+	it("reads split music from its in-point even when a render chunk starts inside it", () => {
+		const { starts, ctx } = context();
+		new TestAudioProcessor().scheduleOverlay(
+			ctx,
+			buffer,
+			{
+				id: "right",
+				startMs: 500,
+				endMs: 3500,
+				sourceStartMs: 3500,
+				audioPath: "music.wav",
+				volume: 1,
+			},
+			[],
+			1.5,
+			1,
+			true,
+		);
+		expect(starts[0]).toHaveBeenCalledWith(0, 4.5, 1);
+	});
 	it("an explicitly empty clip list schedules no source audio", async () => {
 		const processor = new TestAudioProcessor();
 		const prepared = await prepareRender(processor, []);

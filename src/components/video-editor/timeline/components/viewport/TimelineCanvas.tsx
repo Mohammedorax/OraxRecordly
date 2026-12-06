@@ -463,8 +463,13 @@ function AudioItemWithWaveform({
 	const { peaks } = useTimelineAudioPeaks(item.audioPath ?? null);
 	const normalizedWaveformSpan = useMemo(() => {
 		const duration = Math.max(0, waveformSpan.end - waveformSpan.start);
-		return { start: 0, end: duration };
-	}, [waveformSpan.end, waveformSpan.start]);
+		const sourceStart = item.sourceSpan?.start ?? 0;
+		const start =
+			waveformSpan.end === item.span.end
+				? Math.max(0, sourceStart + waveformSpan.start - item.span.start)
+				: sourceStart;
+		return { start, end: start + duration };
+	}, [waveformSpan.end, waveformSpan.start, item.span, item.sourceSpan]);
 	return (
 		<Item
 			id={item.id}

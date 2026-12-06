@@ -1,6 +1,7 @@
 import type { ExportEncodingMode, ExportMp4FrameRate, ExportQuality } from "./types";
 
 const MIN_MP4_BITRATE = 2_000_000;
+const SMALLEST_MP4_BITRATE = 250_000;
 const REFERENCE_FRAME_RATE = 30;
 const HD_PIXELS = 1280 * 720;
 const FULL_HD_PIXELS = 1920 * 1080;
@@ -118,5 +119,10 @@ export function getMp4ExportBitrate(options: {
 	// Keep every backend on the same delivery bitrate policy. Native static-layout
 	// exports previously applied a second set of floors and caps that could more
 	// than double the requested web-delivery target.
-	return Math.max(MIN_MP4_BITRATE, requestedBitrate);
+	const pixelScale = Math.min(1, (options.width * options.height) / HD_PIXELS);
+	return Math.max(
+		SMALLEST_MP4_BITRATE,
+		Math.round(MIN_MP4_BITRATE * pixelScale),
+		Math.round(requestedBitrate * pixelScale),
+	);
 }

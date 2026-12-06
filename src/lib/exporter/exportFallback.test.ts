@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
 	describePipelineFallbackMessage,
+	IMPORTED_AUDIO_EXPORT_ERROR,
+	isExportDiskFullError,
 	isRecoverableRendererExportError,
 	isRendererUnavailableExportError,
 	shouldFallBackToLegacyPipeline,
@@ -194,4 +196,34 @@ describe("export pipeline fallback", () => {
 			).toBe(false);
 		});
 	});
+});
+
+it("keeps disk and quota errors terminal even when the renderer is named", () => {
+	for (const message of [
+		"WebGPU: No space left on device",
+		"Pixi export: There is not enough space on the disk",
+		"ENOSPC",
+		"Disk quota exceeded",
+	]) {
+		expect(isExportDiskFullError(new Error(message))).toBe(true);
+		expect(
+			shouldFallBackToLegacyPipeline({
+				pipelineModel: "modern",
+				alreadyFellBack: false,
+				errorMessage: message,
+			}),
+		).toBe(false);
+	}
+	expect(isExportDiskFullError({ code: "EDQUOT" })).toBe(true);
+	expect(isExportDiskFullError("CUDA out of memory")).toBe(false);
+});
+
+it("never retries an inaccessible imported audio source through another renderer", () => {
+	expect(
+		shouldFallBackToLegacyPipeline({
+			pipelineModel: "modern",
+			alreadyFellBack: false,
+			errorMessage: `${IMPORTED_AUDIO_EXPORT_ERROR} Access denied to WebGPU recording`,
+		}),
+	).toBe(false);
 });

@@ -168,6 +168,8 @@ describe("getCompanionAudioFallbackPaths", () => {
 			systemPath,
 			micPath,
 		]);
+		await fs.unlink(micPath);
+		await expect(getCompanionAudioFallbackPaths(videoPath)).resolves.toEqual([]);
 	});
 
 	it("prefers the mac mic companion alone when embedded audio already exists and no system sidecar is present", async () => {
@@ -352,6 +354,15 @@ describe("getCompanionAudioFallbackPaths", () => {
 			containerDurationSeconds: 18,
 			startDelayMs: 125,
 		});
+	});
+
+	it("reads a native macOS companion start from the audio track clock", async () => {
+		const micPath = path.join(tempRoot, "recording.mic.m4a");
+		execFileMock.mockImplementation((_file, _args, _options, callback) =>
+			callback(null, "0.044000\n", ""),
+		);
+		const { getCompanionAudioStartDelayMs } = await import("./diagnostics");
+		await expect(getCompanionAudioStartDelayMs(micPath)).resolves.toBe(44);
 	});
 
 	it("ignores invalid sidecar timing metadata values", async () => {

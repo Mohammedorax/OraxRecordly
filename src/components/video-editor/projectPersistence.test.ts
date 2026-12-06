@@ -282,3 +282,34 @@ it("discards inverted saved source bounds while preserving the in-point", () => 
 	expect(editor.clipRegions[0].sourceMinMs).toBeUndefined();
 	expect(editor.clipRegions[0].sourceMaxMs).toBeUndefined();
 });
+
+it("defaults to balanced mode and retains bounded speech customization through normalization", () => {
+	expect(normalizeProjectEditor({}).exportEncodingMode).toBe("balanced");
+	const editor = normalizeProjectEditor({
+		audioRegions: [
+			{
+				id: "custom",
+				audioPath: "enhanced.flac",
+				originalAudioPath: "source.wav",
+				startMs: 0,
+				endMs: 1000,
+				volume: 1,
+				enhancementOptions: {
+					noiseReductionDb: 12,
+					highPassHz: 80,
+					compressionRatio: 2,
+					gainDb: 3,
+				},
+			},
+		],
+	});
+	expect(editor.audioRegions[0]).toMatchObject({
+		originalAudioPath: "source.wav",
+		enhancementOptions: {
+			noiseReductionDb: 12,
+			highPassHz: 80,
+			compressionRatio: 2,
+			gainDb: 3,
+		},
+	});
+});

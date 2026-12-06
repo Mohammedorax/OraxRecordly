@@ -1,20 +1,20 @@
 import { describe, expect, it } from "vitest";
 
-import { getGpuSwitches, shouldForceLinuxEgl } from "./gpuSwitches";
+import { getGpuSwitches, shouldUseLinuxAngle } from "./gpuSwitches";
 
-describe("shouldForceLinuxEgl", () => {
-	it("does not force EGL in a Wayland session", () => {
+describe("shouldUseLinuxAngle", () => {
+	it("does not force ANGLE in a Wayland session", () => {
 		expect(
-			shouldForceLinuxEgl({
+			shouldUseLinuxAngle({
 				XDG_SESSION_TYPE: "wayland",
 				WAYLAND_DISPLAY: "wayland-0",
 			}),
 		).toBe(false);
 	});
 
-	it("does not force EGL when Wayland is explicitly requested via Ozone", () => {
+	it("does not force ANGLE when Wayland is explicitly requested via Ozone", () => {
 		expect(
-			shouldForceLinuxEgl({
+			shouldUseLinuxAngle({
 				OZONE_PLATFORM: "wayland",
 				XDG_SESSION_TYPE: "x11",
 			}),
@@ -23,7 +23,7 @@ describe("shouldForceLinuxEgl", () => {
 
 	it("falls back to Electron's ozone hint when OZONE_PLATFORM is invalid", () => {
 		expect(
-			shouldForceLinuxEgl({
+			shouldUseLinuxAngle({
 				OZONE_PLATFORM: "auto",
 				ELECTRON_OZONE_PLATFORM_HINT: "wayland",
 				XDG_SESSION_TYPE: "x11",
@@ -31,13 +31,13 @@ describe("shouldForceLinuxEgl", () => {
 		).toBe(false);
 	});
 
-	it("forces EGL in an X11 session", () => {
-		expect(shouldForceLinuxEgl({ XDG_SESSION_TYPE: "x11" })).toBe(true);
+	it("selects ANGLE in an X11 session", () => {
+		expect(shouldUseLinuxAngle({ XDG_SESSION_TYPE: "x11" })).toBe(true);
 	});
 
-	it("forces EGL when x11 is explicitly requested via Electron's ozone hint", () => {
+	it("selects ANGLE when x11 is explicitly requested via Electron's ozone hint", () => {
 		expect(
-			shouldForceLinuxEgl({
+			shouldUseLinuxAngle({
 				ELECTRON_OZONE_PLATFORM_HINT: "x11",
 				WAYLAND_DISPLAY: "wayland-0",
 			}),
@@ -46,7 +46,7 @@ describe("shouldForceLinuxEgl", () => {
 });
 
 describe("getGpuSwitches", () => {
-	it("returns the Linux VAAPI workaround without forcing EGL on Wayland", () => {
+	it("returns the Linux VAAPI workaround without forcing ANGLE on Wayland", () => {
 		expect(
 			getGpuSwitches("linux", {
 				XDG_SESSION_TYPE: "wayland",
@@ -61,9 +61,9 @@ describe("getGpuSwitches", () => {
 		});
 	});
 
-	it("returns the X11 EGL workaround on Linux X11", () => {
+	it("returns the supported ANGLE implementation on Linux X11", () => {
 		expect(getGpuSwitches("linux", { XDG_SESSION_TYPE: "x11" })).toEqual({
-			useGl: "egl",
+			useGl: "angle",
 			disableFeatures: ["VaapiVideoDecoder", "VaapiVideoEncoder"],
 			enableFeatures: ["WebRTCPipeWireCapturer", "PulseaudioLoopbackForScreenShare"],
 		});

@@ -14,6 +14,9 @@ export function DashboardSettings({ onImportFile }: { onImportFile: () => Promis
 	const settingsContent = useContext(DashboardSettingsContext);
 	const [directory, setDirectory] = useState("");
 	const [recordings, setRecordings] = useState("");
+	const [exportFolder, setExportFolder] = useState<{ path: string; custom: boolean } | null>(
+		null,
+	);
 	const [hideHud, setHideHud] = useState(true);
 	const [captureSupported, setCaptureSupported] = useState(false);
 	const [startOpenAtLogin, setStartOpenAtLogin] = useState(false);
@@ -74,6 +77,20 @@ export function DashboardSettings({ onImportFile }: { onImportFile: () => Promis
 			active = false;
 		};
 	}, [t]);
+	useEffect(() => {
+		let active = true;
+		void window.electronAPI
+			.getExportWorkingDirectory?.()
+			.then((value) => {
+				if (active) setExportFolder(value);
+			})
+			.catch((error) => {
+				if (active) toast.error(String(error));
+			});
+		return () => {
+			active = false;
+		};
+	}, []);
 	const updateStartup = (patch: { openAtLogin?: boolean; startMinimized?: boolean }) => {
 		setBusy(true);
 		void window.electronAPI
@@ -160,6 +177,45 @@ export function DashboardSettings({ onImportFile }: { onImportFile: () => Promis
 					</div>
 				</SettingsCategory>
 				<SettingsCategory category="files">
+					<SettingsRow
+						title={t("dashboard.exportWorkingFolder", "Temporary export folder")}
+						description={
+							<span className="block break-all" dir="auto">
+								{exportFolder?.path}
+							</span>
+						}
+					>
+						<Button
+							variant="secondary"
+							size="sm"
+							disabled={busy}
+							onClick={() =>
+								void run(async () => {
+									const value =
+										await window.electronAPI.chooseExportWorkingDirectory();
+									if (value) setExportFolder(value);
+								})
+							}
+						>
+							{t("dashboard.changeFolder", "Change folder")}
+						</Button>
+						{exportFolder?.custom && (
+							<Button
+								variant="ghost"
+								size="sm"
+								disabled={busy}
+								onClick={() =>
+									void run(async () => {
+										setExportFolder(
+											await window.electronAPI.resetExportWorkingDirectory(),
+										);
+									})
+								}
+							>
+								{t("dashboard.resetExportWorkingFolder", "Use system default")}
+							</Button>
+						)}
+					</SettingsRow>
 					<SettingsRow title={t("dashboard.openVideoOrProject", "Open video or project")}>
 						<Button
 							variant="secondary"

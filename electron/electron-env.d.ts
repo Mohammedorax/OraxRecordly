@@ -121,6 +121,8 @@ interface RendererNativeStaticLayoutChunkMetric {
 	backend:
 		| "cuda-overlay"
 		| "cuda-scale-cpu-pad"
+		| "source-video-copy"
+		| "cpu-static-composite"
 		| "cuda-static-composite"
 		| "nvidia-cuda-compositor"
 		| "windows-d3d11-compositor";
@@ -404,6 +406,9 @@ interface Window {
 			error?: string;
 		}>;
 		nativeStaticLayoutExport: (options: {
+			allowSourceVideoCopy?: boolean;
+			sourceCopyOnly?: boolean;
+			audioOverlay?: import("../src/lib/exporter/nativeAudioOverlay").NativeAudioOverlay;
 			sessionId?: string;
 			inputPath: string;
 			width: number;
@@ -465,6 +470,7 @@ interface Window {
 				trimSegments?: Array<{ startMs: number; endMs: number }>;
 				editedTrackStrategy?: "filtergraph-fast-path" | "offline-render-fallback";
 				editedTrackSegments?: Array<{ startMs: number; endMs: number; speed: number }>;
+				editedAudioTempPath?: string;
 				editedAudioData?: ArrayBuffer;
 				editedAudioMimeType?: string | null;
 			};
@@ -513,6 +519,7 @@ interface Window {
 				trimSegments?: Array<{ startMs: number; endMs: number }>;
 				editedTrackStrategy?: "filtergraph-fast-path" | "offline-render-fallback";
 				editedTrackSegments?: Array<{ startMs: number; endMs: number; speed: number }>;
+				editedAudioTempPath?: string;
 				editedAudioData?: ArrayBuffer;
 				editedAudioMimeType?: string | null;
 			},
@@ -537,6 +544,7 @@ interface Window {
 				trimSegments?: Array<{ startMs: number; endMs: number }>;
 				editedTrackStrategy?: "filtergraph-fast-path" | "offline-render-fallback";
 				editedTrackSegments?: Array<{ startMs: number; endMs: number; speed: number }>;
+				editedAudioTempPath?: string;
 				editedAudioData?: ArrayBuffer;
 				editedAudioMimeType?: string | null;
 			},
@@ -557,6 +565,7 @@ interface Window {
 				trimSegments?: Array<{ startMs: number; endMs: number }>;
 				editedTrackStrategy?: "filtergraph-fast-path" | "offline-render-fallback";
 				editedTrackSegments?: Array<{ startMs: number; endMs: number; speed: number }>;
+				editedAudioTempPath?: string;
 				editedAudioData?: ArrayBuffer;
 				editedAudioMimeType?: string | null;
 			},
@@ -608,12 +617,19 @@ interface Window {
 			error?: string;
 		}>;
 		discardExportedTemp: (tempPath: string) => Promise<{ success: boolean; error?: string }>;
+		getExportWorkingDirectory: () => Promise<{ path: string; custom: boolean }>;
+		chooseExportWorkingDirectory: () => Promise<{ path: string; custom: boolean } | null>;
+		resetExportWorkingDirectory: () => Promise<{ path: string; custom: boolean }>;
 		getExportDirectory: () => Promise<{ success: boolean; path?: string; error?: string }>;
 		/** Free space on the volume a capture or export will write to. */
-		getAvailableDiskSpace: (targetPath?: string) => Promise<{
+		getAvailableDiskSpace: (
+			targetPath?: string,
+			targetKind?: "export-temp" | "output-file",
+		) => Promise<{
 			success: boolean;
 			path?: string;
 			availableBytes?: number;
+			workingFolderUnavailable?: boolean;
 			error?: string;
 		}>;
 		warmNativeExport: (options?: {
@@ -663,6 +679,9 @@ interface Window {
 		) => () => void;
 		onRecordingSessionChanged: (
 			callback: (session: RendererRecordingSessionData | null) => void,
+		) => () => void;
+		onNativeRecordingAudioLevel: (
+			callback: (level: { source: "microphone" | "system"; level: number }) => void,
 		) => () => void;
 		onRecordingInterrupted: (
 			callback: (state: { reason: string; message: string }) => void,
@@ -742,10 +761,15 @@ interface Window {
 			path?: string;
 			project?: unknown;
 			extension?: string;
+			code?: string;
 			message?: string;
 			canceled?: boolean;
 			error?: string;
 		}>;
+		enhanceSpeechAudio: (
+			input: string,
+			options?: import("../src/lib/audioEnhancement").SpeechEnhancementOptions,
+		) => Promise<{ success: boolean; path?: string; storageFull?: boolean }>;
 		openAudioFilePicker: () => Promise<{ success: boolean; path?: string; canceled?: boolean }>;
 		openWhisperExecutablePicker: () => Promise<{
 			success: boolean;
@@ -882,6 +906,7 @@ interface Window {
 			success: boolean;
 			path?: string;
 			project?: unknown;
+			code?: string;
 			message?: string;
 			canceled?: boolean;
 			error?: string;
@@ -890,6 +915,7 @@ interface Window {
 			success: boolean;
 			path?: string;
 			project?: unknown;
+			code?: string;
 			message?: string;
 			canceled?: boolean;
 			error?: string;
@@ -1086,6 +1112,18 @@ interface Window {
 			canceled?: boolean;
 			error?: string;
 		}>;
+		relinkProjectRecording: (
+			filePath: string,
+			labels: import("./ipc/project/relinkRecording").RecordingRelinkLabels,
+		) => Promise<{
+			success: boolean;
+			path?: string;
+			project?: unknown;
+			code?: string;
+			message?: string;
+			canceled?: boolean;
+			error?: string;
+		}>;
 		openProjectsDirectory: () => Promise<{
 			success: boolean;
 			path?: string;
@@ -1202,6 +1240,7 @@ interface Window {
 		hideOsCursor: () => Promise<{ success: boolean }>;
 		/** Recording preferences (mic, system audio) */
 		getRecordingPreferences: () => Promise<{
+			microphoneVoiceProcessing?: boolean;
 			success: boolean;
 			microphoneEnabled: boolean;
 			microphoneDeviceId?: string;
@@ -1215,6 +1254,7 @@ interface Window {
 			microphoneEnabled?: boolean;
 			microphoneDeviceId?: string;
 			systemAudioEnabled?: boolean;
+			microphoneVoiceProcessing?: boolean;
 		}) => Promise<{ success: boolean; error?: string }>;
 		/** Countdown timer before recording */
 		getCountdownDelay: () => Promise<{ success: boolean; delay: number }>;

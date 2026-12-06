@@ -131,6 +131,34 @@ describe("AudioProcessor offline render preparation", () => {
 		).resolves.toBeNull();
 	});
 
+	it("reports an unreadable imported clip even if the recording has its own audio", async () => {
+		const processor = new AudioProcessor() as unknown as OfflineRenderTestHarness;
+		const main = { duration: 1, numberOfChannels: 1 } as AudioBuffer;
+		vi.spyOn(processor, "decodeAudioFromUrl").mockImplementation(async (path) =>
+			path.endsWith(".mp4") ? main : null,
+		);
+		const clip = {
+			id: "voice",
+			audioPath: "D:\\recordings\\voice.wav",
+			startMs: 0,
+			endMs: 700,
+			volume: 1,
+		};
+		await expect(
+			processor.renderEditedAudioTrack("recording.mp4", [], [], [clip]),
+		).rejects.toThrow(/Imported audio could not be exported.*Relink or replace "voice\.wav"/);
+	});
+
+	it("skips unavailable muted imported clips on a silent recording", async () => {
+		const processor = new AudioProcessor() as unknown as OfflineRenderTestHarness;
+		const decode = vi.spyOn(processor, "decodeAudioFromUrl").mockResolvedValue(null);
+		const clip = { id: "voice", audioPath: "missing.wav", startMs: 0, endMs: 700, volume: 0 };
+		await expect(
+			processor.renderEditedAudioTrack("silent.mp4", [], [], [clip]),
+		).resolves.toBeNull();
+		expect(decode).not.toHaveBeenCalledWith("missing.wav");
+	});
+
 	it("writes the edited WAV into one exactly sized buffer", async () => {
 		const processor = new AudioProcessor() as unknown as OfflineRenderTestHarness & {
 			renderToWavArrayBufferChunked(prepared: unknown): Promise<ArrayBuffer>;
@@ -162,6 +190,38 @@ describe("AudioProcessor offline render preparation", () => {
 		expect(String.fromCharCode(...bytes.subarray(8, 12))).toBe("WAVE");
 		expect(view.getUint32(40, true)).toBe(chunkFrames * 2 * 2);
 		expect(wav.byteLength).toBe(44 + chunkFrames * 2 * 2);
+	});
+
+	it("streams the WAV header and PCM with contiguous offsets", async () => {
+		const processor = new AudioProcessor() as unknown as OfflineRenderTestHarness & {
+			renderToWavSink(
+				prepared: unknown,
+				write: (part: Uint8Array, offset: number) => Promise<void>,
+			): Promise<void>;
+		};
+		const frames = 48_000;
+		const rendered = fakePcmAudioBuffer([new Float32Array(frames).fill(0.5)]);
+		vi.spyOn(processor, "renderChunked").mockImplementation(
+			async (_prepared, _totalSec, onChunk) => {
+				await onChunk(rendered, 0, 0);
+			},
+		);
+		const writes: { part: Uint8Array; offset: number }[] = [];
+		await processor.renderToWavSink(
+			{ outputDurationMs: 1000, numChannels: 1 },
+			async (part, offset) => {
+				writes.push({ part, offset });
+			},
+		);
+		expect(writes[0].part.byteLength).toBe(44);
+		expect(new DataView(writes[0].part.buffer).getUint32(40, true)).toBe(frames * 2);
+		let position = 0;
+		for (const { offset, part } of writes) {
+			expect(offset).toBe(position);
+			position += part.byteLength;
+		}
+		expect(position).toBe(44 + frames * 2);
+		expect(new DataView(writes[1].part.buffer).getInt16(0, true)).toBeGreaterThan(16000);
 	});
 
 	it("rejects a cancelled chunked render instead of returning a partial WAV", async () => {

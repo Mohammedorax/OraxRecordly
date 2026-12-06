@@ -13,6 +13,7 @@ import { isValidMp4FrameRate } from "@/lib/exporter/types";
 import { getLocalMediaServerPath } from "@/lib/localMediaUrl";
 import { DEFAULT_WALLPAPER_PATH } from "@/lib/wallpapers";
 import { ASPECT_RATIOS, type AspectRatio, isCustomAspectRatio } from "@/utils/aspectRatioUtils";
+import { normalizeSpeechEnhancement } from "../../lib/audioEnhancement";
 import { closeClipGaps, rippleRegionAnchors, rippleRegions } from "./clipSequence";
 import { CURSOR_MOTION_PRESETS, resolveCursorMotionPresetId } from "./cursorMotionPresets";
 import {
@@ -658,12 +659,44 @@ export function normalizeProjectEditor(editor: Partial<ProjectEditorState>): Pro
 						? Math.round(region.endMs)
 						: rawStart + 1000;
 					const startMs = Math.max(0, Math.min(rawStart, rawEnd));
-					const endMs = Math.max(startMs + 1, rawEnd);
+					const sourceDurationMs =
+						isFiniteNumber(region.sourceDurationMs) && region.sourceDurationMs > 0
+							? Math.max(1, Math.round(region.sourceDurationMs))
+							: undefined;
+					const sourceStartMs = isFiniteNumber(region.sourceStartMs)
+						? clamp(
+								Math.round(region.sourceStartMs),
+								0,
+								(sourceDurationMs ?? Infinity) - 1,
+							)
+						: 0;
+					const endMs = Math.min(
+						Math.max(startMs + 1, rawEnd),
+						startMs + (sourceDurationMs ?? Infinity) - sourceStartMs,
+					);
 
 					return {
 						id: region.id,
 						startMs,
 						endMs,
+						...(sourceStartMs ? { sourceStartMs } : {}),
+						...(sourceDurationMs ? { sourceDurationMs } : {}),
+						...(typeof region.originalAudioPath === "string" && region.originalAudioPath
+							? { originalAudioPath: region.originalAudioPath }
+							: {}),
+						...(isFiniteNumber(region.fadeInMs) && region.fadeInMs > 0
+							? { fadeInMs: Math.min(region.fadeInMs, endMs - startMs) }
+							: {}),
+						...(isFiniteNumber(region.fadeOutMs) && region.fadeOutMs > 0
+							? { fadeOutMs: Math.min(region.fadeOutMs, endMs - startMs) }
+							: {}),
+						...(region.enhancementOptions
+							? {
+									enhancementOptions: normalizeSpeechEnhancement(
+										region.enhancementOptions,
+									),
+								}
+							: {}),
 						audioPath: typeof region.audioPath === "string" ? region.audioPath : "",
 						volume: isFiniteNumber(region.volume) ? clamp(region.volume, 0, 1) : 1,
 						normalize: Boolean(region.normalize),

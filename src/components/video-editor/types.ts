@@ -549,10 +549,18 @@ export type {
 } from "@/components/video-editor/audio/audioTypes";
 
 export interface AudioRegion {
+	/** First audible millisecond in the imported file. Older projects begin at zero. */
+	sourceStartMs?: number;
+	/** Full duration of the imported file, including material outside this region. */
+	sourceDurationMs?: number;
 	id: string;
 	startMs: number;
 	endMs: number;
 	audioPath: string;
+	originalAudioPath?: string;
+	enhancementOptions?: import("../../lib/audioEnhancement").SpeechEnhancementOptions;
+	fadeInMs?: number;
+	fadeOutMs?: number;
 	volume: number;
 	normalize?: boolean;
 	trackIndex?: number;
