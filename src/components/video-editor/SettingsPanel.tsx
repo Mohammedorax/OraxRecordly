@@ -18,6 +18,7 @@ import { toast } from "@/components/ui/toast";
 import { useShortcuts } from "@/contexts/ShortcutsContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import { getAssetPath, getRenderableVideoUrl, getWallpaperThumbnailUrl } from "@/lib/assetPath";
+import type { SpeechEnhancementOptions } from "@/lib/audioEnhancement";
 import { loadBackgroundRunPreference, saveBackgroundRunPreference } from "@/lib/backgroundRun";
 import {
 	DEFAULT_KEYCAST_SETTINGS,
@@ -48,6 +49,7 @@ import { useI18n, useScopedT } from "../../contexts/I18nContext";
 import type { AppLocale } from "../../i18n/config";
 import { SUPPORTED_LOCALES } from "../../i18n/config";
 import { AnnotationSettingsPanel } from "./AnnotationSettingsPanel";
+import { SpeechEnhancementControls } from "./audio/SpeechEnhancementControls";
 import CaptionListPanel from "./CaptionListPanel";
 import type { CaptionRetimeSpan } from "./captionOps";
 import {
@@ -456,6 +458,15 @@ interface SettingsPanelProps {
 	onClipDelete?: (id: string) => void;
 	selectedAudioId?: string | null;
 	selectedAudioVolume?: number | null;
+	selectedAudioEnhanced?: boolean;
+	selectedAudioEnhancementOptions?: SpeechEnhancementOptions;
+	onAudioEnhancementOptionsChange?: (options: SpeechEnhancementOptions) => void;
+	selectedAudioFadeInMs?: number;
+	selectedAudioFadeOutMs?: number;
+	onAudioFadeChange?: (edge: "fadeInMs" | "fadeOutMs", value: number) => void;
+	onAudioRelink?: () => void;
+	selectedAudioEnhancing?: boolean;
+	onAudioEnhancementChange?: (enabled: boolean) => void;
 	selectedAudioNormalize?: boolean | null;
 	onAudioVolumeChange?: (volume: number) => void;
 	onAudioNormalizeChange?: (normalize: boolean) => void;
@@ -906,6 +917,15 @@ export function SettingsPanel({
 	onClipDelete,
 	selectedAudioId,
 	selectedAudioVolume,
+	selectedAudioEnhanced,
+	selectedAudioEnhancementOptions,
+	onAudioEnhancementOptionsChange,
+	selectedAudioFadeInMs,
+	selectedAudioFadeOutMs,
+	onAudioFadeChange,
+	onAudioRelink,
+	selectedAudioEnhancing,
+	onAudioEnhancementChange,
 	selectedAudioNormalize,
 	onAudioVolumeChange,
 	onAudioNormalizeChange,
@@ -2785,11 +2805,22 @@ export function SettingsPanel({
 						onClick={() => {
 							onAudioVolumeChange?.(1);
 							onAudioNormalizeChange?.(false);
+							onAudioEnhancementChange?.(false);
+							onAudioFadeChange?.("fadeInMs", 0);
+							onAudioFadeChange?.("fadeOutMs", 0);
 						}}
 					>
 						{t("common.actions.reset", "Reset")}
 					</Button>
 				</div>
+				<Button
+					variant="outline"
+					size="sm"
+					disabled={selectedAudioEnhancing}
+					onClick={onAudioRelink}
+				>
+					{tSettings("audio.relink", "Relink audio file")}
+				</Button>
 				<SliderControl
 					label={tSettings("audio.volume", "Volume")}
 					value={selectedAudioVolume ?? 1}
@@ -2799,6 +2830,26 @@ export function SettingsPanel({
 					onChange={(v) => onAudioVolumeChange?.(v)}
 					formatValue={(v) => `${Math.round(v * 100)}%`}
 				/>
+				{(["fadeInMs", "fadeOutMs"] as const).map((edge) => (
+					<SliderControl
+						key={edge}
+						label={
+							edge === "fadeInMs"
+								? tSettings("audio.fadeIn", "Fade in")
+								: tSettings("audio.fadeOut", "Fade out")
+						}
+						value={
+							edge === "fadeInMs"
+								? (selectedAudioFadeInMs ?? 0)
+								: (selectedAudioFadeOutMs ?? 0)
+						}
+						min={0}
+						max={3000}
+						step={50}
+						onChange={(value) => onAudioFadeChange?.(edge, value)}
+						formatValue={(value) => `${(value / 1000).toFixed(2)} s`}
+					/>
+				))}
 				<div className="flex items-center justify-between py-2">
 					<span className="text-xs text-muted-foreground">
 						{tSettings("audio.normalize", "Normalize")}
@@ -2809,6 +2860,35 @@ export function SettingsPanel({
 						onCheckedChange={(v) => onAudioNormalizeChange?.(v)}
 					/>
 				</div>
+				<div className="flex items-center justify-between gap-3 py-2">
+					<span className="flex flex-col gap-1 text-xs">
+						<span>{tSettings("audio.enhanceSpeech", "Enhance speech")}</span>
+						<span role="status" className="text-muted-foreground">
+							{selectedAudioEnhancing
+								? tSettings(
+										"audio.enhancingSpeech",
+										"Processing audio on this device…",
+									)
+								: tSettings(
+										"audio.speechHint",
+										"Reduce background noise and smooth voice levels. Turn off to hear the original.",
+									)}
+						</span>
+					</span>
+					<Switch
+						aria-label={tSettings("audio.enhanceSpeech", "Enhance speech")}
+						checked={Boolean(selectedAudioEnhanced)}
+						disabled={selectedAudioEnhancing}
+						onCheckedChange={(value) => onAudioEnhancementChange?.(value)}
+					/>
+				</div>
+				<SpeechEnhancementControls
+					options={selectedAudioEnhancementOptions}
+					busy={selectedAudioEnhancing}
+					enabled={selectedAudioEnhanced}
+					onChange={onAudioEnhancementOptionsChange}
+					onApply={() => onAudioEnhancementChange?.(true)}
+				/>
 			</section>
 		);
 

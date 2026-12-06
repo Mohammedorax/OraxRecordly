@@ -61,6 +61,7 @@ private:
     DWORD streamFlags_ = 0;
 
     UINT32 bufferFrameCount_ = 0;
+    ULONGLONG lastLevelTime_ = 0;
     std::atomic<int64_t> firstPacketQpcHns_{-1};
     std::atomic<int64_t> pauseStartQpcHns_{0};
     std::atomic<int64_t> accumulatedPausedQpcHns_{0};

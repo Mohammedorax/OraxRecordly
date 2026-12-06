@@ -21,6 +21,7 @@ import { buildNativeCursorAtlas } from "@/components/video-editor/videoPlayback/
 import { getCursorViewportScale } from "@/components/video-editor/videoPlayback/cursorScale";
 import {
 	computePaddedLayout,
+	isZeroPadding,
 	scalePreviewBorderRadius,
 } from "@/components/video-editor/videoPlayback/layoutUtils";
 import {
@@ -36,6 +37,8 @@ import { computeZoomTransform } from "@/components/video-editor/videoPlayback/zo
 import type { KeycastKeystroke, KeycastSettings } from "@/lib/keycast/keycastModel";
 import { getEffectiveVideoStreamDurationSeconds } from "@/lib/mediaTiming";
 import type { ClipTransitionSettings } from "@/lib/transitions/clipTransitions";
+import { IMPORTED_AUDIO_EXPORT_ERROR, isTerminalExportError } from "./exportFallback";
+import { getNativeAudioOverlay, OVERLAY_REQUIRES_OFFLINE } from "./nativeAudioOverlay";
 
 /** How many rendered frames the black-export diagnostic samples. */
 const MAX_LUMA_SAMPLES = 8;
@@ -309,6 +312,7 @@ export class ModernVideoExporter {
 	private encoder: VideoEncoder | null = null;
 	private muxer: VideoMuxer | null = null;
 	private audioProcessor: AudioProcessor | null = null;
+	private editedAudioTemp: { path: string; sourcePaths: string } | undefined;
 	private cancelled = false;
 	private encodeQueue = 0;
 	private webCodecsEncodeQueueLimit = 0;
@@ -408,6 +412,11 @@ export class ModernVideoExporter {
 				let triedNativeStaticLayoutWithProbe = false;
 				const prefersNativeStaticLayoutBeforeBreeze =
 					shouldPreferNativeStaticLayoutBeforeBreeze(runtimePlatform, backendPreference);
+				const sourceCopyOnly =
+					backendPreference === "auto" &&
+					!prefersNativeStaticLayoutBeforeBreeze &&
+					!this.config.experimentalNvidiaCudaExport &&
+					this.canRequestSourceVideoCopy();
 				const shouldTryNativeStaticLayout =
 					!nativeFailure &&
 					(backendPreference === "breeze" ||
@@ -415,6 +424,12 @@ export class ModernVideoExporter {
 						prefersNativeStaticLayoutBeforeBreeze);
 				let shouldDeferNativeEncoderStart = shouldTryNativeStaticLayout;
 				this.lastNativeExportError = nativeFailure;
+
+				if (sourceCopyOnly) {
+					// A copy miss must resume the platform's usual encoder selection.
+					const copied = await this.tryNativeExportWithSourceProbe(true);
+					if (copied) return copied;
+				}
 
 				let stageStartedAt = this.getNowMs();
 				if (shouldDeferNativeEncoderStart) {
@@ -508,24 +523,11 @@ export class ModernVideoExporter {
 				});
 
 				if (shouldTryNativeStaticLayout && !useNativeEncoder) {
-					const nativeVideoInfo = await this.loadNativeStaticLayoutVideoInfo();
-					if (nativeVideoInfo) {
-						triedNativeStaticLayoutWithProbe = true;
-						const nativeAudioPlan = this.buildNativeAudioPlan(nativeVideoInfo);
-						const effectiveDuration =
-							this.getNativeStaticLayoutEffectiveDuration(nativeVideoInfo);
-						this.effectiveDurationSec = effectiveDuration;
-						const totalFrames = Math.ceil(effectiveDuration * this.config.frameRate);
-						const staticLayoutResult = await this.tryExportNativeStaticLayout(
-							nativeVideoInfo,
-							nativeAudioPlan,
-							effectiveDuration,
-							totalFrames,
-						);
-						if (staticLayoutResult) {
-							this.disposeEncoder();
-							return staticLayoutResult;
-						}
+					const result = await this.tryNativeExportWithSourceProbe(false);
+					triedNativeStaticLayoutWithProbe = result !== undefined;
+					if (result) {
+						this.disposeEncoder();
+						return result;
 					}
 				}
 
@@ -937,6 +939,18 @@ export class ModernVideoExporter {
 			} catch (error) {
 				if (
 					!this.cancelled &&
+					(isTerminalExportError(error) || isTerminalExportError(this.nativeEncoderError))
+				) {
+					return {
+						success: false,
+						error: this.buildLightningExportError(
+							isTerminalExportError(error) ? error : this.nativeEncoderError,
+						),
+						metrics: this.buildExportMetrics(),
+					};
+				}
+				if (
+					!this.cancelled &&
 					!nativeFailure &&
 					(inNativeStage || this.nativeEncoderError)
 				) {
@@ -1314,6 +1328,20 @@ export class ModernVideoExporter {
 
 	private getNativeVideoSourcePath(): string | null {
 		return this.config.videoUrl ? getLocalFilePath(this.config.videoUrl) : null;
+	}
+
+	private async tryNativeExportWithSourceProbe(sourceCopyOnly: boolean) {
+		const info = await this.loadNativeStaticLayoutVideoInfo();
+		if (!info) return undefined;
+		const effectiveDuration = this.getNativeStaticLayoutEffectiveDuration(info);
+		this.effectiveDurationSec = effectiveDuration;
+		return this.tryExportNativeStaticLayout(
+			info,
+			this.buildNativeAudioPlan(info),
+			effectiveDuration,
+			Math.ceil(effectiveDuration * this.config.frameRate),
+			sourceCopyOnly,
+		);
 	}
 
 	private async loadNativeStaticLayoutVideoInfo(): Promise<DecodedVideoInfo | null> {
@@ -1734,7 +1762,12 @@ export class ModernVideoExporter {
 		effectiveDurationSec: number,
 	): string[] {
 		const reasons: string[] = [];
-		if (requiresClipTimelineRendering(this.config.clipRegions))
+		const singleClip =
+			this.config.clipRegions?.length === 1 ? this.config.clipRegions[0] : null;
+		if (
+			requiresClipTimelineRendering(this.config.clipRegions) ||
+			(singleClip && Math.abs(singleClip.endMs - effectiveDurationSec * 1000) > 0.5)
+		)
 			reasons.push("explicit-clip-timeline");
 		if (
 			typeof window === "undefined" ||
@@ -2172,36 +2205,94 @@ export class ModernVideoExporter {
 		onProgress: (progress: number) => void,
 		sourceAudioFallbackPaths = this.config.sourceAudioFallbackPaths,
 	) {
+		this.throwIfCancelled();
+		// Every route shares this exporter's immutable timeline. A failed video probe can
+		// retry muxing without re-rendering and staging an hour of identical PCM.
+		const sourcePaths = JSON.stringify(sourceAudioFallbackPaths ?? []);
+		if (this.editedAudioTemp?.sourcePaths === sourcePaths) {
+			onProgress(1);
+			return { editedAudioTempPath: this.editedAudioTemp.path };
+		}
 		this.audioProcessor = new AudioProcessor();
 		this.audioProcessor.setOnProgress(onProgress);
-		const editedAudioData = await this.measureFinalizationStage(
-			"editedAudioRenderMs",
-			async () =>
-				this.awaitWithFinalizationTimeout(
-					this.audioProcessor!.renderEditedAudioTrack(
-						this.config.videoUrl,
-						this.config.trimRegions,
-						this.config.speedRegions,
-						this.config.audioRegions,
-						sourceAudioFallbackPaths,
-						this.config.sourceAudioFallbackStartDelayMsByPath,
-						this.config.sourceAudioTrackSettings,
-						this.config.clipRegions,
+		const api = window.electronAPI;
+		let streamId: string | undefined;
+		let wroteAudio = false;
+		let writerClosed = false;
+		const writeWav =
+			typeof api?.openExportStream === "function" &&
+			typeof api.writeExportStreamChunk === "function" &&
+			typeof api.closeExportStream === "function"
+				? async (bytes: Uint8Array, position: number) => {
+						this.throwIfCancelled();
+						if (writerClosed) throw new Error("Edited audio stream closed");
+						if (!streamId) {
+							const opened = await api.openExportStream({ extension: "wav" });
+							if (!opened.success || !opened.streamId)
+								throw new Error(
+									opened.error || "Unable to open edited audio stream",
+								);
+							if (writerClosed) {
+								await api.closeExportStream(opened.streamId, { abort: true });
+								throw new Error("Edited audio stream closed");
+							}
+							streamId = opened.streamId;
+						}
+						const written = await api.writeExportStreamChunk(streamId, position, bytes);
+						if (!written.success)
+							throw new Error(written.error || "Unable to write edited audio");
+						wroteAudio = true;
+					}
+				: undefined;
+		try {
+			const editedAudioData = await this.measureFinalizationStage(
+				"editedAudioRenderMs",
+				async () =>
+					this.awaitWithFinalizationTimeout(
+						this.audioProcessor!.renderEditedAudioTrack(
+							this.config.videoUrl,
+							this.config.trimRegions,
+							this.config.speedRegions,
+							this.config.audioRegions,
+							sourceAudioFallbackPaths,
+							this.config.sourceAudioFallbackStartDelayMsByPath,
+							this.config.sourceAudioTrackSettings,
+							this.config.clipRegions,
+							writeWav,
+						),
+						description,
+						"audio",
+						true,
 					),
-					description,
-					"audio",
-					true,
-				),
-		);
+			);
 
-		this.throwIfCancelled();
-		if (!editedAudioData) {
-			return null;
+			this.throwIfCancelled();
+			if (streamId && wroteAudio) {
+				const result = await api.closeExportStream(streamId);
+				if (!result.success || !result.tempPath)
+					throw new Error(result.error || "Unable to finish edited audio");
+				streamId = undefined;
+				if (this.cancelled) {
+					await api.discardExportedTemp(result.tempPath);
+					this.throwIfCancelled();
+				}
+				const previous = this.editedAudioTemp;
+				this.editedAudioTemp = { path: result.tempPath, sourcePaths };
+				if (previous) await api.discardExportedTemp(previous.path).catch(() => undefined);
+				return { editedAudioTempPath: result.tempPath };
+			}
+			if (!editedAudioData) {
+				return null;
+			}
+			return {
+				editedAudioData,
+				editedAudioMimeType: "audio/wav",
+			};
+		} finally {
+			writerClosed = true;
+			if (streamId)
+				await api.closeExportStream(streamId, { abort: true }).catch(() => undefined);
 		}
-		return {
-			editedAudioData,
-			editedAudioMimeType: "audio/wav",
-		};
 	}
 
 	private throwIfCancelled(): void {
@@ -2399,12 +2490,37 @@ export class ModernVideoExporter {
 		return samples;
 	}
 
+	private canRequestSourceVideoCopy() {
+		return (
+			this.config.allowSourceVideoCopy === true &&
+			this.isDefaultCropRegion() &&
+			isZeroPadding(this.config.padding ?? 0) &&
+			!this.config.borderRadius &&
+			!(this.config.showShadow && this.config.shadowIntensity) &&
+			!(
+				this.config.trimRegions?.length ||
+				this.config.speedRegions?.length ||
+				this.config.zoomRegions?.length
+			) &&
+			!requiresClipTimelineRendering(this.config.clipRegions) &&
+			!(this.config.showCursor && this.config.cursorTelemetry?.length)
+		);
+	}
+
 	private async tryExportNativeStaticLayout(
 		videoInfo: DecodedVideoInfo,
 		audioPlan: NativeAudioPlan,
 		effectiveDuration: number,
 		totalFrames: number,
+		sourceCopyOnly = false,
+		allowOverlayMix = true,
 	): Promise<ExportResult | null> {
+		const allowSourceVideoCopy =
+			this.canRequestSourceVideoCopy() &&
+			this.config.width === videoInfo.width &&
+			this.config.height === videoInfo.height &&
+			this.config.frameRate === videoInfo.frameRate;
+		if (sourceCopyOnly && !allowSourceVideoCopy) return null;
 		const skipReason = this.getNativeStaticLayoutSkipReason(
 			audioPlan,
 			videoInfo,
@@ -2434,22 +2550,43 @@ export class ModernVideoExporter {
 		}
 
 		const sourcePath = this.getNativeVideoSourcePath();
-		const audioOptions = await this.getNativeStaticLayoutAudioOptions(
-			audioPlan,
-			totalFrames,
-		).catch((error) => {
-			if (this.cancelled) {
-				throw error;
-			}
-			// The static-layout contract is "return null -> fall back to WebCodecs".
-			// Rendering the edited audio can fail (e.g. finalization timeout) before
-			// the main try block, so treat it the same way instead of aborting.
-			console.warn(
-				"[VideoExporter] Native static layout audio preparation failed; falling back",
-				error,
-			);
-			return null;
-		});
+		const region =
+			this.config.audioRegions?.length === 1 ? this.config.audioRegions[0] : undefined;
+		const overlay =
+			allowSourceVideoCopy &&
+			allowOverlayMix &&
+			region &&
+			sourcePath &&
+			audioPlan.audioMode === "edited-track" &&
+			audioPlan.strategy === "offline-render-fallback" &&
+			!hasNonDefaultSourceTrackSettings(this.config.sourceAudioTrackSettings) &&
+			!this.config.clipRegions?.some((c) => c.muted) &&
+			this.getNativeAudioFallbackPaths(videoInfo).every(
+				(p) => videoInfo.hasAudio && getLocalFilePath(p) === sourcePath,
+			)
+				? getNativeAudioOverlay(
+						region,
+						getLocalFilePath(region.audioPath),
+						effectiveDuration,
+					)
+				: undefined;
+		const audioOptions = overlay
+			? { audioMode: "none" as const }
+			: await this.getNativeStaticLayoutAudioOptions(audioPlan, totalFrames).catch(
+					(error) => {
+						if (this.cancelled || isTerminalExportError(error)) {
+							throw error;
+						}
+						// The static-layout contract is "return null -> fall back to WebCodecs".
+						// Rendering the edited audio can fail (e.g. finalization timeout) before
+						// the main try block, so treat it the same way instead of aborting.
+						console.warn(
+							"[VideoExporter] Native static layout audio preparation failed; falling back",
+							error,
+						);
+						return null;
+					},
+				);
 		if (!sourcePath || !audioOptions) {
 			this.nativeStaticLayoutSkipReason = !sourcePath
 				? "missing-source-path"
@@ -2566,8 +2703,9 @@ export class ModernVideoExporter {
 			typeof navigator !== "undefined"
 				? normalizeLightningRuntimePlatform(navigator.userAgent)
 				: "unknown";
-		this.encoderName =
-			this.config.experimentalNativeExport === true && runtimePlatform === "win32"
+		this.encoderName = allowSourceVideoCopy
+			? null
+			: this.config.experimentalNativeExport === true && runtimePlatform === "win32"
 				? "windows-native-compositor"
 				: "static-layout-h264-nvenc";
 		this.reportProgress(0, totalFrames, "preparing");
@@ -2589,6 +2727,14 @@ export class ModernVideoExporter {
 				const rawNativePercentage = Number.isFinite(progress.percentage)
 					? Math.max(0, progress.percentage)
 					: 0;
+				if (progress.backend === "source-video-copy") {
+					this.reportSourceCopyProgress(
+						rawNativeCurrentFrame,
+						nativeTotalFrames,
+						rawNativePercentage,
+					);
+					return;
+				}
 				if (
 					progress.backend === "nvidia-cuda-compositor" ||
 					progress.backend === "windows-d3d11-compositor"
@@ -2655,6 +2801,9 @@ export class ModernVideoExporter {
 		try {
 			this.throwIfCancelled();
 			const result = await window.electronAPI.nativeStaticLayoutExport({
+				allowSourceVideoCopy,
+				sourceCopyOnly,
+				audioOverlay: overlay,
 				sessionId,
 				inputPath: sourcePath,
 				width: this.config.width,
@@ -2704,6 +2853,23 @@ export class ModernVideoExporter {
 			}
 
 			if (!result.success || !result.tempPath) {
+				if (isTerminalExportError(result.error)) throw new Error(result.error);
+				if (overlay && result.error !== OVERLAY_REQUIRES_OFFLINE) {
+					throw new Error(
+						`${IMPORTED_AUDIO_EXPORT_ERROR} ${result.error || "The audio mix failed."}`,
+					);
+				}
+				if (overlay && result.error === OVERLAY_REQUIRES_OFFLINE && !sourceCopyOnly) {
+					restoreEncoderState();
+					return this.tryExportNativeStaticLayout(
+						videoInfo,
+						audioPlan,
+						effectiveDuration,
+						totalFrames,
+						sourceCopyOnly,
+						false,
+					);
+				}
 				console.warn("[VideoExporter] Native static layout export unavailable", {
 					error: result.error,
 				});
@@ -2738,7 +2904,11 @@ export class ModernVideoExporter {
 				};
 				this.finalizationStageMs.ffmpegAudioMuxBreakdown = metrics;
 			}
-			this.reportFinalizingProgress(totalFrames, 99);
+			if (this.encoderName === "source-video-copy") {
+				this.reportSourceCopyProgress(totalFrames, totalFrames, 99);
+			} else {
+				this.reportFinalizingProgress(totalFrames, 99);
+			}
 
 			return {
 				success: true,
@@ -2754,6 +2924,7 @@ export class ModernVideoExporter {
 				};
 			}
 
+			if (isTerminalExportError(error)) throw error;
 			console.warn("[VideoExporter] Native static layout export failed; falling back", error);
 			this.nativeStaticLayoutSkipReason = "native-static-runtime-failed";
 			this.nativeStaticLayoutSkipReasons = [this.nativeStaticLayoutSkipReason];
@@ -2946,6 +3117,7 @@ export class ModernVideoExporter {
 
 		let editedAudioBuffer: ArrayBuffer | undefined;
 		let editedAudioMimeType: string | null = null;
+		let editedAudioTempPath: string | undefined;
 		let audioMode = audioPlan.audioMode;
 
 		if (
@@ -2959,7 +3131,8 @@ export class ModernVideoExporter {
 			);
 			if (renderedAudio) {
 				editedAudioBuffer = renderedAudio.editedAudioData;
-				editedAudioMimeType = renderedAudio.editedAudioMimeType;
+				editedAudioMimeType = renderedAudio.editedAudioMimeType ?? null;
+				editedAudioTempPath = renderedAudio.editedAudioTempPath;
 			} else {
 				// The recording has no decodable audio; finalize the video without audio.
 				audioMode = "none";
@@ -3013,6 +3186,7 @@ export class ModernVideoExporter {
 								? audioPlan.audioSourceSampleRate
 								: undefined,
 						editedAudioData: editedAudioBuffer,
+						editedAudioTempPath,
 						editedAudioMimeType,
 					};
 
@@ -3062,6 +3236,7 @@ export class ModernVideoExporter {
 
 		let editedAudioBuffer: ArrayBuffer | undefined;
 		let editedAudioMimeType: string | null = null;
+		let editedAudioTempPath: string | undefined;
 		let audioMode = audioPlan.audioMode;
 
 		if (
@@ -3075,7 +3250,8 @@ export class ModernVideoExporter {
 			);
 			if (renderedAudio) {
 				editedAudioBuffer = renderedAudio.editedAudioData;
-				editedAudioMimeType = renderedAudio.editedAudioMimeType;
+				editedAudioMimeType = renderedAudio.editedAudioMimeType ?? null;
+				editedAudioTempPath = renderedAudio.editedAudioTempPath;
 			} else {
 				// No decodable audio: keep the rendered video and skip the audio mux.
 				audioMode = "none";
@@ -3113,6 +3289,7 @@ export class ModernVideoExporter {
 								: undefined,
 						outputDurationSec: this.effectiveDurationSec,
 						editedAudioData: editedAudioBuffer,
+						editedAudioTempPath,
 						editedAudioMimeType,
 					};
 
@@ -3228,6 +3405,29 @@ export class ModernVideoExporter {
 		} finally {
 			exportFrame.close();
 		}
+	}
+
+	private reportSourceCopyProgress(
+		currentFrame: number,
+		totalFrames: number,
+		percentage: number,
+	) {
+		this.encoderName = "source-video-copy";
+		this.processedFrameCount = Math.max(
+			this.processedFrameCount,
+			Math.min(currentFrame, totalFrames),
+		);
+		const progress = Math.max(0, Math.min(99, percentage));
+		this.config.onProgress?.({
+			currentFrame: this.processedFrameCount,
+			totalFrames,
+			percentage: progress,
+			phase: "finalizing",
+			renderProgress: progress,
+			encoderName: this.encoderName,
+			encodeBackend: "ffmpeg",
+			estimatedTimeRemaining: 0,
+		});
 	}
 
 	private reportFinalizingProgress(
@@ -3771,6 +3971,11 @@ export class ModernVideoExporter {
 	}
 
 	private cleanup(): void {
+		const editedAudioTempPath = this.editedAudioTemp?.path;
+		this.editedAudioTemp = undefined;
+		if (editedAudioTempPath) {
+			void window.electronAPI.discardExportedTemp(editedAudioTempPath).catch(() => undefined);
+		}
 		this.disposeEncoder();
 
 		if (this.streamingDecoder) {

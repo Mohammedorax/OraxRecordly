@@ -14,7 +14,6 @@ import {
 	isPathInsideDirectory,
 	isTrustedProjectPath,
 	listProjectLibraryEntries,
-	loadProjectFromPath,
 	loadRecentProjectPaths,
 	persistRecordingsDirectorySetting,
 	readProjectPreview,
@@ -26,6 +25,12 @@ import {
 	saveRecentProjectPaths,
 } from "../project/manager";
 import { persistRecentMetadata } from "../project/recentMetadata";
+import { openProjectWithRecoveryDialog } from "../project/recoveryDialog";
+import {
+	promptToRelinkProjectRecording,
+	type RecordingRelinkLabels,
+	rememberProjectPickedForRelink,
+} from "../project/relinkRecording";
 import { renameLibraryProject } from "../project/renameLibraryProject";
 import { persistRecordingSessionManifest, resolveRecordingSession } from "../project/session";
 import { trashLibraryProjects } from "../project/trashProjects";
@@ -52,6 +57,14 @@ import {
 
 function normalizeBoolean(value: unknown, fallback = false): boolean {
 	return typeof value === "boolean" ? value : fallback;
+}
+
+async function updateProjectThumbnail(projectPath: string, thumbnailDataUrl?: string | null) {
+	try {
+		await saveProjectThumbnail(projectPath, thumbnailDataUrl);
+	} catch (error) {
+		console.warn("Could not save project thumbnail", error);
+	}
 }
 
 /**
@@ -142,6 +155,8 @@ function ensureProjectDataHasProjectId(projectData: unknown) {
 async function resolveComparablePath(filePath: string) {
 	return fs.realpath(filePath).catch(() => path.resolve(filePath));
 }
+
+class NamedProjectConflictError extends Error {}
 
 /**
  * Prevents a named save from silently overwriting a different project file.
@@ -457,8 +472,10 @@ export function registerProjectHandlers() {
 						JSON.stringify(preparedProject.projectData, null, 2),
 					);
 					setCurrentProjectPath(trustedExistingProjectPath);
-					await saveProjectThumbnail(trustedExistingProjectPath, thumbnailDataUrl);
-					await rememberRecentProject(trustedExistingProjectPath);
+					await updateProjectThumbnail(trustedExistingProjectPath, thumbnailDataUrl);
+					await persistRecentMetadata(() =>
+						rememberRecentProject(trustedExistingProjectPath),
+					);
 					return {
 						success: true,
 						path: trustedExistingProjectPath,
@@ -488,7 +505,8 @@ export function registerProjectHandlers() {
 					properties: ["createDirectory", "showOverwriteConfirmation"],
 				});
 
-				if (result.canceled || !result.filePath) {
+				const { filePath } = result;
+				if (result.canceled || !filePath) {
 					return {
 						success: false,
 						canceled: true,
@@ -497,16 +515,16 @@ export function registerProjectHandlers() {
 				}
 
 				await writeProjectFileAtomically(
-					result.filePath,
+					filePath,
 					JSON.stringify(preparedProject.projectData, null, 2),
 				);
-				setCurrentProjectPath(result.filePath);
-				await saveProjectThumbnail(result.filePath, thumbnailDataUrl);
-				await rememberRecentProject(result.filePath);
+				setCurrentProjectPath(filePath);
+				await updateProjectThumbnail(filePath, thumbnailDataUrl);
+				await persistRecentMetadata(() => rememberRecentProject(filePath));
 
 				return {
 					success: true,
-					path: result.filePath,
+					path: filePath,
 					projectId: preparedProject.projectId,
 					message: "Project saved successfully",
 				};
@@ -567,37 +585,46 @@ export function registerProjectHandlers() {
 							})()
 						: ensureProjectDataHasProjectId(projectData);
 
-				const overwriteCheck = await ensureNamedProjectSaveDoesNotOverwriteDifferentProject(
-					targetProjectPath,
-					preparedProject.projectData,
-					activeProjectPath,
-				);
-				if (!overwriteCheck.success) {
-					return overwriteCheck;
-				}
-
 				await writeProjectFileAtomically(
 					targetProjectPath,
 					JSON.stringify(preparedProject.projectData, null, 2),
+					async () => {
+						const overwriteCheck =
+							await ensureNamedProjectSaveDoesNotOverwriteDifferentProject(
+								targetProjectPath,
+								preparedProject.projectData,
+								activeProjectPath,
+							);
+						if (!overwriteCheck.success) {
+							throw new NamedProjectConflictError(overwriteCheck.message);
+						}
+					},
 				);
-				await saveProjectThumbnail(targetProjectPath, thumbnailDataUrl);
-				await rememberRecentProject(targetProjectPath);
-
-				if (namedSaveMode === "rename" && activeProjectPath && isSavingToDifferentPath) {
+				const renamedFrom =
+					namedSaveMode === "rename" && isSavingToDifferentPath
+						? activeProjectPath
+						: null;
+				if (renamedFrom) {
+					await fs.unlink(renamedFrom).catch((unlinkError: NodeJS.ErrnoException) => {
+						if (unlinkError.code !== "ENOENT") {
+							throw unlinkError;
+						}
+					});
 					await fs
-						.unlink(activeProjectPath)
-						.catch((unlinkError: NodeJS.ErrnoException) => {
-							if (unlinkError.code !== "ENOENT") {
-								throw unlinkError;
-							}
-						});
-					await fs
-						.rm(getProjectThumbnailPath(activeProjectPath), { force: true })
+						.rm(getProjectThumbnailPath(renamedFrom), { force: true })
 						.catch(() => undefined);
 					await fs
-						.rm(getProjectBackupPath(activeProjectPath), { force: true })
+						.rm(getProjectBackupPath(renamedFrom), { force: true })
 						.catch(() => undefined);
+				}
 
+				setCurrentProjectPath(targetProjectPath);
+				await updateProjectThumbnail(targetProjectPath, thumbnailDataUrl);
+				await persistRecentMetadata(async () => {
+					if (!renamedFrom) {
+						await rememberRecentProject(targetProjectPath);
+						return;
+					}
 					const recentProjectPaths = await loadRecentProjectPaths();
 					const filteredRecentProjectPaths: string[] = [];
 					for (const recentProjectPath of recentProjectPaths) {
@@ -606,10 +633,11 @@ export function registerProjectHandlers() {
 							filteredRecentProjectPaths.push(recentProjectPath);
 						}
 					}
-					await saveRecentProjectPaths(filteredRecentProjectPaths);
-				}
-
-				setCurrentProjectPath(targetProjectPath);
+					await saveRecentProjectPaths([
+						targetProjectPath,
+						...filteredRecentProjectPaths,
+					]);
+				});
 
 				return {
 					success: true,
@@ -618,6 +646,9 @@ export function registerProjectHandlers() {
 					message: "Project saved successfully",
 				};
 			} catch (error) {
+				if (error instanceof NamedProjectConflictError) {
+					return { success: false, message: error.message };
+				}
 				console.error("Failed to save named project file:", error);
 				return {
 					success: false,
@@ -628,7 +659,7 @@ export function registerProjectHandlers() {
 		},
 	);
 
-	ipcMain.handle("load-project-file", async () => {
+	ipcMain.handle("load-project-file", async (event) => {
 		try {
 			const projectsDir = await getProjectsDir();
 			const result = await dialog.showOpenDialog({
@@ -640,6 +671,7 @@ export function registerProjectHandlers() {
 						extensions: [PROJECT_FILE_EXTENSION, ...LEGACY_PROJECT_FILE_EXTENSIONS],
 					},
 					{ name: "JSON", extensions: ["json"] },
+					{ name: "Recordly Project Backup", extensions: ["bak"] },
 					{ name: "All Files", extensions: ["*"] },
 				],
 				properties: ["openFile"],
@@ -649,7 +681,8 @@ export function registerProjectHandlers() {
 				return { success: false, canceled: true, message: "Open project canceled" };
 			}
 
-			return await loadProjectFromPath(result.filePaths[0]);
+			rememberProjectPickedForRelink(event.sender, result.filePaths[0]);
+			return await openProjectWithRecoveryDialog(event, result.filePaths[0], true);
 		} catch (error) {
 			console.error("Failed to load project file:", error);
 			return {
@@ -660,13 +693,13 @@ export function registerProjectHandlers() {
 		}
 	});
 
-	ipcMain.handle("load-current-project-file", async () => {
+	ipcMain.handle("load-current-project-file", async (event) => {
 		try {
 			if (!currentProjectPath) {
 				return { success: false, message: "No active project" };
 			}
 
-			return await loadProjectFromPath(currentProjectPath);
+			return await openProjectWithRecoveryDialog(event, currentProjectPath);
 		} catch (error) {
 			console.error("Failed to load current project file:", error);
 			return {
@@ -702,11 +735,7 @@ export function registerProjectHandlers() {
 				);
 				setCurrentProjectPath(target);
 				const warning = await persistRecentMetadata(() => rememberRecentProject(target));
-				try {
-					await saveProjectThumbnail(target, thumbnailDataUrl);
-				} catch (error) {
-					console.warn("Could not save project thumbnail", error);
-				}
+				await updateProjectThumbnail(target, thumbnailDataUrl);
 				return { success: true, path: target, projectId: prepared.projectId, warning };
 			} catch (error) {
 				return { success: false, message: String(error) };
@@ -753,9 +782,9 @@ export function registerProjectHandlers() {
 		}
 	});
 
-	ipcMain.handle("open-project-file-at-path", async (_, filePath: string) => {
+	ipcMain.handle("open-project-file-at-path", async (event, filePath: string) => {
 		try {
-			return await loadProjectFromPath(filePath);
+			return await openProjectWithRecoveryDialog(event, filePath);
 		} catch (error) {
 			console.error("Failed to open project file at path:", error);
 			return {
@@ -765,6 +794,21 @@ export function registerProjectHandlers() {
 			};
 		}
 	});
+
+	ipcMain.handle(
+		"relink-project-recording",
+		async (event, projectPath: string, labels: RecordingRelinkLabels) => {
+			try {
+				return await promptToRelinkProjectRecording(event.sender, projectPath, labels);
+			} catch (error) {
+				console.error("Failed to relink project recording:", error);
+				return {
+					success: false,
+					message: error instanceof Error ? error.message : String(error),
+				};
+			}
+		},
+	);
 
 	ipcMain.handle("open-projects-directory", async () => {
 		try {

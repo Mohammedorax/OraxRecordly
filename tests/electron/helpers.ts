@@ -191,3 +191,35 @@ export async function waitForCdpEndpoint(port: number, timeoutMs: number): Promi
 	}
 	throw new Error(`CDP endpoint on port ${port} never became ready: ${String(lastError)}`);
 }
+
+export async function verifyPlayback(filePath: string) {
+	await execFileAsync(resolveFfmpegBinary(), [
+		"-v",
+		"error",
+		"-xerror",
+		"-i",
+		filePath,
+		"-map",
+		"0:v:0",
+		"-map",
+		"0:a:0",
+		"-f",
+		"null",
+		"-",
+	]);
+	const { stdout: frame } = await execFileAsync(resolveFfmpegBinary(), [
+		"-v",
+		"error",
+		"-sseof",
+		"-0.5",
+		"-i",
+		filePath,
+		"-frames:v",
+		"1",
+		"-f",
+		"framemd5",
+		"-",
+	]);
+	if (!/^0,.*[a-f0-9]{32}\s*$/m.test(frame))
+		throw new Error("Could not decode a frame near the end");
+}

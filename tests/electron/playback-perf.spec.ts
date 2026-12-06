@@ -135,6 +135,12 @@ test("preview playback keeps frame pacing on a 4K source", async () => {
 		}
 		await page.waitForTimeout(1_000);
 
+		// On a failing machine the retry records where the renderer spends its time.
+		const profiler = test.info().retry ? await context.newCDPSession(page) : null;
+		if (profiler) {
+			await profiler.send("Profiler.enable");
+			await profiler.send("Profiler.start");
+		}
 		const result = await page.evaluate(
 			async ({ seconds, droppedFrameMs }) => {
 				const intervals: number[] = [];
@@ -160,7 +166,23 @@ test("preview playback keeps frame pacing on a 4K source", async () => {
 						? 0
 						: sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))];
 				const video = document.querySelector("video");
+				const quality = video?.getVideoPlaybackQuality();
+				const canvases = Array.from(document.querySelectorAll("canvas"))
+					.filter((canvas) => canvas.clientWidth > 0 && canvas.clientHeight > 0)
+					.map((canvas) => [
+						canvas.width,
+						canvas.height,
+						canvas.clientWidth,
+						canvas.clientHeight,
+					]);
 				return {
+					visibility: document.visibilityState,
+					focused: document.hasFocus(),
+					canvases,
+					videoWidth: video?.videoWidth ?? 0,
+					videoHeight: video?.videoHeight ?? 0,
+					totalVideoFrames: quality?.totalVideoFrames ?? 0,
+					droppedVideoFrames: quality?.droppedVideoFrames ?? 0,
 					frames: intervals.length,
 					elapsedMs: performance.now() - startedAt,
 					p50: percentile(0.5),
@@ -174,11 +196,40 @@ test("preview playback keeps frame pacing on a 4K source", async () => {
 			{ seconds: PLAYBACK_SECONDS, droppedFrameMs: DROPPED_FRAME_MS },
 		);
 
+		if (profiler) {
+			const { profile } = await profiler.send("Profiler.stop");
+			await profiler.detach();
+			const samples = new Map<number, number>();
+			for (const id of profile.samples ?? []) samples.set(id, (samples.get(id) ?? 0) + 1);
+			const hottest = profile.nodes
+				.map((node) => ({
+					fn: node.callFrame.functionName,
+					hits: samples.get(node.id) ?? 0,
+				}))
+				.sort((a, b) => b.hits - a.hits)
+				.slice(0, 10);
+			console.log("PLAYBACK_CPU", JSON.stringify(hottest));
+			const profilePath = test.info().outputPath("playback.cpuprofile");
+			await fs.writeFile(profilePath, JSON.stringify(profile));
+			await test.info().attach("playback.cpuprofile", {
+				path: profilePath,
+				contentType: "application/json",
+			});
+		}
+		console.log(
+			"PLAYBACK_SURFACE",
+			JSON.stringify({
+				visibility: result.visibility,
+				focused: result.focused,
+				canvases: result.canvases,
+			}),
+		);
 		const fps = result.elapsedMs > 0 ? (result.frames / result.elapsedMs) * 1000 : 0;
 		console.log(
 			`PLAYBACK_PERF fps=${fps.toFixed(1)} p50=${result.p50.toFixed(1)}ms ` +
 				`p95=${result.p95.toFixed(1)}ms worst=${result.worst.toFixed(1)}ms ` +
-				`dropped=${result.dropped}/${result.frames} videoTime=${result.playingVideoTime.toFixed(2)}s`,
+				`dropped=${result.dropped}/${result.frames} videoTime=${result.playingVideoTime.toFixed(2)}s ` +
+				`media=${result.videoWidth}x${result.videoHeight} mediaDropped=${result.droppedVideoFrames}/${result.totalVideoFrames}`,
 		);
 
 		// The preview has to have advanced for the pacing numbers to mean anything.

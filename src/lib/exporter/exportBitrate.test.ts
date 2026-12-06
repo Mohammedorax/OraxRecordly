@@ -2,6 +2,18 @@ import { describe, expect, it } from "vitest";
 import { getMp4ExportBitrate, getSourceQualityBitrate } from "./exportBitrate";
 
 describe("export bitrate policy", () => {
+	it("scales low-resolution source exports to their pixel count", () => {
+		expect(
+			getMp4ExportBitrate({
+				width: 320,
+				height: 180,
+				frameRate: 24,
+				quality: "source",
+				encodingMode: "balanced",
+			}),
+		).toBe(400_000);
+	});
+
 	it("makes the quality tiers actually differ", () => {
 		const bitrate = (quality: "medium" | "good" | "high") =>
 			getMp4ExportBitrate({

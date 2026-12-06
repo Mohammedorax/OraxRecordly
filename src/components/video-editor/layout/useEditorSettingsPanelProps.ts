@@ -1,6 +1,7 @@
 import { type ComponentProps, type Dispatch, type SetStateAction, useMemo } from "react";
 import type { AspectRatio } from "@/utils/aspectRatioUtils";
 import { useClipAudioReset } from "../audio/useClipAudioReset";
+import { useSpeechEnhancement } from "../audio/useSpeechEnhancement";
 import type { useAutoCaptionController } from "../captions/useAutoCaptionController";
 import type { useAnnotationRegionCommands } from "../hooks/useAnnotationRegionCommands";
 import type { useAudioRegionCommands } from "../hooks/useAudioRegionCommands";
@@ -70,6 +71,8 @@ export function useEditorSettingsPanelProps(input: Input): ComponentProps<typeof
 		(region) => region.id === timeline.selectedAudioId,
 	);
 
+	const { changeSpeechEnhancement, changeEnhancementOptions, isEnhancing, relinkAudio } =
+		useSpeechEnhancement(selectedAudio, timeline.setAudioRegions);
 	const clipAudioReset = useClipAudioReset(timeline);
 
 	// `captionCurrentTimeMs` is only read by the caption editor section. Deriving it from
@@ -123,6 +126,22 @@ export function useEditorSettingsPanelProps(input: Input): ComponentProps<typeof
 			selectedAudioNormalize:
 				selectedAudio?.normalize ?? (timeline.selectedAudioId ? false : null),
 			onAudioVolumeChange: audioCommands.handleAudioVolumeChange,
+			selectedAudioFadeInMs: selectedAudio?.fadeInMs ?? 0,
+			selectedAudioFadeOutMs: selectedAudio?.fadeOutMs ?? 0,
+			onAudioFadeChange: (edge, value) => {
+				if (!selectedAudio) return;
+				timeline.setAudioRegions((regions) =>
+					regions.map((region) =>
+						region.id === selectedAudio.id ? { ...region, [edge]: value } : region,
+					),
+				);
+			},
+			selectedAudioEnhanced: Boolean(selectedAudio?.originalAudioPath),
+			selectedAudioEnhancementOptions: selectedAudio?.enhancementOptions,
+			onAudioEnhancementOptionsChange: changeEnhancementOptions,
+			selectedAudioEnhancing: isEnhancing,
+			onAudioEnhancementChange: changeSpeechEnhancement,
+			onAudioRelink: relinkAudio,
 			onAudioNormalizeChange: audioCommands.handleAudioNormalizeChange,
 			onAudioDelete: audioCommands.handleAudioDelete,
 			shadowIntensity: appearance.shadowIntensity,
@@ -337,6 +356,7 @@ export function useEditorSettingsPanelProps(input: Input): ComponentProps<typeof
 			timeline.selectedZoomId,
 			timeline.clipRegions,
 			timeline.audioRegions,
+			timeline.setAudioRegions,
 			timeline.selectedAudioId,
 			timeline.selectedAnnotationId,
 			timeline.annotationRegions,
@@ -353,6 +373,10 @@ export function useEditorSettingsPanelProps(input: Input): ComponentProps<typeof
 			clipCommands.handleClipDelete,
 			audioCommands.handleAudioVolumeChange,
 			audioCommands.handleAudioNormalizeChange,
+			changeSpeechEnhancement,
+			changeEnhancementOptions,
+			relinkAudio,
+			isEnhancing,
 			audioCommands.handleAudioDelete,
 			captionCommands.handleClearAutoCaptions,
 			captionCommands.handleBeginCaptionEdit,

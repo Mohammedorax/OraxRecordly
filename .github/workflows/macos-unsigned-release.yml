@@ -117,8 +117,8 @@ jobs:
       - name: Build the disk images and archives
         run: |
           set -euo pipefail
-          npx electron-builder --mac dmg zip --arm64 --prepackaged release/mac-arm64 --publish never
-          npx electron-builder --mac dmg zip --x64 --prepackaged release/mac --publish never
+          npx electron-builder --mac dmg zip --arm64 --prepackaged "release/mac-arm64/OraxRecordly.app" --publish never
+          npx electron-builder --mac dmg zip --x64 --prepackaged "release/mac/OraxRecordly.app" --publish never
           ls -la release/*.dmg release/*.zip
 
       - name: Name the artifacts after what they are

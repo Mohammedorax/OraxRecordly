@@ -21,7 +21,7 @@ function getForcedLinuxWindowSystem(env: NodeJS.ProcessEnv): "wayland" | "x11" |
 	);
 }
 
-export function shouldForceLinuxEgl(env: NodeJS.ProcessEnv): boolean {
+export function shouldUseLinuxAngle(env: NodeJS.ProcessEnv): boolean {
 	const forcedWindowSystem = getForcedLinuxWindowSystem(env);
 	if (forcedWindowSystem === "wayland") {
 		return false;
@@ -58,7 +58,7 @@ export function getGpuSwitches(
 
 	if (platform === "linux") {
 		return {
-			useGl: shouldForceLinuxEgl(env) ? "egl" : undefined,
+			useGl: shouldUseLinuxAngle(env) ? "angle" : undefined,
 			disableFeatures: ["VaapiVideoDecoder", "VaapiVideoEncoder"],
 			/**
 			 * System audio on Linux, including Wayland.

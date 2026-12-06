@@ -16,6 +16,15 @@ export type SceneZoomTarget = {
 
 export type PreviewMotionMode = "spring" | "snap" | "preserve";
 
+/** Pixi skips its full-size offscreen render only when every identity filter is disabled. */
+export function syncPreviewBlurPasses(
+	directional: { velocityX: number; velocityY: number; enabled: boolean },
+	radial: { strength: number; enabled: boolean },
+): void {
+	directional.enabled = directional.velocityX !== 0 || directional.velocityY !== 0;
+	radial.enabled = radial.strength !== 0;
+}
+
 /**
  * Decide how the preview camera should react to the current transport state.
  * A plain pause must preserve the last composed frame; recomputing the projected

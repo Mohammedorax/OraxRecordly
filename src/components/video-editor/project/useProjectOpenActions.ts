@@ -13,6 +13,7 @@ import type { useAppearanceState } from "../state/useAppearanceState";
 import type { useProjectState } from "../state/useProjectState";
 import type { VideoPlaybackRef } from "../VideoPlayback";
 import type { useProjectSaveActions } from "./useProjectSaveActions";
+import { useRelinkMissingProjectRecording } from "./useRelinkMissingProjectRecording";
 
 type Set<T> = Dispatch<SetStateAction<T>>;
 
@@ -54,6 +55,7 @@ export function useProjectOpenActions({
 	handleSaveProjectAs,
 }: UseProjectOpenActionsInput) {
 	const t = useScopedT("editor");
+	const relinkMissingProjectRecording = useRelinkMissingProjectRecording();
 	const confirmReplaceSourceWithUnsavedChanges = useCallback(
 		async (actionLabel: string) => {
 			if (!hasUnsavedChanges) return true;
@@ -135,22 +137,13 @@ export function useProjectOpenActions({
 			const actionLabel = t("project.actionOpenAnotherProject", "open another project");
 			if (!(await confirmReplaceSourceWithUnsavedChanges(actionLabel))) return;
 			try {
-				const result = await window.electronAPI.openProjectFileAtPath(projectPath);
+				let result = await window.electronAPI.openProjectFileAtPath(projectPath);
+				if (result.code === "media-missing") {
+					result = await relinkMissingProjectRecording(projectPath);
+					if (!result.success) return;
+				}
 				if (result.canceled) return;
 				if (!result.success) {
-					// A project whose recording was moved or deleted can never open.
-					// Say that in plain language instead of echoing a file path, and
-					// refresh the library so the unusable entry disappears.
-					if (result.code === "media-missing") {
-						project.setError(
-							t(
-								"project.mediaMissing",
-								"The recording this project was built from is no longer on disk, so it cannot be opened. It was moved or deleted; the project has been removed from your recent list.",
-							),
-						);
-						await refreshProjectLibrary();
-						return;
-					}
 					project.setError(
 						result.error ||
 							result.message ||
@@ -183,6 +176,7 @@ export function useProjectOpenActions({
 			confirmReplaceSourceWithUnsavedChanges,
 			project,
 			refreshProjectLibrary,
+			relinkMissingProjectRecording,
 			t,
 		],
 	);
@@ -191,7 +185,11 @@ export function useProjectOpenActions({
 		const actionLabel = t("project.actionImportAFile", "import a file");
 		if (!(await confirmReplaceSourceWithUnsavedChanges(actionLabel))) return;
 		try {
-			const result = await window.electronAPI.openVideoFilePicker({ includeProjects: true });
+			let result = await window.electronAPI.openVideoFilePicker({ includeProjects: true });
+			if (result.code === "media-missing" && result.path) {
+				result = await relinkMissingProjectRecording(result.path);
+				if (!result.success) return;
+			}
 			if (result.canceled) return;
 			if (!result.success) {
 				toast.error(result.message || t("project.importFailed", "Failed to import file"));
@@ -238,6 +236,7 @@ export function useProjectOpenActions({
 		loadSourcePathIntoEditor,
 		project,
 		refreshProjectLibrary,
+		relinkMissingProjectRecording,
 		t,
 	]);
 

@@ -373,7 +373,16 @@
 		}
 	},
 	"audio": {
+		"fadeIn": "Fade in",
+		"fadeOut": "Fade out",
 		"title": "Audio",
+		"relink": "Relink audio file",
+		"invalidReplacement": "Choose a readable audio file long enough to cover this edit.",
+		"enhanceSpeech": "Enhance speech",
+		"enhancingSpeech": "Processing audio on this device…",
+		"speechHint": "Reduce background noise and smooth voice levels. Turn off to hear the original.",
+		"enhancementStorageFull": "The recordings drive is full. Free space or choose another recordings folder, then try again.",
+		"enhancementFailed": "Could not enhance the audio. Check the source file and available disk space.",
 		"volumeTitle": "Audio",
 		"volume": "Volume",
 		"normalize": "Normalize",
@@ -381,7 +390,14 @@
 		"systemLabel": "Source System",
 		"micLabel": "Source Mic",
 		"mixedLabel": "Source",
-		"deleteRegion": "Delete Audio"
+		"deleteRegion": "Delete Audio",
+		"customizeEnhancement": "Customize speech enhancement",
+		"customizationHint": "Changes are processed only when you enable enhancement or press Apply. Zero disables noise reduction and low-cut filtering.",
+		"noiseReduction": "Noise reduction",
+		"lowCut": "Low-cut filter",
+		"compression": "Voice compression",
+		"outputGain": "Output gain",
+		"applyEnhancement": "Apply enhancement settings"
 	},
 	"annotation": {
 		"delete": "Delete Annotation"

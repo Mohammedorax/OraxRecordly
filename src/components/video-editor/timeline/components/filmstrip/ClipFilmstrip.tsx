@@ -1,8 +1,9 @@
 import { type Span, useTimelineContext } from "dnd-timeline";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { filmstripSampleTimes } from "../../core/filmstrip";
-import { extractFilmstrip } from "./frameCache";
+import { FilmstripPlaybackContext } from "./filmstripPlayback";
+import { extractFilmstrip, readCachedFilmstrip } from "./frameCache";
 
 /**
  * A decoded `ImageBitmap` cannot be a CSS background or an `<img src>`, so each
@@ -42,9 +43,10 @@ export function ClipFilmstrip({
 	sourceSpan: Span;
 }) {
 	const { range } = useTimelineContext();
+	const deferDecoding = useContext(FilmstripPlaybackContext);
 	const ref = useRef<HTMLDivElement>(null);
 	const [count, setCount] = useState(0);
-	const [frames, setFrames] = useState<ImageBitmap[]>([]);
+	const [frames, setFrames] = useState<(ImageBitmap | undefined)[]>([]);
 	const [loading, setLoading] = useState(true);
 	useEffect(() => {
 		const node = ref.current;
@@ -72,13 +74,21 @@ export function ClipFilmstrip({
 		setFrames([]);
 	}, [path, span.start, span.end, sourceSpan.start, sourceSpan.end]);
 	useEffect(() => {
-		const controller = new AbortController();
 		const times = filmstripSampleTimes(
 			{ start: span.start, end: span.end },
 			{ start: sourceSpan.start, end: sourceSpan.end },
 			windowRange,
 			windowRange.count,
 		);
+		if (deferDecoding) {
+			const cached = readCachedFilmstrip(path, times);
+			setFrames((previous) =>
+				previous.some(Boolean) && cached.some((frame) => !frame) ? previous : cached,
+			);
+			setLoading(false);
+			return;
+		}
+		const controller = new AbortController();
 		setLoading(times.length > 0);
 		if (times.length) {
 			void extractFilmstrip(path, times, controller.signal)
@@ -93,7 +103,7 @@ export function ClipFilmstrip({
 				});
 		}
 		return () => controller.abort();
-	}, [path, span.start, span.end, sourceSpan.start, sourceSpan.end, windowRange]);
+	}, [path, span.start, span.end, sourceSpan.start, sourceSpan.end, windowRange, deferDecoding]);
 	return (
 		<div
 			ref={ref}
@@ -101,10 +111,16 @@ export function ClipFilmstrip({
 			className="pointer-events-none absolute inset-0 flex overflow-hidden rounded-[inherit]"
 			aria-hidden="true"
 		>
-			{loading && frames.length === 0 && <Skeleton className="h-full w-full rounded-none" />}
-			{frames.map((frame, index) => (
-				<FilmstripFrame key={index} bitmap={frame} widthPercent={100 / frames.length} />
-			))}
+			{loading && !frames.some(Boolean) && (
+				<Skeleton className="h-full w-full rounded-none" />
+			)}
+			{frames.map((frame, index) =>
+				frame ? (
+					<FilmstripFrame key={index} bitmap={frame} widthPercent={100 / frames.length} />
+				) : (
+					<div key={index} className="min-w-0 flex-1" />
+				),
+			)}
 		</div>
 	);
 }

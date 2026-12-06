@@ -5,6 +5,7 @@ import {
 	resolvePreviewMotionMode,
 	resolveSceneZoomTarget,
 	shouldComposePreviewFrame,
+	syncPreviewBlurPasses,
 } from "./sceneMotion";
 
 const region: ZoomRegion = {
@@ -108,4 +109,21 @@ describe("preview seek completion", () => {
 		expect(shouldComposePreviewFrame({ ...pending, isSeeking: true })).toBe(false);
 		expect(shouldComposePreviewFrame({ ...pending, isSeeking: false })).toBe(true);
 	});
+});
+
+it("enables only the blur passes used by each composed preview frame", () => {
+	const directional = { velocityX: 0, velocityY: 0, enabled: true };
+	const radial = { strength: 0, enabled: true };
+	for (const [x, y, strength] of [
+		[0, 0, 0],
+		[0, -3, 0],
+		[0, 0, 0.2],
+		[0, 0, 0],
+		[2, 0, 0],
+	]) {
+		Object.assign(directional, { velocityX: x, velocityY: y });
+		radial.strength = strength;
+		syncPreviewBlurPasses(directional, radial);
+		expect([directional.enabled, radial.enabled]).toEqual([x !== 0 || y !== 0, strength !== 0]);
+	}
 });

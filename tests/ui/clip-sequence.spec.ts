@@ -157,3 +157,113 @@ test("clip deletion and undo ripple connected annotations and imported audio tog
 	await expect(audio).toHaveAttribute("data-end-ms", String(audioBefore.end));
 	await expect(clips.last()).toHaveAttribute("data-end-ms", "6000");
 });
+
+test("split and trim imported audio independently from the picture", async ({ page }) => {
+	await page.route(/\/tests\/ui\/fixtures\/(audio-cut|replacement)\.m4a$/, (route) =>
+		route.fulfill({ path: "tests/ui/fixtures/audio-cut.m4a", contentType: "audio/mp4" }),
+	);
+	await page.evaluate(() => {
+		window.electronAPI.openAudioFilePicker = async () => ({
+			success: true,
+			path: `${location.origin}/tests/ui/fixtures/audio-cut.m4a`,
+		});
+	});
+	await page.getByRole("button", { name: "Add Layer", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Audio", exact: true }).click();
+	const audio = page.locator('[data-variant="audio"]');
+	await expect(audio).toHaveCount(1);
+	const clip = clipsFor(page);
+	await seekInsideClip(page, clip, 0.5);
+	await audio.click();
+	await page.getByRole("button", { name: "Split Clip (C)", exact: true }).click();
+	await expect(audio).toHaveCount(2);
+	await expect(clip).toHaveCount(1);
+	const right = audio.last();
+	const initial = await spanFor(right);
+	expect(initial.start).toBeGreaterThan(0);
+	expect(initial.end).toBe(6000);
+	await dragLeftEdge(page, right, 45);
+	await expect.poll(async () => (await spanFor(right)).start).toBeGreaterThan(initial.start + 20);
+	await expect(right).toHaveAttribute("data-end-ms", "6000");
+	await right.click({ position: { x: 25, y: 15 } });
+	const fadeIn = page.getByRole("slider", { name: "Fade in", exact: true });
+	const fadeOut = page.getByRole("slider", { name: "Fade out", exact: true });
+	await fadeIn.press("ArrowRight");
+	await fadeOut.press("ArrowRight");
+	await expect(fadeIn).toHaveValue("50");
+	await expect(fadeOut).toHaveValue("50");
+
+	const trimmed = await spanFor(right);
+	await page.evaluate(() => {
+		window.electronAPI.openAudioFilePicker = async () => ({
+			success: true,
+			path: `${location.origin}/tests/ui/fixtures/replacement.m4a`,
+		});
+	});
+	const replacementLoaded = page.waitForResponse(
+		(response) => response.url().endsWith("/replacement.m4a") && response.ok(),
+	);
+	await page.getByRole("button", { name: "Relink audio file", exact: true }).click();
+	await replacementLoaded;
+	await expect(
+		page.getByRole("button", { name: "Relink audio file", exact: true }),
+	).toBeEnabled();
+	expect(await spanFor(right)).toEqual(trimmed);
+
+	await page.getByRole("button", { name: "Delete Audio", exact: true }).click();
+	await expect(audio).toHaveCount(1);
+	await expect(clip).toHaveCount(1);
+	await page.keyboard.press("Meta+z");
+	await expect(audio).toHaveCount(2);
+});
+
+test("speech enhancement is optional and custom changes process only on Apply", async ({
+	page,
+}) => {
+	await page.route(/\/tests\/ui\/fixtures\/(audio-cut|enhanced)\.m4a$/, (route) =>
+		route.fulfill({ path: "tests/ui/fixtures/audio-cut.m4a", contentType: "audio/mp4" }),
+	);
+	await page.evaluate(() => {
+		const calls: Array<{ path: string; options: unknown }> = [];
+		Object.assign(window, { speechCalls: calls });
+		window.electronAPI.openAudioFilePicker = async () => ({
+			success: true,
+			path: `${location.origin}/tests/ui/fixtures/audio-cut.m4a`,
+		});
+		window.electronAPI.enhanceSpeechAudio = async (path, options) => {
+			calls.push({ path, options });
+			return { success: true, path: `${location.origin}/tests/ui/fixtures/enhanced.m4a` };
+		};
+	});
+	await page.getByRole("button", { name: "Add Layer", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Audio", exact: true }).click();
+	await page.locator('[data-variant="audio"]').click();
+	const toggle = page.getByRole("switch", { name: "Enhance speech", exact: true });
+	await expect(toggle).not.toBeChecked();
+	await page.getByText("Customize speech enhancement", { exact: true }).click();
+	const slider = page.getByRole("slider", { name: "Noise reduction", exact: true });
+	await expect(slider).toHaveValue("6");
+	await slider.press("ArrowRight");
+	await expect(slider).toHaveValue("7");
+	const calls = () =>
+		page.evaluate(() => (window as unknown as { speechCalls: unknown[] }).speechCalls);
+	expect(await calls()).toHaveLength(0);
+	await toggle.press("Space");
+	await expect(toggle).toBeChecked();
+	await expect.poll(async () => (await calls()).length).toBe(1);
+	await slider.press("ArrowRight");
+	await expect(slider).toHaveValue("8");
+	await page.screenshot({ path: test.info().outputPath("speech-settings.png") });
+	expect(await calls()).toHaveLength(1);
+	await page.getByRole("button", { name: "Apply enhancement settings", exact: true }).click();
+	await expect.poll(async () => (await calls()).length).toBe(2);
+	const requests = (await calls()) as Array<{
+		path: string;
+		options: { noiseReductionDb: number };
+	}>;
+	expect(requests[1].path).toContain("/audio-cut.m4a");
+	expect(requests[1].options.noiseReductionDb).toBe(8);
+	await toggle.press("Space");
+	await expect(toggle).not.toBeChecked();
+	expect(await calls()).toHaveLength(2);
+});

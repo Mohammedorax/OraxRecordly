@@ -188,10 +188,11 @@ test("autosave creates one untitled project, stays idle without edits, and refre
 	await expect(page.getByRole("button", { name: "Rename project" })).toContainText(
 		"Untitled Project",
 	);
-	// The first autosave is debounced, so it can land after the project is created.
-	// Wait for it to actually happen before snapshotting the baseline, otherwise the
-	// idle window below would compare against a still-pending save.
-	await expect.poll(() => page.locator("html").getAttribute("data-project-saves")).not.toBeNull();
+	const initialSaves = Number(await page.locator("html").getAttribute("data-project-saves"));
+	await page.getByRole("button", { name: "Add Zoom (Z)", exact: true }).click();
+	await expect
+		.poll(async () => Number(await page.locator("html").getAttribute("data-project-saves")))
+		.toBeGreaterThan(initialSaves);
 	const before = await page.locator("html").getAttribute("data-project-saves");
 	// Observe more than two debounce periods: idle must not perform periodic saves.
 	await page.waitForTimeout(1800);
@@ -291,9 +292,7 @@ test("cards rename inline and preserve folder chips", async ({ page }) => {
 	);
 });
 
-test("dashboard supports creation sort, independent folders and shared settings", async ({
-	page,
-}) => {
+test("dashboard supports creation sort and independent folders", async ({ page }) => {
 	await installDesktopBridge(page);
 	await page.addInitScript(() => {
 		localStorage.setItem(
@@ -349,6 +348,16 @@ test("dashboard supports creation sort, independent folders and shared settings"
 	expect(
 		membership.every((folder: { paths: string[] }) => folder.paths.includes("/old.recordly")),
 	).toBe(true);
+});
+
+test("dashboard shared settings reflect the build mode and persist edits", async ({ page }) => {
+	await installDesktopBridge(page);
+	await page.addInitScript(() => {
+		window.electronAPI.getCurrentVideoPath = async () => ({ success: false });
+		localStorage.setItem("recordly.open-dashboard", String(Date.now()));
+	});
+	await page.goto("/?windowType=editor");
+	const home = page.getByRole("dialog", { name: "Projects dashboard" });
 	await home.getByRole("button", { name: "Settings", exact: true }).click();
 	await expect(home.getByRole("textbox", { name: "Search projects" })).toHaveCount(0);
 	await expect(home.getByRole("button", { name: "Sort projects" })).toHaveCount(0);
@@ -357,7 +366,12 @@ test("dashboard supports creation sort, independent folders and shared settings"
 	await expect(home.getByRole("switch", { name: "Connect Zooms" })).toHaveCount(0);
 	await home.getByRole("row", { name: "Advanced", exact: true }).click();
 	await expect(home.getByRole("switch", { name: "Experimental updates" })).toBeVisible();
-	await expect(home.getByText("Preview update UI", { exact: true })).toBeVisible();
+	const previewUpdate = home.getByText("Preview update UI", { exact: true });
+	if (process.env.RECORDLY_UI_PRODUCTION === "1") {
+		await expect(previewUpdate).toHaveCount(0);
+	} else {
+		await expect(previewUpdate).toBeVisible();
+	}
 	await home.getByRole("row", { name: "Motion", exact: true }).click();
 	await expect(home.getByRole("switch", { name: "Connect Zooms" })).toBeVisible();
 	const motion = home.getByRole("region", { name: "Motion settings", exact: true });
@@ -369,7 +383,6 @@ test("dashboard supports creation sort, independent folders and shared settings"
 		.boundingBox();
 	expect(description!.y - (label!.y + label!.height)).toBeGreaterThanOrEqual(3);
 	expect(description!.x).toBe(label!.x);
-	await page.screenshot({ path: "test-results/settings-motion.png", animations: "disabled" });
 	await home.getByRole("row", { name: "Recording", exact: true }).click();
 	await expect(home.getByText("Recordings folder", { exact: true })).toBeVisible();
 	await home.getByRole("button", { name: "Change folder" }).click();
@@ -383,7 +396,6 @@ test("dashboard supports creation sort, independent folders and shared settings"
 	await expect(home.getByText("/new-recordings", { exact: true })).toBeVisible();
 	await home.getByRole("row", { name: "General", exact: true }).click();
 	await expect(home.getByRole("row", { name: "Dark", exact: true })).toBeVisible();
-	await page.screenshot({ path: "test-results/dashboard-settings.png", animations: "disabled" });
 });
 
 test("Solar navigation selection, circular initials, and Raw sources are consistent", async ({
@@ -734,4 +746,47 @@ test("empty filtered libraries do not prompt for a first recording", async ({ pa
 	await home.getByRole("button", { name: "Untitled folder", exact: true }).click();
 	await expect(home.getByText("No matching projects", { exact: true })).toBeVisible();
 	await expect(first).toHaveCount(0);
+});
+
+test("temporary export folder handles selection, cancellation, an unavailable drive and reset", async ({
+	page,
+}) => {
+	await installDesktopBridge(page);
+	await installDesktopBridgeOverrides(page, () => {
+		window.electronAPI.getCurrentVideoPath = async () => ({ success: false });
+		localStorage.setItem("recordly.open-dashboard", String(Date.now()));
+		let attempts = 0;
+		const original = { path: "/system/temp", custom: false };
+		window.electronAPI.getExportWorkingDirectory = async () => original;
+		window.electronAPI.chooseExportWorkingDirectory = async () => {
+			attempts += 1;
+			if (attempts === 1) return null;
+			if (attempts === 3) throw new Error("Test drive unavailable");
+			return { path: "/external/export-work", custom: true };
+		};
+		window.electronAPI.resetExportWorkingDirectory = async () => original;
+	});
+	await page.goto("/?windowType=editor");
+	const home = page.getByRole("dialog", { name: "Projects dashboard" });
+	await home.getByRole("button", { name: "Settings", exact: true }).click();
+	await home.getByRole("row", { name: "Files", exact: true }).click();
+	const row = home
+		.locator("section")
+		.filter({ has: page.getByText("Temporary export folder", { exact: true }) })
+		.filter({ has: page.getByRole("button", { name: "Change folder", exact: true }) })
+		.last();
+	const choose = row.getByRole("button", { name: "Change folder", exact: true });
+	await expect(row.getByText("/system/temp", { exact: true })).toBeVisible();
+	await choose.click();
+	await expect(row.getByText("/system/temp", { exact: true })).toBeVisible();
+	await choose.click();
+	await expect(row.getByText("/external/export-work", { exact: true })).toBeVisible();
+	await choose.click();
+	await expect(
+		page.getByText("Error: Test drive unavailable", { exact: true }).first(),
+	).toBeVisible();
+	await expect(row.getByText("/external/export-work", { exact: true })).toBeVisible();
+	await row.getByRole("button", { name: "Use system default" }).click();
+	await expect(row.getByText("/system/temp", { exact: true })).toBeVisible();
+	await expect(row.getByRole("button", { name: "Use system default" })).toHaveCount(0);
 });

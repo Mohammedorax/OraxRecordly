@@ -1,4 +1,16 @@
+import { isExportDiskFullError } from "../../../src/lib/exporter/exportFallback";
+import { OVERLAY_REQUIRES_OFFLINE } from "../../../src/lib/exporter/nativeAudioOverlay";
+import { startExportHelper, startQuietExportHelper, startRawFrameEncoder } from "../../mediaEngine";
 import { type NativeVideoMetadataProbe, probeNativeVideoMetadata } from "../ffmpeg/metadata";
+import { isOwnedExportPath } from "./exportStream";
+import {
+	cleanStaticWorkspace,
+	createStaticExportWorkspace,
+	discardStaticExportWorkspace,
+} from "./exportTempJournal";
+import { getExportWorkingDirectory } from "./exportWorkingDirectory";
+import { buildOverlayMixArgs, probeOverlayChannels } from "./nativeAudioOverlay";
+import { canCopySourcePackets } from "./sourceVideoCopy";
 
 export {
 	type NativeVideoMetadataProbe,
@@ -8,8 +20,8 @@ export {
 	probeNativeVideoMetadata,
 } from "../ffmpeg/metadata";
 
-import type { ChildProcessByStdio } from "node:child_process";
-import { execFile, spawn } from "node:child_process";
+import type { ChildProcess, ChildProcessByStdio } from "node:child_process";
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -39,8 +51,8 @@ import {
 	buildEditedTrackSourceAudioFilter,
 	buildNativeConcatArgs,
 	buildNativeCudaOverlayStaticLayoutArgs,
-	buildNativeCudaScaleCpuPadStaticLayoutArgs,
 	buildNativePrecompositedStaticLayoutArgs,
+	buildNativeScalePadStaticLayoutArgs,
 	buildNativeStaticBackgroundRenderArgs,
 	buildNativeStaticLayoutChunks,
 	buildNativeVideoExportArgs,
@@ -49,6 +61,7 @@ import {
 	getEditedAudioExtension,
 	getNativeVideoInputByteSize,
 	getPreferredNativeVideoEncoders,
+	isNativeCudaCompositorUnavailable,
 	isNativeCudaOutOfMemory,
 	parseAvailableFfmpegEncoders,
 } from "../nativeVideoExport";
@@ -134,6 +147,9 @@ export interface NativeStaticLayoutTimelineSegment {
 }
 
 export interface NativeStaticLayoutExportOptions {
+	allowSourceVideoCopy?: boolean;
+	sourceCopyOnly?: boolean;
+	audioOverlay?: import("../../../src/lib/exporter/nativeAudioOverlay").NativeAudioOverlay;
 	sessionId?: string;
 	inputPath: string;
 	width: number;
@@ -341,7 +357,7 @@ export interface NativeStaticLayoutExportMetrics extends NativeVideoAudioMuxMetr
 
 export interface NativeStaticLayoutExportSession {
 	terminating: boolean;
-	currentProcess: ReturnType<typeof spawn> | null;
+	currentProcess: ChildProcess | null;
 }
 
 export function cleanupNativeVideoExportSessions() {
@@ -568,6 +584,7 @@ export function parseNativeVideoStreamStatsProbeOutput(
 			duration?: unknown;
 			nb_frames?: unknown;
 			nb_read_frames?: unknown;
+			nb_read_packets?: unknown;
 			avg_frame_rate?: unknown;
 			r_frame_rate?: unknown;
 		}>;
@@ -581,6 +598,7 @@ export function parseNativeVideoStreamStatsProbeOutput(
 		durationSec: parseOptionalPositiveNumber(stream.duration),
 		frameCount:
 			parseOptionalPositiveInteger(stream.nb_read_frames) ??
+			parseOptionalPositiveInteger(stream.nb_read_packets) ??
 			parseOptionalPositiveInteger(stream.nb_frames),
 		frameRate:
 			parseRationalFrameRate(stream.avg_frame_rate) ??
@@ -962,9 +980,12 @@ export async function probeNativeVideoStreamStats(
 			"error",
 			"-select_streams",
 			"v:0",
-			"-count_frames",
+			// The helpers write one video sample per MP4 packet. Scanning packets
+			// verifies the completed container without decoding an hour of video
+			// inside the export watchdog.
+			"-count_packets",
 			"-show_entries",
-			"stream=duration,nb_frames,nb_read_frames,avg_frame_rate,r_frame_rate",
+			"stream=duration,nb_frames,nb_read_packets,avg_frame_rate,r_frame_rate",
 			"-of",
 			"json",
 			inputPath,
@@ -1121,11 +1142,8 @@ async function runFfmpegWithMetrics(
 	signal: NodeJS.Signals | null;
 }> {
 	const startedAt = getNowMs();
-	return await new Promise((resolve) => {
-		const child = spawn(ffmpegPath, args, {
-			...HIDDEN_WINDOW_OPTIONS,
-			stdio: ["ignore", "ignore", "pipe"],
-		});
+	return await new Promise((resolve, reject) => {
+		const child = startQuietExportHelper(ffmpegPath, args);
 		if (session) {
 			session.currentProcess = child;
 			if (session.terminating) {
@@ -1168,6 +1186,10 @@ async function runFfmpegWithMetrics(
 				session.currentProcess = null;
 			}
 			clearTimeout(timeout);
+			if (code !== 0 && isExportDiskFullError(stderr)) {
+				reject(new Error(stderr.trim()));
+				return;
+			}
 			resolve({
 				success: code === 0,
 				elapsedMs: getNowMs() - startedAt,
@@ -1269,10 +1291,7 @@ async function runFfmpegAudioMux(
 		onProgress,
 	);
 	await new Promise<void>((resolve, reject) => {
-		const child = spawn(ffmpegPath, args, {
-			...HIDDEN_WINDOW_OPTIONS,
-			stdio: ["ignore", "ignore", "pipe"],
-		});
+		const child = startQuietExportHelper(ffmpegPath, args);
 		if (session) {
 			session.currentProcess = child;
 			if (session.terminating) {
@@ -2721,11 +2740,7 @@ async function runExperimentalNvidiaCudaStaticLayoutExport(
 		stderr: string;
 		summary: NvidiaCudaExportSummary;
 	}>((resolve, reject) => {
-		const child = spawn(nodeCommand.command, args, {
-			env,
-			stdio: ["ignore", "pipe", "pipe"],
-			windowsHide: true,
-		});
+		const child = startExportHelper(nodeCommand.command, args, { env });
 		const childPriorityApplied = setNativeStaticLayoutExportProcessPriority(
 			child.pid,
 			"NVIDIA CUDA export wrapper",
@@ -2928,10 +2943,7 @@ async function runExperimentalWindowsGpuStaticLayoutExport(
 		stderr: string;
 		summary: WindowsGpuExportSummary;
 	}>((resolve, reject) => {
-		const child = spawn(executablePath, args, {
-			...HIDDEN_WINDOW_OPTIONS,
-			stdio: ["ignore", "pipe", "pipe"],
-		});
+		const child = startExportHelper(executablePath, args);
 		session.currentProcess = child;
 		if (session.terminating) {
 			child.kill("SIGKILL");
@@ -3101,9 +3113,10 @@ export async function exportNativeStaticLayoutVideo(
 		terminating: false,
 		currentProcess: null,
 	};
-	const chunkDirectory = path.join(app.getPath("temp"), sessionId);
+	const workspace = await createStaticExportWorkspace();
+	const chunkDirectory = workspace.scratch;
 	const concatListPath = path.join(chunkDirectory, "chunks.txt");
-	const videoOnlyPath = path.join(app.getPath("temp"), `${sessionId}.mp4`);
+	const videoOnlyPath = path.join(workspace.directory, "video.mp4");
 	const ffprobePath = getFfprobeBinaryPath();
 	let outputPathToKeep: string | null = null;
 	let videoOutputValidated = false;
@@ -3125,7 +3138,110 @@ export async function exportNativeStaticLayoutVideo(
 	try {
 		nativeStaticLayoutExportSessions.set(sessionId, session);
 		acquireExportActivity(`static:${sessionId}`);
-		await fs.mkdir(chunkDirectory, { recursive: true });
+		if (await canCopySourcePackets(ffprobePath, options, session)) {
+			const started = getNowMs();
+			const audio = options.audioOptions ?? {};
+			const frameCount = Math.round(options.durationSec * options.frameRate);
+			const report = (ratio: number) =>
+				onProgress?.({
+					sessionId,
+					backend: "source-video-copy",
+					stage: "finalizing",
+					currentFrame: Math.round(frameCount * ratio),
+					totalFrames: frameCount,
+					percentage: ratio * 99,
+				});
+			report(0);
+			if (options.audioOverlay) {
+				const [sourceChannels, overlayChannels] = await Promise.all([
+					probeOverlayChannels(ffprobePath, options.inputPath),
+					probeOverlayChannels(ffprobePath, options.audioOverlay.path),
+				]);
+				if (overlayChannels === 0)
+					throw new Error("The selected imported file contains no audio track");
+				if (sourceChannels === null || overlayChannels === null)
+					throw new Error(OVERLAY_REQUIRES_OFFLINE);
+				if (session.terminating)
+					throw new Error("Native static layout export was cancelled");
+				const args = buildOverlayMixArgs(
+					options.inputPath,
+					videoOnlyPath,
+					options.audioOverlay,
+					options.durationSec,
+					sourceChannels,
+					overlayChannels,
+				);
+				const muxStart = getNowMs();
+				await runFfmpegAudioMux(
+					ffmpegPath,
+					args,
+					15 * 60_000,
+					{ outputDurationSec: options.durationSec },
+					(progress) => report(progress.ratio),
+					session,
+				);
+				metrics.ffmpegExecMs = getNowMs() - muxStart;
+			} else if (!audio.audioMode || audio.audioMode === "none") {
+				await runFfmpegAudioMux(
+					ffmpegPath,
+					[
+						"-y",
+						"-v",
+						"error",
+						"-progress",
+						"pipe:2",
+						"-nostats",
+						"-i",
+						options.inputPath,
+						"-map",
+						"0:v:0",
+						"-map_metadata",
+						"-1",
+						"-map_chapters",
+						"-1",
+						"-c:v",
+						"copy",
+						"-movflags",
+						"+faststart",
+						videoOnlyPath,
+					],
+					15 * 60_000,
+					{ outputDurationSec: options.durationSec },
+					(progress) => report(progress.ratio),
+					session,
+				);
+			} else {
+				const mux = await muxNativeVideoExportAudio(
+					options.inputPath,
+					audio,
+					(progress) => report(progress.ratio),
+					session,
+					videoOnlyPath,
+					chunkDirectory,
+				);
+				Object.assign(metrics, mux.metrics);
+			}
+			await validateRenderedVideoOutput();
+			if (session.terminating) throw new Error("Native static layout export was cancelled");
+			const elapsedMs = getNowMs() - started;
+			const outputBytes = (await fs.stat(videoOnlyPath)).size;
+			metrics.chunkCount = 1;
+			metrics.chunkExecMs = elapsedMs;
+			metrics.chunks.push({
+				index: 0,
+				startSec: 0,
+				durationSec: options.durationSec,
+				backend: "source-video-copy",
+				elapsedMs,
+				outputBytes,
+			});
+			report(1);
+			outputPathToKeep = videoOnlyPath;
+			return { outputPath: videoOnlyPath, metrics, workspaceJournal: workspace.journal };
+		}
+		if (session.terminating) throw new Error("Native static layout export was cancelled");
+		if (options.audioOverlay) throw new Error(OVERLAY_REQUIRES_OFFLINE);
+		if (options.sourceCopyOnly) throw new Error("Source video requires rendering");
 		const sourceInput = await prepareNativeStaticLayoutSourceInput(
 			ffmpegPath,
 			options,
@@ -3371,7 +3487,7 @@ export async function exportNativeStaticLayoutVideo(
 						didRenderVideo = true;
 						didMuxAudioInline = shouldMuxAudioInline;
 					} catch (error) {
-						if (session.terminating) {
+						if (session.terminating || isExportDiskFullError(error)) {
 							throw error;
 						}
 						metrics.fallbackChunkCount++;
@@ -3436,7 +3552,7 @@ export async function exportNativeStaticLayoutVideo(
 					didRenderVideo = true;
 				}
 			} catch (error) {
-				if (session.terminating) {
+				if (session.terminating || isExportDiskFullError(error)) {
 					throw error;
 				}
 				if (hasNativeStaticLayoutTimeline(options)) {
@@ -3456,6 +3572,9 @@ export async function exportNativeStaticLayoutVideo(
 
 		if (!didRenderVideo && hasNativeStaticLayoutTimeline(options)) {
 			throw new Error("Native timeline-map export requires a GPU compositor backend");
+		}
+		if (!didRenderVideo && options.cursorTelemetry?.length) {
+			throw new Error("Native cursor overlay requires a GPU compositor backend");
 		}
 		if (!didRenderVideo && hasNativeStaticLayoutSourceCrop(options)) {
 			throw new Error("Native crop export requires a GPU compositor backend");
@@ -3489,17 +3608,30 @@ export async function exportNativeStaticLayoutVideo(
 				throw new Error(getFfmpegFailureMessage(backgroundResult));
 			}
 
-			const fullResult = await runFfmpegWithMetrics(
-				ffmpegPath,
-				buildNativePrecompositedStaticLayoutArgs({
-					...fullConfig,
-					staticBackgroundPath,
-					maskPath,
-				}),
-				15 * 60 * 1000,
-				session,
-			);
+			const composite = { ...fullConfig, staticBackgroundPath, maskPath };
+			let compositeBackend: "cpu" | "cuda" = process.platform === "darwin" ? "cpu" : "cuda";
+			const renderComposite = () =>
+				runFfmpegWithMetrics(
+					ffmpegPath,
+					buildNativePrecompositedStaticLayoutArgs(composite, compositeBackend),
+					15 * 60 * 1000,
+					session,
+				);
+			let fullResult = await renderComposite();
 			metrics.chunkExecMs += fullResult.elapsedMs;
+			// FFmpeg builds without NVENC may reject private options (e.g. -rc)
+			// before reporting which encoder is unavailable.
+			if (
+				!fullResult.success &&
+				!session.terminating &&
+				compositeBackend === "cuda" &&
+				isNativeCudaCompositorUnavailable(fullResult.stderr)
+			) {
+				compositeBackend = "cpu";
+				metrics.fallbackChunkCount++;
+				fullResult = await renderComposite();
+				metrics.chunkExecMs += fullResult.elapsedMs;
+			}
 			if (!fullResult.success) {
 				throw new Error(getFfmpegFailureMessage(fullResult));
 			}
@@ -3511,36 +3643,58 @@ export async function exportNativeStaticLayoutVideo(
 				index: 0,
 				startSec: 0,
 				durationSec: options.durationSec,
-				backend: "cuda-static-composite",
+				backend:
+					compositeBackend === "cuda" ? "cuda-static-composite" : "cpu-static-composite",
 				elapsedMs: fullResult.elapsedMs,
 				outputBytes: outputStat.size,
 			});
 		} else if (!didRenderVideo) {
-			const primaryResult = await runFfmpegWithMetrics(
+			const cpuOnly = process.platform === "darwin";
+			let fullBackend: NativeStaticLayoutBackend = cpuOnly ? "cpu-scale-pad" : "cuda-overlay";
+			let fullResult = await runFfmpegWithMetrics(
 				ffmpegPath,
-				buildNativeCudaOverlayStaticLayoutArgs(fullConfig),
+				cpuOnly
+					? buildNativeScalePadStaticLayoutArgs(fullConfig, "cpu")
+					: buildNativeCudaOverlayStaticLayoutArgs(fullConfig),
 				15 * 60 * 1000,
 				session,
 			);
-			let fullResult = primaryResult;
-			let fullBackend: NativeStaticLayoutBackend = "cuda-overlay";
+			metrics.chunkExecMs += fullResult.elapsedMs;
 			let fallbackReason: string | undefined;
-			if (!primaryResult.success) {
+			if (
+				!fullResult.success &&
+				!cpuOnly &&
+				!session.terminating &&
+				isNativeCudaOutOfMemory(fullResult.stderr)
+			) {
 				fullBackend = "cuda-scale-cpu-pad";
-				fallbackReason = isNativeCudaOutOfMemory(primaryResult.stderr)
-					? "cuda-oom"
-					: "cuda-overlay-failed";
+				fallbackReason = "cuda-oom";
 				metrics.fallbackChunkCount++;
 				fullResult = await runFfmpegWithMetrics(
 					ffmpegPath,
-					buildNativeCudaScaleCpuPadStaticLayoutArgs(fullConfig),
+					buildNativeScalePadStaticLayoutArgs(fullConfig),
 					15 * 60 * 1000,
 					session,
 				);
+				metrics.chunkExecMs += fullResult.elapsedMs;
 			}
-			metrics.chunkExecMs += fullResult.elapsedMs;
-			if (fullResult !== primaryResult) {
-				metrics.chunkExecMs += primaryResult.elapsedMs;
+			if (
+				!fullResult.success &&
+				!cpuOnly &&
+				!session.terminating &&
+				!isNativeCudaOutOfMemory(fullResult.stderr) &&
+				isNativeCudaCompositorUnavailable(fullResult.stderr)
+			) {
+				fullBackend = "cpu-scale-pad";
+				fallbackReason = "cuda-unavailable";
+				metrics.fallbackChunkCount++;
+				fullResult = await runFfmpegWithMetrics(
+					ffmpegPath,
+					buildNativeScalePadStaticLayoutArgs(fullConfig, "cpu"),
+					15 * 60 * 1000,
+					session,
+				);
+				metrics.chunkExecMs += fullResult.elapsedMs;
 			}
 
 			if (fullResult.success) {
@@ -3597,7 +3751,7 @@ export async function exportNativeStaticLayoutVideo(
 						metrics.fallbackChunkCount++;
 						result = await runFfmpegWithMetrics(
 							ffmpegPath,
-							buildNativeCudaScaleCpuPadStaticLayoutArgs(baseConfig),
+							buildNativeScalePadStaticLayoutArgs(baseConfig),
 							15 * 60 * 1000,
 							session,
 						);
@@ -3651,6 +3805,7 @@ export async function exportNativeStaticLayoutVideo(
 			outputPathToKeep = videoOnlyPath;
 			return {
 				outputPath: videoOnlyPath,
+				workspaceJournal: workspace.journal,
 				metrics,
 			};
 		}
@@ -3678,22 +3833,27 @@ export async function exportNativeStaticLayoutVideo(
 				onProgress?.(progressPayload);
 			},
 			session,
+			undefined,
+			chunkDirectory,
 		);
 		Object.assign(metrics, finalized.metrics);
 		outputPathToKeep = finalized.outputPath;
 		return {
 			outputPath: finalized.outputPath,
+			workspaceJournal: workspace.journal,
 			metrics,
 		};
-	} catch (error) {
-		await removeTemporaryExportFile(videoOnlyPath);
-		await removeTemporaryExportFile(videoOnlyPath.replace(/\.mp4$/, "-final.mp4"));
-		throw error;
 	} finally {
+		releaseExportActivity(`static:${sessionId}`);
 		nativeStaticLayoutExportSessions.delete(sessionId);
-		await fs.rm(chunkDirectory, { force: true, recursive: true }).catch(() => undefined);
-		if (outputPathToKeep !== videoOnlyPath) {
-			await removeTemporaryExportFile(videoOnlyPath);
+		if (outputPathToKeep) {
+			await cleanStaticWorkspace(workspace, true).catch((error) => {
+				console.warn("[export] Deferred scratch cleanup", error);
+			});
+		} else {
+			await discardStaticExportWorkspace(workspace).catch((error) => {
+				console.warn("[export] Deferred temporary workspace cleanup", error);
+			});
 		}
 	}
 }
@@ -3748,7 +3908,7 @@ export async function probeNativeVideoEncoder(
 	encodingMode: NativeExportEncodingMode,
 ) {
 	const outputPath = path.join(
-		app.getPath("temp"),
+		await getExportWorkingDirectory(),
 		`recordly-export-probe-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.mp4`,
 	);
 	const args = buildNativeVideoExportArgs(
@@ -3764,10 +3924,7 @@ export async function probeNativeVideoEncoder(
 	);
 
 	return new Promise<boolean>((resolve) => {
-		const process = spawn(ffmpegPath, args, {
-			...HIDDEN_WINDOW_OPTIONS,
-			stdio: ["pipe", "ignore", "pipe"],
-		});
+		const process = startRawFrameEncoder(ffmpegPath, args);
 		let stderrOutput = "";
 		const timeout = setTimeout(() => {
 			try {
@@ -3926,6 +4083,8 @@ export async function muxNativeVideoExportAudio(
 	options: NativeVideoExportFinishOptions,
 	onProgress?: (progress: NativeVideoAudioMuxProgress) => void,
 	session?: NativeStaticLayoutExportSession,
+	sourceCopyOutputPath?: string,
+	scratchDirectory?: string,
 ) {
 	const audioMode = options.audioMode ?? "none";
 	if (audioMode === "none") {
@@ -3937,49 +4096,61 @@ export async function muxNativeVideoExportAudio(
 
 	const ffmpegPath = getFfmpegBinaryPath();
 	const metrics: NativeVideoAudioMuxMetrics = {};
-	const tempArtifacts: string[] = [];
-	let audioInputPath = options.audioSourcePath ?? null;
-	const useEditedTrackFiltergraph =
-		audioMode === "edited-track" && options.editedTrackStrategy === "filtergraph-fast-path";
-
-	if (audioMode === "edited-track" && !useEditedTrackFiltergraph) {
-		if (!options.editedAudioData) {
-			throw new Error("Edited audio data is missing for native export");
-		}
-
-		const extension = getEditedAudioExtension(options.editedAudioMimeType);
-		audioInputPath = path.join(
-			app.getPath("temp"),
-			`recordly-export-audio-${Date.now()}-${Math.random().toString(36).slice(2, 8)}${extension}`,
+	let temporaryAudioPath: string | null = null;
+	const outputPath =
+		sourceCopyOutputPath ??
+		path.join(
+			path.dirname(videoPath),
+			`${path.basename(videoPath, path.extname(videoPath))}-final.mp4`,
 		);
-		const tempAudioWriteStartedAt = getNowMs();
-		await fs.writeFile(audioInputPath, Buffer.from(options.editedAudioData));
-		metrics.tempEditedAudioWriteMs = getNowMs() - tempAudioWriteStartedAt;
-		metrics.tempEditedAudioBytes = options.editedAudioData.byteLength;
-		tempArtifacts.push(audioInputPath);
-	}
-
-	if (!audioInputPath) {
-		return {
-			outputPath: videoPath,
-			metrics,
-		};
-	}
-
-	const outputPath = path.join(
-		path.dirname(videoPath),
-		`${path.basename(videoPath, path.extname(videoPath))}-final.mp4`,
-	);
-
-	const args = buildNativeVideoAudioMuxArgs(
-		videoPath,
-		audioInputPath,
-		outputPath,
-		options,
-		onProgress ? { progressPipe: 2 } : {},
-	);
 
 	try {
+		let audioInputPath = options.audioSourcePath ?? null;
+		const useEditedTrackFiltergraph =
+			audioMode === "edited-track" && options.editedTrackStrategy === "filtergraph-fast-path";
+
+		if (
+			audioMode === "edited-track" &&
+			!useEditedTrackFiltergraph &&
+			options.editedAudioTempPath
+		) {
+			if (
+				!isOwnedExportPath(options.editedAudioTempPath) ||
+				path.extname(options.editedAudioTempPath) !== ".wav"
+			) {
+				throw new Error("Edited audio is not a temporary export WAV");
+			}
+			audioInputPath = options.editedAudioTempPath;
+			metrics.tempEditedAudioBytes = (await fs.stat(audioInputPath)).size;
+		} else if (audioMode === "edited-track" && !useEditedTrackFiltergraph) {
+			if (!options.editedAudioData) {
+				throw new Error("Edited audio data is missing for native export");
+			}
+
+			const extension = getEditedAudioExtension(options.editedAudioMimeType);
+			audioInputPath = path.join(
+				scratchDirectory ?? (await getExportWorkingDirectory()),
+				`recordly-export-audio-${Date.now()}-${Math.random().toString(36).slice(2, 8)}${extension}`,
+			);
+			temporaryAudioPath = audioInputPath;
+			const tempAudioWriteStartedAt = getNowMs();
+			await fs.writeFile(audioInputPath, Buffer.from(options.editedAudioData));
+			metrics.tempEditedAudioWriteMs = getNowMs() - tempAudioWriteStartedAt;
+			metrics.tempEditedAudioBytes = options.editedAudioData.byteLength;
+		}
+
+		if (!audioInputPath) {
+			throw new Error("Audio source is missing for native export");
+		}
+
+		const args = buildNativeVideoAudioMuxArgs(
+			videoPath,
+			audioInputPath,
+			outputPath,
+			options,
+			onProgress ? { progressPipe: 2 } : {},
+		);
+		if (sourceCopyOutputPath) args.splice(-1, 0, "-map_metadata", "-1", "-map_chapters", "-1");
 		const ffmpegExecStartedAt = getNowMs();
 		await runFfmpegAudioMux(ffmpegPath, args, 15 * 60 * 1000, options, onProgress, session);
 		metrics.ffmpegExecMs = getNowMs() - ffmpegExecStartedAt;
@@ -3989,7 +4160,7 @@ export async function muxNativeVideoExportAudio(
 			tempVideoBytes: metrics.tempVideoBytes,
 			muxedVideoBytes: metrics.muxedVideoBytes,
 		});
-		await removeTemporaryExportFile(videoPath);
+		if (!sourceCopyOutputPath) await removeTemporaryExportFile(videoPath);
 		return {
 			outputPath,
 			metrics,
@@ -4000,9 +4171,7 @@ export async function muxNativeVideoExportAudio(
 		await removeTemporaryExportFile(outputPath);
 		throw error;
 	} finally {
-		await Promise.allSettled(
-			tempArtifacts.map((artifactPath) => removeTemporaryExportFile(artifactPath)),
-		);
+		await removeTemporaryExportFile(temporaryAudioPath);
 	}
 }
 
@@ -4011,7 +4180,7 @@ export async function muxExportedVideoAudioBuffer(
 	options: NativeVideoExportFinishOptions,
 ) {
 	const tempVideoPath = path.join(
-		app.getPath("temp"),
+		await getExportWorkingDirectory(),
 		`recordly-export-video-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.mp4`,
 	);
 	const metrics: NativeVideoAudioMuxMetrics = {};

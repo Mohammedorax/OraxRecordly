@@ -229,10 +229,15 @@ describe("stopWindowsCaptureProcess", () => {
 });
 
 describe("native Windows window capture", () => {
-	it("crops monitor frames to the selected window bounds", () => {
-		expect(windowsCaptureSource).not.toContain("CreateForWindow(");
-		expect(windowsCaptureSource).toContain("DwmGetWindowAttribute(");
-		expect(windowsCaptureSource).toContain("CopySubresourceRegion(cropTexture_");
+	it("binds window capture to the selected HWND without falling back to a monitor", () => {
+		const initializer = windowsCaptureSource.match(
+			/bool WgcSession::initialize\(HWND hwnd, int fps\) \{([\s\S]*?)\n\}/,
+		)?.[1];
+		expect(initializer).toMatch(/interop->CreateForWindow\(\s*hwnd,/);
+		expect(initializer).toContain("return initializeWithItem(fps);");
+		expect(initializer).not.toMatch(
+			/createCaptureItemForMonitor|MonitorFromWindow|initializeRegion/,
+		);
 	});
 
 	it("maps desktop bounds into WGC texture coordinates and keeps the encoder size fixed", () => {

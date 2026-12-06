@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 export interface AudioLevelMeterOptions {
 	enabled: boolean;
 	deviceId?: string;
+	track?: MediaStreamTrack | null;
 	smoothingFactor?: number;
 }
 
@@ -11,13 +12,13 @@ export function useAudioLevelMeter(options: AudioLevelMeterOptions) {
 	const audioContextRef = useRef<AudioContext | null>(null);
 	const analyserRef = useRef<AnalyserNode | null>(null);
 	const streamRef = useRef<MediaStream | null>(null);
-	const animationFrameRef = useRef<number | null>(null);
+	const timerRef = useRef<number | null>(null);
 
 	useEffect(() => {
 		const cleanup = () => {
-			if (animationFrameRef.current) {
-				cancelAnimationFrame(animationFrameRef.current);
-				animationFrameRef.current = null;
+			if (timerRef.current) {
+				window.clearTimeout(timerRef.current);
+				timerRef.current = null;
 			}
 			if (streamRef.current) {
 				streamRef.current.getTracks().forEach((track) => track.stop());
@@ -30,7 +31,7 @@ export function useAudioLevelMeter(options: AudioLevelMeterOptions) {
 			analyserRef.current = null;
 		};
 
-		if (!options.enabled) {
+		if (!options.enabled || options.track === null) {
 			cleanup();
 			setLevel(0);
 			return cleanup;
@@ -45,13 +46,16 @@ export function useAudioLevelMeter(options: AudioLevelMeterOptions) {
 					video: false,
 				};
 
-				const stream = await navigator.mediaDevices.getUserMedia(constraints);
+				const track = options.track;
+				const stream = track
+					? new MediaStream([track])
+					: await navigator.mediaDevices.getUserMedia(constraints);
 				if (!mounted) {
-					stream.getTracks().forEach((track) => track.stop());
+					if (!track) stream.getTracks().forEach((ownedTrack) => ownedTrack.stop());
 					return;
 				}
 
-				streamRef.current = stream;
+				if (!track) streamRef.current = stream;
 
 				const audioContext = new AudioContext();
 				if (audioContext.state === "suspended") {
@@ -88,7 +92,7 @@ export function useAudioLevelMeter(options: AudioLevelMeterOptions) {
 					const rms = Math.sqrt(sum / dataArray.length);
 					const normalizedLevel = Math.min(100, (rms / 255) * 100 * 2);
 					setLevel(normalizedLevel);
-					animationFrameRef.current = requestAnimationFrame(updateLevel);
+					timerRef.current = window.setTimeout(updateLevel, 125);
 				};
 
 				updateLevel();
@@ -106,7 +110,7 @@ export function useAudioLevelMeter(options: AudioLevelMeterOptions) {
 			mounted = false;
 			cleanup();
 		};
-	}, [options.deviceId, options.enabled, options.smoothingFactor]);
+	}, [options.deviceId, options.enabled, options.smoothingFactor, options.track]);
 
 	return { level };
 }

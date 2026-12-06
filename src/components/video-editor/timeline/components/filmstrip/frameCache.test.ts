@@ -3,6 +3,7 @@ import {
 	clearFrameCache,
 	extractFilmstrip,
 	frameCacheKey,
+	readCachedFilmstrip,
 	readCachedFrame,
 	writeCachedFrame,
 } from "./frameCache";
@@ -14,6 +15,7 @@ function fakeBitmap() {
 
 afterEach(() => {
 	clearFrameCache();
+	vi.unstubAllGlobals();
 });
 
 describe("filmstrip frame cache keys", () => {
@@ -40,6 +42,75 @@ describe("filmstrip extraction abort handling", () => {
 		await expect(
 			extractFilmstrip("/clips/a.mp4", [0, 1000], controller.signal),
 		).resolves.toEqual([]);
+	});
+});
+
+describe("filmstrip playback deferral", () => {
+	function mockVideo() {
+		const video = Object.assign(new EventTarget(), {
+			currentTime: 0,
+			duration: 10,
+			videoWidth: 3840,
+			videoHeight: 2160,
+			pause: vi.fn(),
+			load: vi.fn(),
+			removeAttribute: vi.fn(),
+		});
+		Object.defineProperty(video, "src", {
+			set: () => queueMicrotask(() => video.dispatchEvent(new Event("loadeddata"))),
+		});
+		const create = vi.fn(() => video);
+		vi.stubGlobal("document", { createElement: create });
+		return { video, create };
+	}
+
+	it("reads cached samples in place during playback and decodes only missing slots on pause", async () => {
+		const { create, video } = mockVideo();
+		const cached = fakeBitmap() as unknown as ImageBitmap;
+		const decoded = fakeBitmap() as unknown as ImageBitmap;
+		const decode = vi.fn().mockResolvedValue(decoded);
+		vi.stubGlobal("createImageBitmap", decode);
+		const path = "blob:filmstrip";
+		writeCachedFrame(frameCacheKey(path, 2000), cached);
+		expect(readCachedFilmstrip(path, [0, 2000])).toEqual([undefined, cached]);
+		expect(readCachedFilmstrip("blob:another", [0, 2000])).toEqual([undefined, undefined]);
+		expect(create).not.toHaveBeenCalled();
+		expect(decode).not.toHaveBeenCalled();
+		await expect(
+			extractFilmstrip(path, [0, 2000], new AbortController().signal),
+		).resolves.toEqual([decoded, cached]);
+		expect(decode).toHaveBeenCalledTimes(1);
+		expect(video.removeAttribute).toHaveBeenCalledWith("src");
+		expect(video.load).toHaveBeenCalledOnce();
+	});
+
+	it("closes an in-flight bitmap and releases the video after a source switch or play", async () => {
+		const { video } = mockVideo();
+		let finishDecode!: (bitmap: ImageBitmap) => void;
+		let notifyStart!: () => void;
+		const started = new Promise<void>((resolve) => {
+			notifyStart = resolve;
+		});
+		vi.stubGlobal(
+			"createImageBitmap",
+			() =>
+				new Promise<ImageBitmap>((resolve) => {
+					finishDecode = resolve;
+					notifyStart();
+				}),
+		);
+		const controller = new AbortController();
+		const result = extractFilmstrip("blob:old-source", [0, 1000], controller.signal);
+		await started;
+		controller.abort();
+		const stale = fakeBitmap();
+		finishDecode(stale as unknown as ImageBitmap);
+		await expect(result).resolves.toEqual([]);
+		expect(stale.close).toHaveBeenCalledOnce();
+		expect(readCachedFilmstrip("blob:old-source", [0])).toEqual([undefined]);
+		expect(video.pause).toHaveBeenCalledOnce();
+		expect(video.removeAttribute).toHaveBeenCalledWith("src");
+		expect(video.load).toHaveBeenCalledOnce();
 	});
 });
 

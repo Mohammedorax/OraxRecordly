@@ -57,8 +57,13 @@ function LaunchWindowContent() {
 		pauseRecording,
 		resumeRecording,
 		cancelRecording,
+		microphoneMeterTrack,
+		systemMeterTrack,
 		microphoneEnabled,
 		setMicrophoneEnabled,
+		microphoneVoiceProcessing,
+		canChangeVoiceProcessing,
+		setMicrophoneVoiceProcessing,
 		microphoneDeviceId,
 		setMicrophoneDeviceId,
 		systemAudioEnabled,
@@ -160,6 +165,9 @@ function LaunchWindowContent() {
 			onHome={openHome}
 			paused={paused}
 			microphoneEnabled={microphoneEnabled}
+			microphoneMeterTrack={microphoneMeterTrack}
+			systemMeterTrack={systemMeterTrack}
+			systemAudioEnabled={systemAudioEnabled}
 			elapsed={elapsed}
 			onPauseResume={paused ? resumeRecording : pauseRecording}
 			onStopRecording={toggleRecording}
@@ -208,6 +216,12 @@ function LaunchWindowContent() {
 			)}
 
 			<MicPopover
+				voiceProcessing={
+					platform === "linux" && canChangeVoiceProcessing
+						? microphoneVoiceProcessing
+						: undefined
+				}
+				onChangeVoiceProcessing={setMicrophoneVoiceProcessing}
 				disabled={recording}
 				systemAudioEnabled={systemAudioEnabled}
 				onToggleSystemAudio={() => setSystemAudioEnabled(!systemAudioEnabled)}

@@ -29,6 +29,7 @@ interface UseTimelineAudioActionsParams {
 		span: { start: number; end: number },
 		audioPath: string,
 		trackIndex?: number,
+		sourceDurationMs?: number,
 	) => void;
 	deps?: Partial<TimelineAudioActionsDeps>;
 }
@@ -37,32 +38,25 @@ async function defaultOpenFilePicker(): Promise<AudioFilePickerResult | null | u
 	return window.electronAPI.openAudioFilePicker();
 }
 
-async function defaultProbeAudioDurationMs(audioPath: string): Promise<number> {
+export async function probeAudioDurationMs(audioPath: string): Promise<number> {
 	const resolved = await resolveMediaElementSource(audioPath);
 	return new Promise<number>((resolve) => {
 		const audio = new Audio();
-		const cleanup = () => {
+		audio.preload = "metadata";
+		const finish = (duration: number) => {
+			clearTimeout(timeout);
+			audio.removeEventListener("loadedmetadata", handleMetadata);
+			audio.removeEventListener("error", handleError);
 			audio.removeAttribute("src");
 			audio.load();
 			resolved.revoke();
+			resolve(duration);
 		};
-
-		audio.addEventListener(
-			"loadedmetadata",
-			() => {
-				resolve(Math.round(audio.duration * 1000));
-				cleanup();
-			},
-			{ once: true },
-		);
-		audio.addEventListener(
-			"error",
-			() => {
-				resolve(0);
-				cleanup();
-			},
-			{ once: true },
-		);
+		const handleMetadata = () => finish(Math.round(audio.duration * 1000));
+		const handleError = () => finish(0);
+		const timeout = setTimeout(handleError, 15000);
+		audio.addEventListener("loadedmetadata", handleMetadata);
+		audio.addEventListener("error", handleError);
 		audio.src = resolved.src;
 	});
 }
@@ -72,7 +66,7 @@ function buildTimelineAudioActionsDeps(
 ): TimelineAudioActionsDeps {
 	return {
 		openFilePicker: overrides?.openFilePicker ?? defaultOpenFilePicker,
-		probeAudioDurationMs: overrides?.probeAudioDurationMs ?? defaultProbeAudioDurationMs,
+		probeAudioDurationMs: overrides?.probeAudioDurationMs ?? probeAudioDurationMs,
 		reportError: overrides?.reportError ?? timelineNotifications.error,
 	};
 }
@@ -100,8 +94,8 @@ export function useTimelineAudioActions({
 			}
 
 			const audioPath = result.path;
-			const audioDurationMs = await deps.probeAudioDurationMs(audioPath);
-			if (audioDurationMs <= 0) {
+			const audioDurationMs = await deps.probeAudioDurationMs(audioPath).catch(() => 0);
+			if (!Number.isFinite(audioDurationMs) || audioDurationMs <= 0) {
 				deps.reportError(
 					t("audio.readFailed", "Could not read audio file"),
 					t(
@@ -146,6 +140,7 @@ export function useTimelineAudioActions({
 				{ start: startPos, end: startPos + placement.durationMs },
 				audioPath,
 				placement.trackIndex,
+				audioDurationMs,
 			);
 		},
 		[videoDuration, totalMs, onAudioAdded, deps, currentTimeMs, audioRegions, t],
