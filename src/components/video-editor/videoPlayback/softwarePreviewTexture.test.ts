@@ -1,4 +1,4 @@
-import { DOMAdapter, Sprite, Texture, TextureSource } from "pixi.js";
+import { DOMAdapter, Sprite, Texture, VideoSource } from "pixi.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { SoftwarePreviewTexture, usesSoftwareWebGL } from "./softwarePreviewTexture";
 
@@ -16,7 +16,13 @@ it("uploads one scaled image per new frame with the source sprite geometry", () 
 				getContext: () => ({ drawImage }),
 			}) as unknown as HTMLCanvasElement,
 	});
+	let presented = () => {};
 	const video = {
+		requestVideoFrameCallback: vi.fn((callback: () => void) => {
+			presented = callback;
+			return 1;
+		}),
+		cancelVideoFrameCallback: vi.fn(),
 		videoWidth: 3840,
 		videoHeight: 2160,
 		readyState: 4,
@@ -24,11 +30,18 @@ it("uploads one scaled image per new frame with the source sprite geometry", () 
 		ended: false,
 		seeking: false,
 	};
-	const native = new Texture({ source: new TextureSource({ width: 3840, height: 2160 }) });
+	const native = new Texture({
+		source: new VideoSource({
+			resource: video as unknown as HTMLVideoElement,
+			width: 3840,
+			height: 2160,
+			autoLoad: false,
+		}),
+	});
 	const sprite = new Sprite(native);
 	sprite.scale.set(0.2);
 	const width = sprite.width;
-	const preview = new SoftwarePreviewTexture(video as HTMLVideoElement, native);
+	const preview = new SoftwarePreviewTexture(video as unknown as HTMLVideoElement, native);
 	preview.update(sprite, 0.2);
 	expect(sprite.texture.source.pixelWidth).toBe(960);
 	expect(sprite.texture.source.pixelHeight).toBe(540);
@@ -36,7 +49,8 @@ it("uploads one scaled image per new frame with the source sprite geometry", () 
 	expect(drawImage).toHaveBeenCalledWith(video, 0, 0, 960, 540);
 	preview.update(sprite, 0.2);
 	expect(drawImage).toHaveBeenCalledTimes(1);
-	native.source.update();
+	expect(native.source.autoUpdate).toBe(false);
+	presented();
 	preview.update(sprite, 0.2);
 	expect(drawImage).toHaveBeenCalledTimes(2);
 	const small = sprite.texture;
@@ -46,6 +60,7 @@ it("uploads one scaled image per new frame with the source sprite geometry", () 
 	expect(sprite.texture.source.pixelWidth).toBe(1920);
 	preview.update(sprite, 0.6);
 	expect(sprite.texture).toBe(native);
+	expect(native.source.autoUpdate).toBe(true);
 	preview.update(sprite, 0.2);
 	video.seeking = true;
 	preview.update(sprite, 0.2);

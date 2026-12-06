@@ -1,4 +1,4 @@
-import { CanvasSource, Rectangle, type Sprite, Texture } from "pixi.js";
+import { CanvasSource, Rectangle, type Sprite, Texture, type VideoSource } from "pixi.js";
 
 export function usesSoftwareWebGL(renderer: { gl?: WebGLRenderingContext }): boolean {
 	const gl = renderer.gl;
@@ -18,27 +18,43 @@ export function usesSoftwareWebGL(renderer: { gl?: WebGLRenderingContext }): boo
 }
 
 /** Resize decoded pixels before uploading them to a software GPU. The original texture
- * continues to signal presented frames and supplies full detail for stills and close zooms.
+ * supplies full detail for stills and close zooms.
  */
 export class SoftwarePreviewTexture {
 	private small: Texture<CanvasSource> | null = null;
 	private dirty = true;
 	private disabled = false;
+	private frameCallback: number | null = null;
 	private markDirty = () => {
+		this.frameCallback = null;
 		this.dirty = true;
 	};
 
 	constructor(
 		private readonly video: HTMLVideoElement,
-		private readonly original: Texture,
-	) {
-		original.source.on("update", this.markDirty);
+		private readonly original: Texture<VideoSource>,
+	) {}
+
+	private restoreNative(sprite: Sprite) {
+		this.cancelFrameCallback();
+		if (!this.original.source.autoUpdate) {
+			this.original.source.autoUpdate = true;
+			this.original.source.update();
+		}
+		sprite.texture = this.original;
+	}
+
+	private cancelFrameCallback() {
+		if (this.frameCallback === null) return;
+		this.video.cancelVideoFrameCallback(this.frameCallback);
+		this.frameCallback = null;
 	}
 
 	update(sprite: Sprite, displayScale: number): void {
 		const video = this.video;
 		if (
 			this.disabled ||
+			typeof video.requestVideoFrameCallback !== "function" ||
 			video.paused ||
 			video.ended ||
 			video.seeking ||
@@ -46,7 +62,7 @@ export class SoftwarePreviewTexture {
 			video.videoWidth * video.videoHeight < 8_000_000 ||
 			!(displayScale > 0 && displayScale <= 0.5)
 		) {
-			sprite.texture = this.original;
+			this.restoreNative(sprite);
 			return;
 		}
 		// Power-of-two levels avoid reallocating a canvas on every zoom spring step.
@@ -82,16 +98,22 @@ export class SoftwarePreviewTexture {
 				this.dirty = false;
 			}
 			sprite.texture = this.small;
+			// Pixi eagerly uploads every update of a previously bound VideoSource,
+			// even while another texture is displayed. Subscribe to decoded frames directly.
+			this.original.source.autoUpdate = false;
+			if (this.frameCallback === null) {
+				this.frameCallback = video.requestVideoFrameCallback(this.markDirty);
+			}
 		} catch {
 			this.disabled = true;
-			sprite.texture = this.original;
+			this.restoreNative(sprite);
 			this.small?.destroy(true);
 			this.small = null;
 		}
 	}
 
 	destroy() {
-		this.original.source.off("update", this.markDirty);
+		this.cancelFrameCallback();
 		this.small?.destroy(true);
 		this.small = null;
 	}

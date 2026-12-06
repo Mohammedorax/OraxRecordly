@@ -2000,7 +2000,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			if (video.videoWidth === 0 || video.videoHeight === 0) return;
 
 			const source = previewVideoSourceRef.current.getSource();
-			const videoTexture = Texture.from(source);
+			const videoTexture = new Texture({ source });
 			if ("gl" in app.renderer && usesSoftwareWebGL(app.renderer)) {
 				softwareTextureRef.current = new SoftwarePreviewTexture(video, videoTexture);
 			}
