@@ -136,6 +136,7 @@ import {
 	shouldComposePreviewFrame,
 	syncPreviewBlurPasses,
 } from "./videoPlayback/sceneMotion";
+import { SoftwarePreviewTexture, usesSoftwareWebGL } from "./videoPlayback/softwarePreviewTexture";
 import { usePreviewVideoReady } from "./videoPlayback/usePreviewVideoReady";
 import {
 	applyZoomTransform,
@@ -519,6 +520,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 		const t = useScopedT("editor");
 		const videoRef = useRef<HTMLVideoElement | null>(null);
 		const previewVideoSourceRef = useRef(new PreviewVideoSource());
+		const softwareTextureRef = useRef<SoftwarePreviewTexture | null>(null);
 		const attachVideo = useCallback((video: HTMLVideoElement | null) => {
 			// VideoSource.destroy() clears the media URL, so only destroy it when
 			// React detaches the element, never during a layout effect cleanup.
@@ -1999,6 +2001,9 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 
 			const source = previewVideoSourceRef.current.getSource();
 			const videoTexture = Texture.from(source);
+			if ("gl" in app.renderer && usesSoftwareWebGL(app.renderer)) {
+				softwareTextureRef.current = new SoftwarePreviewTexture(video, videoTexture);
+			}
 
 			const videoSprite = new Sprite(videoTexture);
 			videoSpriteRef.current = videoSprite;
@@ -2072,6 +2077,9 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 
 				videoEffectsContainer.mask = null;
 				videoContainer.mask = null;
+				videoSprite.texture = videoTexture;
+				softwareTextureRef.current?.destroy();
+				softwareTextureRef.current = null;
 				destroyPixiContainer(videoSprite);
 				destroyPixiContainer(maskGraphics);
 				maskGraphicsRef.current = null;
@@ -2142,6 +2150,14 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 				});
 			};
 
+			const updateSoftwareTexture = () => {
+				softwareTextureRef.current?.update(
+					videoSprite,
+					baseScaleRef.current *
+						animationStateRef.current.appliedScale *
+						app.renderer.resolution,
+				);
+			};
 			const ticker = () => {
 				if (suspendRenderingRef.current) {
 					return;
@@ -2180,6 +2196,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 						shouldSnapPausedFrame: shouldSnapPausedFrameRef.current,
 					})
 				) {
+					updateSoftwareTexture();
 					// Nothing to compose, so the last committed frame is still current.
 					// Idle here means paused, not seeking and no refresh pending.
 					if (!restartPending) {
@@ -2265,6 +2282,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 				}
 
 				applyTransform({ scale: appliedScale, x: appliedX, y: appliedY }, target.focus);
+				updateSoftwareTexture();
 
 				const timeMs = currentTimeRef.current;
 				const cursorOverlay = cursorOverlayRef.current;

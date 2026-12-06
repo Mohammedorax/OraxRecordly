@@ -160,7 +160,12 @@ test("preview playback keeps frame pacing on a 4K source", async () => {
 						? 0
 						: sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))];
 				const video = document.querySelector("video");
+				const quality = video?.getVideoPlaybackQuality();
 				return {
+					videoWidth: video?.videoWidth ?? 0,
+					videoHeight: video?.videoHeight ?? 0,
+					totalVideoFrames: quality?.totalVideoFrames ?? 0,
+					droppedVideoFrames: quality?.droppedVideoFrames ?? 0,
 					frames: intervals.length,
 					elapsedMs: performance.now() - startedAt,
 					p50: percentile(0.5),
@@ -178,7 +183,8 @@ test("preview playback keeps frame pacing on a 4K source", async () => {
 		console.log(
 			`PLAYBACK_PERF fps=${fps.toFixed(1)} p50=${result.p50.toFixed(1)}ms ` +
 				`p95=${result.p95.toFixed(1)}ms worst=${result.worst.toFixed(1)}ms ` +
-				`dropped=${result.dropped}/${result.frames} videoTime=${result.playingVideoTime.toFixed(2)}s`,
+				`dropped=${result.dropped}/${result.frames} videoTime=${result.playingVideoTime.toFixed(2)}s ` +
+				`media=${result.videoWidth}x${result.videoHeight} mediaDropped=${result.droppedVideoFrames}/${result.totalVideoFrames}`,
 		);
 
 		// The preview has to have advanced for the pacing numbers to mean anything.

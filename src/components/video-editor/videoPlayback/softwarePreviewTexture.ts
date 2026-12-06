@@ -1,0 +1,98 @@
+import { CanvasSource, Rectangle, type Sprite, Texture } from "pixi.js";
+
+export function usesSoftwareWebGL(renderer: { gl?: WebGLRenderingContext }): boolean {
+	const gl = renderer.gl;
+	if (!gl) return false;
+	try {
+		const debug = gl.getExtension("WEBGL_debug_renderer_info");
+		const name = gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+		return (
+			typeof name === "string" &&
+			/swiftshader|llvmpipe|lavapipe|softpipe|software rasterizer|microsoft basic render/i.test(
+				name,
+			)
+		);
+	} catch {
+		return false;
+	}
+}
+
+/** Resize decoded pixels before uploading them to a software GPU. The original texture
+ * continues to signal presented frames and supplies full detail for stills and close zooms.
+ */
+export class SoftwarePreviewTexture {
+	private small: Texture<CanvasSource> | null = null;
+	private dirty = true;
+	private disabled = false;
+	private markDirty = () => {
+		this.dirty = true;
+	};
+
+	constructor(
+		private readonly video: HTMLVideoElement,
+		private readonly original: Texture,
+	) {
+		original.source.on("update", this.markDirty);
+	}
+
+	update(sprite: Sprite, displayScale: number): void {
+		const video = this.video;
+		if (
+			this.disabled ||
+			video.paused ||
+			video.ended ||
+			video.seeking ||
+			video.readyState < 2 ||
+			video.videoWidth * video.videoHeight < 8_000_000 ||
+			!(displayScale > 0 && displayScale <= 0.5)
+		) {
+			sprite.texture = this.original;
+			return;
+		}
+		// Power-of-two levels avoid reallocating a canvas on every zoom spring step.
+		const scale = displayScale <= 0.125 ? 0.125 : displayScale <= 0.25 ? 0.25 : 0.5;
+		const width = Math.ceil(video.videoWidth * scale);
+		const height = Math.ceil(video.videoHeight * scale);
+		try {
+			if (
+				!this.small ||
+				this.small.source.pixelWidth !== width ||
+				this.small.source.pixelHeight !== height ||
+				this.small.orig.width !== video.videoWidth ||
+				this.small.orig.height !== video.videoHeight
+			) {
+				sprite.texture = this.original;
+				this.small?.destroy(true);
+				this.small = null;
+				const source = new CanvasSource({
+					width,
+					height,
+					resolution: 1,
+					autoDensity: false,
+				});
+				this.small = new Texture({
+					source,
+					orig: new Rectangle(0, 0, video.videoWidth, video.videoHeight),
+				});
+				this.dirty = true;
+			}
+			if (this.dirty || sprite.texture !== this.small) {
+				this.small.source.context2D.drawImage(video, 0, 0, width, height);
+				this.small.source.update();
+				this.dirty = false;
+			}
+			sprite.texture = this.small;
+		} catch {
+			this.disabled = true;
+			sprite.texture = this.original;
+			this.small?.destroy(true);
+			this.small = null;
+		}
+	}
+
+	destroy() {
+		this.original.source.off("update", this.markDirty);
+		this.small?.destroy(true);
+		this.small = null;
+	}
+}
