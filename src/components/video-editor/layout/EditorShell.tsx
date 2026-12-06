@@ -342,7 +342,9 @@ export function EditorShell(props: Props) {
 						setError={handlePreviewError}
 					/>
 				</div>
-				<FilmstripPlaybackContext.Provider value={ui.isPlaying}>
+				<FilmstripPlaybackContext.Provider
+					value={!ui.isPreviewReady || ui.isPlaying || exportSession.isExporting}
+				>
 					<EditorTimelinePanel
 						panelRef={timelinePanelRef}
 						timelineRef={ui.timelineRef}

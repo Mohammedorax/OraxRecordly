@@ -704,24 +704,9 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 		const cursorOverlayRef = useRef<PixiCursorOverlay | null>(null);
 		const cursorTelemetryRef = useRef<CursorTelemetryPoint[]>([]);
 		const showCursorRef = useRef(showCursor);
-		const cursorSizeRef = useRef(cursorSize);
-		const cursorStyleRef = useRef(cursorStyle);
-		const cursorSmoothingRef = useRef(cursorSmoothing);
-		const cursorSpringStiffnessMultiplierRef = useRef(cursorSpringStiffnessMultiplier);
-		const cursorSpringDampingMultiplierRef = useRef(cursorSpringDampingMultiplier);
-		const cursorSpringMassMultiplierRef = useRef(cursorSpringMassMultiplier);
 		const cameraSpringStiffnessMultiplierRef = useRef(cameraSpringStiffnessMultiplier);
 		const cameraSpringDampingMultiplierRef = useRef(cameraSpringDampingMultiplier);
 		const cameraSpringMassMultiplierRef = useRef(cameraSpringMassMultiplier);
-		const cursorMotionBlurRef = useRef(cursorMotionBlur);
-		const cursorClickEffectRef = useRef(cursorClickEffect);
-		const cursorClickEffectColorRef = useRef(cursorClickEffectColor);
-		const cursorClickEffectScaleRef = useRef(cursorClickEffectScale);
-		const cursorClickEffectOpacityRef = useRef(cursorClickEffectOpacity);
-		const cursorClickEffectDurationMsRef = useRef(cursorClickEffectDurationMs);
-		const cursorClickBounceRef = useRef(cursorClickBounce);
-		const cursorClickBounceDurationRef = useRef(cursorClickBounceDuration);
-		const cursorSwayRef = useRef(cursorSway);
 		const zoomMotionBlurRef = useRef(zoomMotionBlur);
 		const zoomMotionBlurTuningRef = useRef(zoomMotionBlurTuning);
 
@@ -1643,36 +1628,6 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 		}, [showCursor, requestPausedFrameRefresh]);
 
 		useEffect(() => {
-			cursorStyleRef.current = cursorStyle;
-			requestPausedFrameRefresh();
-		}, [cursorStyle, requestPausedFrameRefresh]);
-
-		useEffect(() => {
-			cursorSizeRef.current = cursorSize;
-			requestPausedFrameRefresh();
-		}, [cursorSize, requestPausedFrameRefresh]);
-
-		useEffect(() => {
-			cursorSmoothingRef.current = cursorSmoothing;
-			requestPausedFrameRefresh();
-		}, [cursorSmoothing, requestPausedFrameRefresh]);
-
-		useEffect(() => {
-			cursorSpringStiffnessMultiplierRef.current = cursorSpringStiffnessMultiplier;
-			requestPausedFrameRefresh();
-		}, [cursorSpringStiffnessMultiplier, requestPausedFrameRefresh]);
-
-		useEffect(() => {
-			cursorSpringDampingMultiplierRef.current = cursorSpringDampingMultiplier;
-			requestPausedFrameRefresh();
-		}, [cursorSpringDampingMultiplier, requestPausedFrameRefresh]);
-
-		useEffect(() => {
-			cursorSpringMassMultiplierRef.current = cursorSpringMassMultiplier;
-			requestPausedFrameRefresh();
-		}, [cursorSpringMassMultiplier, requestPausedFrameRefresh]);
-
-		useEffect(() => {
 			cameraSpringStiffnessMultiplierRef.current = cameraSpringStiffnessMultiplier;
 			requestPausedFrameRefresh();
 		}, [cameraSpringStiffnessMultiplier, requestPausedFrameRefresh]);
@@ -1718,51 +1673,6 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			zoomClassicModeRef.current = zoomClassicMode;
 			requestPausedFrameRefresh();
 		}, [zoomClassicMode, requestPausedFrameRefresh]);
-
-		useEffect(() => {
-			cursorMotionBlurRef.current = cursorMotionBlur;
-			requestPausedFrameRefresh();
-		}, [cursorMotionBlur, requestPausedFrameRefresh]);
-
-		useEffect(() => {
-			cursorClickEffectRef.current = cursorClickEffect;
-			requestPausedFrameRefresh();
-		}, [cursorClickEffect, requestPausedFrameRefresh]);
-
-		useEffect(() => {
-			cursorClickEffectColorRef.current = cursorClickEffectColor;
-			requestPausedFrameRefresh();
-		}, [cursorClickEffectColor, requestPausedFrameRefresh]);
-
-		useEffect(() => {
-			cursorClickEffectScaleRef.current = cursorClickEffectScale;
-			requestPausedFrameRefresh();
-		}, [cursorClickEffectScale, requestPausedFrameRefresh]);
-
-		useEffect(() => {
-			cursorClickEffectOpacityRef.current = cursorClickEffectOpacity;
-			requestPausedFrameRefresh();
-		}, [cursorClickEffectOpacity, requestPausedFrameRefresh]);
-
-		useEffect(() => {
-			cursorClickEffectDurationMsRef.current = cursorClickEffectDurationMs;
-			requestPausedFrameRefresh();
-		}, [cursorClickEffectDurationMs, requestPausedFrameRefresh]);
-
-		useEffect(() => {
-			cursorClickBounceRef.current = cursorClickBounce;
-			requestPausedFrameRefresh();
-		}, [cursorClickBounce, requestPausedFrameRefresh]);
-
-		useEffect(() => {
-			cursorClickBounceDurationRef.current = cursorClickBounceDuration;
-			requestPausedFrameRefresh();
-		}, [cursorClickBounceDuration, requestPausedFrameRefresh]);
-
-		useEffect(() => {
-			cursorSwayRef.current = cursorSway;
-			requestPausedFrameRefresh();
-		}, [cursorSway, requestPausedFrameRefresh]);
 
 		useEffect(() => {
 			const timeMs = currentTime * 1000;
@@ -1835,17 +1745,9 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			const handleContextRestored = () => startPreviewTicker();
 
 			(async () => {
-				let cursorOverlayEnabled = true;
-				try {
-					await preloadCursorAssets();
-				} catch (error) {
-					cursorOverlayEnabled = false;
-					console.warn(
-						"Native cursor assets are unavailable in preview; continuing without cursor overlay.",
-						error,
-					);
-				}
-
+				// A discarded React effect must not start a second graphics context.
+				await Promise.resolve();
+				if (!mounted) return;
 				app = await initializePixiRenderer(container);
 
 				app.ticker.maxFPS = 60;
@@ -1893,38 +1795,6 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 				const cursorContainer = new Container();
 				cursorContainerRef.current = cursorContainer;
 				cameraContainer.addChild(cursorContainer);
-
-				// Cursor overlay - rendered above the masked video so it can sit in front
-				// of the content without getting clipped.
-				if (cursorOverlayEnabled) {
-					const cursorOverlay = new PixiCursorOverlay({
-						dotRadius: DEFAULT_CURSOR_CONFIG.dotRadius * cursorSizeRef.current,
-						minViewportScale: 0,
-						style: cursorStyleRef.current,
-						smoothingFactor: cursorSmoothingRef.current,
-						springTuning: {
-							stiffnessMultiplier: cursorSpringStiffnessMultiplierRef.current,
-							dampingMultiplier: cursorSpringDampingMultiplierRef.current,
-							massMultiplier: cursorSpringMassMultiplierRef.current,
-						},
-						motionBlur: cursorMotionBlurRef.current,
-						clickEffect: cursorClickEffectRef.current,
-						clickEffectColor: cursorClickEffectColorRef.current,
-						clickEffectScale: cursorClickEffectScaleRef.current,
-						clickEffectOpacity: cursorClickEffectOpacityRef.current,
-						clickEffectDurationMs: cursorClickEffectDurationMsRef.current,
-						clickBounce: cursorClickBounceRef.current,
-						clickBounceDuration: cursorClickBounceDurationRef.current,
-						sway: cursorSwayRef.current,
-					});
-					cursorOverlayRef.current = cursorOverlay;
-					cursorOverlay.setFilterResolution(
-						app.renderer.resolution || window.devicePixelRatio || 1,
-					);
-					cursorContainer.addChild(cursorOverlay.container);
-				} else {
-					cursorOverlayRef.current = null;
-				}
 
 				setPixiReady(true);
 			})().catch((error) => {
@@ -2321,30 +2191,14 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			};
 		}, [pixiReady, stopPreviewTickerIfIdle, videoReady]);
 
+		const hasCursorTelemetry = cursorTelemetry.length > 0;
 		useEffect(() => {
-			const overlay = cursorOverlayRef.current;
-			if (!pixiReady || !overlay) {
+			const cursorContainer = cursorContainerRef.current;
+			if (!pixiReady || !cursorContainer || !showCursor || !hasCursorTelemetry) {
 				return;
 			}
 
 			let cancelled = false;
-
-			overlay.setDotRadius(DEFAULT_CURSOR_CONFIG.dotRadius * cursorSize);
-			overlay.setSmoothingFactor(cursorSmoothing);
-			overlay.setSpringTuning({
-				stiffnessMultiplier: cursorSpringStiffnessMultiplier,
-				dampingMultiplier: cursorSpringDampingMultiplier,
-				massMultiplier: cursorSpringMassMultiplier,
-			});
-			overlay.setMotionBlur(cursorMotionBlur);
-			overlay.setClickEffect(cursorClickEffect);
-			overlay.setClickEffectColor(cursorClickEffectColor);
-			overlay.setClickEffectScale(cursorClickEffectScale);
-			overlay.setClickEffectOpacity(cursorClickEffectOpacity);
-			overlay.setClickEffectDurationMs(cursorClickEffectDurationMs);
-			overlay.setClickBounce(cursorClickBounce);
-			overlay.setClickBounceDuration(cursorClickBounceDuration);
-			overlay.setSway(cursorSway);
 
 			void (async () => {
 				try {
@@ -2354,10 +2208,33 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 					return;
 				}
 
-				if (cancelled || cursorOverlayRef.current !== overlay) {
+				if (cancelled || cursorContainerRef.current !== cursorContainer) {
 					return;
 				}
 
+				let overlay = cursorOverlayRef.current;
+				if (!overlay) {
+					overlay = new PixiCursorOverlay({ minViewportScale: 0 });
+					cursorOverlayRef.current = overlay;
+					cursorContainer.addChild(overlay.container);
+					syncPreviewMotionBlurQuality();
+				}
+				overlay.setDotRadius(DEFAULT_CURSOR_CONFIG.dotRadius * cursorSize);
+				overlay.setSmoothingFactor(cursorSmoothing);
+				overlay.setSpringTuning({
+					stiffnessMultiplier: cursorSpringStiffnessMultiplier,
+					dampingMultiplier: cursorSpringDampingMultiplier,
+					massMultiplier: cursorSpringMassMultiplier,
+				});
+				overlay.setMotionBlur(cursorMotionBlur);
+				overlay.setClickEffect(cursorClickEffect);
+				overlay.setClickEffectColor(cursorClickEffectColor);
+				overlay.setClickEffectScale(cursorClickEffectScale);
+				overlay.setClickEffectOpacity(cursorClickEffectOpacity);
+				overlay.setClickEffectDurationMs(cursorClickEffectDurationMs);
+				overlay.setClickBounce(cursorClickBounce);
+				overlay.setClickBounceDuration(cursorClickBounceDuration);
+				overlay.setSway(cursorSway);
 				overlay.setStyle(cursorStyle);
 				overlay.reset();
 				requestPausedFrameRefresh();
@@ -2368,6 +2245,9 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			};
 		}, [
 			pixiReady,
+			showCursor,
+			hasCursorTelemetry,
+			syncPreviewMotionBlurQuality,
 			requestPausedFrameRefresh,
 			cursorStyle,
 			cursorSize,

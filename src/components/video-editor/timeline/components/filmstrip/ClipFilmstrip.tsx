@@ -43,7 +43,7 @@ export function ClipFilmstrip({
 	sourceSpan: Span;
 }) {
 	const { range } = useTimelineContext();
-	const isPlaying = useContext(FilmstripPlaybackContext);
+	const deferDecoding = useContext(FilmstripPlaybackContext);
 	const ref = useRef<HTMLDivElement>(null);
 	const [count, setCount] = useState(0);
 	const [frames, setFrames] = useState<(ImageBitmap | undefined)[]>([]);
@@ -80,7 +80,7 @@ export function ClipFilmstrip({
 			windowRange,
 			windowRange.count,
 		);
-		if (isPlaying) {
+		if (deferDecoding) {
 			const cached = readCachedFilmstrip(path, times);
 			setFrames((previous) =>
 				previous.some(Boolean) && cached.some((frame) => !frame) ? previous : cached,
@@ -103,7 +103,7 @@ export function ClipFilmstrip({
 				});
 		}
 		return () => controller.abort();
-	}, [path, span.start, span.end, sourceSpan.start, sourceSpan.end, windowRange, isPlaying]);
+	}, [path, span.start, span.end, sourceSpan.start, sourceSpan.end, windowRange, deferDecoding]);
 	return (
 		<div
 			ref={ref}
