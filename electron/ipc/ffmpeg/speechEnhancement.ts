@@ -3,24 +3,13 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import { buildSpeechEnhancementFilter } from "../../../src/lib/audioEnhancement";
 import { rememberApprovedLocalReadPath, resolveApprovedLocalMediaPath } from "../project/manager";
 import { getRecordingsDir } from "../utils";
 import { getFfmpegBinaryPath } from "./binary";
 
 const execFileAsync = promisify(execFile);
-// afftdn has 25 ms of latency at 48 kHz. Flush its tail and remove that
-// latency so both the duration and the position of each edit stay intact.
-export const SPEECH_FILTER = [
-	"aresample=48000",
-	"highpass=f=65",
-	"apad=pad_len=1200",
-	"afftdn=nr=10:nf=-50:tn=1",
-	"atrim=start_sample=1200",
-	"asetpts=PTS-STARTPTS",
-	"agate=threshold=0.012:ratio=1.5:range=0.4:attack=8:release=160",
-	"acompressor=threshold=0.18:ratio=2:attack=12:release=120:makeup=1.25",
-	"alimiter=limit=0.95:level=0:latency=1",
-].join(",");
+export const SPEECH_FILTER = buildSpeechEnhancementFilter();
 
 let queue: Promise<void> = Promise.resolve();
 const pending = new Map<string, Promise<string>>();
@@ -48,7 +37,7 @@ async function removeStaleSpeechPartials(directory: string) {
 	}
 }
 
-async function renderSpeechCopy(source: string, output: string) {
+async function renderSpeechCopy(source: string, output: string, filter: string) {
 	const directory = path.dirname(output);
 	await fs.mkdir(directory, { recursive: true });
 	await removeStaleSpeechPartials(directory);
@@ -74,7 +63,7 @@ async function renderSpeechCopy(source: string, output: string) {
 					"-filter_threads",
 					"1",
 					"-af",
-					SPEECH_FILTER,
+					filter,
 					"-c:a",
 					"flac",
 					"-compression_level",
@@ -107,18 +96,19 @@ export function isSpeechStorageFull(error: unknown): boolean {
 	);
 }
 
-export async function enhanceSpeechAudio(input: string): Promise<string> {
+export async function enhanceSpeechAudio(input: string, options?: unknown): Promise<string> {
 	const source = await resolveApprovedLocalMediaPath(input);
 	if (!source) throw new Error("Audio source is unavailable");
+	const filter = buildSpeechEnhancementFilter(options);
 	const stat = await fs.stat(source);
 	const key = createHash("sha256")
-		.update(JSON.stringify([source, stat.size, stat.mtimeMs, SPEECH_FILTER]))
+		.update(JSON.stringify([source, stat.size, stat.mtimeMs, filter]))
 		.digest("hex");
 	const output = path.join(await getRecordingsDir(), "enhanced-audio", `${key}.flac`);
 	const existing = pending.get(output);
 	if (existing) return existing;
 	const job = queue
-		.then(() => renderSpeechCopy(source, output))
+		.then(() => renderSpeechCopy(source, output, filter))
 		.finally(() => pending.delete(output));
 	queue = job.then(
 		() => undefined,

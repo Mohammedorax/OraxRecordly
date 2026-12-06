@@ -154,7 +154,8 @@ function getLibx264ModeArgs(encodingMode: NativeExportEncodingMode): string[] {
 			return ["-preset", "slow", "-crf", "19"];
 		case "balanced":
 		default:
-			return ["-preset", "medium", "-crf", "22"];
+			// Bound frame queues and leave CPU capacity for the editor and other apps.
+			return ["-preset", "veryfast", "-crf", "22", "-threads", "2"];
 	}
 }
 

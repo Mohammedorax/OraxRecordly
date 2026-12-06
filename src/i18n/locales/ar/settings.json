@@ -390,7 +390,14 @@
 		"systemLabel": "المصدر: النظام",
 		"micLabel": "المصدر: الميكروفون",
 		"mixedLabel": "المصدر",
-		"deleteRegion": "حذف الصوت"
+		"deleteRegion": "حذف الصوت",
+		"customizeEnhancement": "تخصيص تحسين الصوت",
+		"customizationHint": "تُعالج التغييرات عند تفعيل التحسين أو الضغط على تطبيق فقط. القيمة صفر تعطّل إزالة الضوضاء والفلتر المنخفض.",
+		"noiseReduction": "إزالة الضوضاء",
+		"lowCut": "فلتر الترددات المنخفضة",
+		"compression": "موازنة مستوى الصوت",
+		"outputGain": "كسب الخرج",
+		"applyEnhancement": "تطبيق إعدادات التحسين"
 	},
 	"annotation": {
 		"delete": "حذف التعليق التوضيحي"

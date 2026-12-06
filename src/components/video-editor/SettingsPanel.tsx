@@ -18,6 +18,7 @@ import { toast } from "@/components/ui/toast";
 import { useShortcuts } from "@/contexts/ShortcutsContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import { getAssetPath, getRenderableVideoUrl, getWallpaperThumbnailUrl } from "@/lib/assetPath";
+import type { SpeechEnhancementOptions } from "@/lib/audioEnhancement";
 import { loadBackgroundRunPreference, saveBackgroundRunPreference } from "@/lib/backgroundRun";
 import {
 	DEFAULT_KEYCAST_SETTINGS,
@@ -48,6 +49,7 @@ import { useI18n, useScopedT } from "../../contexts/I18nContext";
 import type { AppLocale } from "../../i18n/config";
 import { SUPPORTED_LOCALES } from "../../i18n/config";
 import { AnnotationSettingsPanel } from "./AnnotationSettingsPanel";
+import { SpeechEnhancementControls } from "./audio/SpeechEnhancementControls";
 import CaptionListPanel from "./CaptionListPanel";
 import type { CaptionRetimeSpan } from "./captionOps";
 import {
@@ -457,6 +459,8 @@ interface SettingsPanelProps {
 	selectedAudioId?: string | null;
 	selectedAudioVolume?: number | null;
 	selectedAudioEnhanced?: boolean;
+	selectedAudioEnhancementOptions?: SpeechEnhancementOptions;
+	onAudioEnhancementOptionsChange?: (options: SpeechEnhancementOptions) => void;
 	selectedAudioFadeInMs?: number;
 	selectedAudioFadeOutMs?: number;
 	onAudioFadeChange?: (edge: "fadeInMs" | "fadeOutMs", value: number) => void;
@@ -914,6 +918,8 @@ export function SettingsPanel({
 	selectedAudioId,
 	selectedAudioVolume,
 	selectedAudioEnhanced,
+	selectedAudioEnhancementOptions,
+	onAudioEnhancementOptionsChange,
 	selectedAudioFadeInMs,
 	selectedAudioFadeOutMs,
 	onAudioFadeChange,
@@ -2876,6 +2882,13 @@ export function SettingsPanel({
 						onCheckedChange={(value) => onAudioEnhancementChange?.(value)}
 					/>
 				</div>
+				<SpeechEnhancementControls
+					options={selectedAudioEnhancementOptions}
+					busy={selectedAudioEnhancing}
+					enabled={selectedAudioEnhanced}
+					onChange={onAudioEnhancementOptionsChange}
+					onApply={() => onAudioEnhancementChange?.(true)}
+				/>
 			</section>
 		);
 

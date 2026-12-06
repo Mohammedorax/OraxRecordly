@@ -3,6 +3,7 @@ import { memo } from "react";
 
 interface SliderControlProps {
 	label: string;
+	disabled?: boolean;
 	ariaLabel?: string;
 	value: number;
 	min: number;
@@ -13,6 +14,7 @@ interface SliderControlProps {
 }
 export const SliderControl = memo(function SliderControl({
 	label,
+	disabled,
 	ariaLabel,
 	value,
 	min,
@@ -24,6 +26,7 @@ export const SliderControl = memo(function SliderControl({
 	return (
 		<Slider
 			aria-label={ariaLabel ?? label}
+			isDisabled={disabled}
 			value={value}
 			minValue={min}
 			maxValue={max}

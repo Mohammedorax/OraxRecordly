@@ -5,6 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import ffmpeg from "ffmpeg-static";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	buildSpeechEnhancementFilter,
+	normalizeSpeechEnhancement,
+} from "../../../src/lib/audioEnhancement";
 
 const { recordingsDir, resolveMedia, approveOutput } = vi.hoisted(() => ({
 	recordingsDir: vi.fn(),
@@ -83,6 +87,36 @@ describe.skipIf(!ffmpeg || !existsSync(ffmpeg))("offline speech enhancement", ()
 		expect(Math.abs(onset - 48000)).toBeLessThan(48);
 	});
 
+	it("caches each customization separately and can bypass expensive stages", async () => {
+		const source = path.join(directory, "custom.wav");
+		execFileSync(ffmpeg!, [
+			"-v",
+			"error",
+			"-f",
+			"lavfi",
+			"-i",
+			"sine=frequency=700:sample_rate=48000:duration=1",
+			"-ac",
+			"2",
+			source,
+		]);
+		const options = { noiseReductionDb: 0, highPassHz: 0, compressionRatio: 1, gainDb: -6 };
+		const custom = await enhanceSpeechAudio(source, options);
+		const standard = await enhanceSpeechAudio(source);
+		expect(custom).not.toBe(standard);
+		expect(await enhanceSpeechAudio(source, options)).toBe(custom);
+		const before = execFileSync(ffmpeg!, ["-v", "error", "-i", source, "-f", "f32le", "-"]);
+		const after = execFileSync(ffmpeg!, ["-v", "error", "-i", custom, "-f", "f32le", "-"]);
+		expect(after.length).toBe(before.length);
+		let powerIn = 0,
+			powerOut = 0;
+		for (let i = 0; i < before.length; i += 4) {
+			powerIn += before.readFloatLE(i) ** 2;
+			powerOut += after.readFloatLE(i) ** 2;
+		}
+		expect(Math.sqrt(powerOut / powerIn)).toBeCloseTo(10 ** (-6 / 20), 3);
+	});
+
 	it("reports volume exhaustion from the filesystem and FFmpeg, preserving the source", async () => {
 		const source = path.join(directory, "saved.wav");
 		await fs.writeFile(source, "untouched");
@@ -110,4 +144,28 @@ describe.skipIf(!ffmpeg || !existsSync(ffmpeg))("offline speech enhancement", ()
 		await expect(enhanceSpeechAudio(bad)).rejects.toThrow("Audio source is unavailable");
 		expect(approveOutput).not.toHaveBeenCalled();
 	});
+});
+
+it("bounds persisted and IPC customization before building the filter", () => {
+	expect(
+		normalizeSpeechEnhancement({
+			noiseReductionDb: Infinity,
+			highPassHz: -2,
+			compressionRatio: 99,
+			gainDb: "volume=100",
+		}),
+	).toEqual({
+		noiseReductionDb: 6,
+		highPassHz: 0,
+		compressionRatio: 4,
+		gainDb: 0,
+	});
+	expect(
+		buildSpeechEnhancementFilter({
+			noiseReductionDb: 0.0001,
+			highPassHz: 0,
+			compressionRatio: 1,
+			gainDb: 0,
+		}),
+	).not.toContain("afftdn");
 });

@@ -102,9 +102,9 @@ export function registerCaptionHandlers() {
 		},
 	);
 
-	ipcMain.handle("enhance-speech-audio", async (_event, input: string) => {
+	ipcMain.handle("enhance-speech-audio", async (_event, input: string, options?: unknown) => {
 		try {
-			return { success: true, path: await enhanceSpeechAudio(input) };
+			return { success: true, path: await enhanceSpeechAudio(input, options) };
 		} catch (error) {
 			console.error("Speech enhancement failed:", error);
 			return { success: false, storageFull: isSpeechStorageFull(error) };

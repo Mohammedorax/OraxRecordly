@@ -390,7 +390,14 @@
 		"systemLabel": "Source System",
 		"micLabel": "Source Mic",
 		"mixedLabel": "Source",
-		"deleteRegion": "Delete Audio"
+		"deleteRegion": "Delete Audio",
+		"customizeEnhancement": "Customize speech enhancement",
+		"customizationHint": "Changes are processed only when you enable enhancement or press Apply. Zero disables noise reduction and low-cut filtering.",
+		"noiseReduction": "Noise reduction",
+		"lowCut": "Low-cut filter",
+		"compression": "Voice compression",
+		"outputGain": "Output gain",
+		"applyEnhancement": "Apply enhancement settings"
 	},
 	"annotation": {
 		"delete": "Delete Annotation"

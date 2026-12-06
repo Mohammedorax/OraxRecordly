@@ -6,6 +6,8 @@ export interface NativeAudioOverlay {
 	endMs: number;
 	sourceStartMs: number;
 	volume: number;
+	fadeInMs?: number;
+	fadeOutMs?: number;
 }
 
 export function isValidNativeAudioOverlay(overlay: NativeAudioOverlay, durationSec: number) {
@@ -22,7 +24,10 @@ export function isValidNativeAudioOverlay(overlay: NativeAudioOverlay, durationS
 		Number.isSafeInteger(overlay.sourceStartMs + overlay.endMs) &&
 		Number.isFinite(overlay.volume) &&
 		overlay.volume >= 0 &&
-		overlay.volume <= 1
+		overlay.volume <= 1 &&
+		[overlay.fadeInMs, overlay.fadeOutMs].every(
+			(n) => n === undefined || (Number.isFinite(n) && n >= 0),
+		)
 	);
 }
 
@@ -31,8 +36,7 @@ export function getNativeAudioOverlay(
 	path: string | null,
 	durationSec: number,
 ) {
-	if (!region || region.volume === 0 || region.normalize || region.fadeInMs || region.fadeOutMs)
-		return undefined;
+	if (!region || region.volume === 0 || region.normalize) return undefined;
 
 	if (!path) return undefined;
 	const overlay = {
@@ -41,6 +45,8 @@ export function getNativeAudioOverlay(
 		endMs: region.endMs,
 		sourceStartMs: region.sourceStartMs ?? 0,
 		volume: region.volume,
+		fadeInMs: region.fadeInMs,
+		fadeOutMs: region.fadeOutMs,
 	};
 	return isValidNativeAudioOverlay(overlay, durationSec) ? overlay : undefined;
 }

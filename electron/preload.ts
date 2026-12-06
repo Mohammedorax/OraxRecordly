@@ -1014,7 +1014,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	openVideoFilePicker: (options?: { includeProjects?: boolean }) => {
 		return ipcRenderer.invoke("open-video-file-picker", options);
 	},
-	enhanceSpeechAudio: (input: string) => ipcRenderer.invoke("enhance-speech-audio", input),
+	enhanceSpeechAudio: (
+		input: string,
+		options?: import("../src/lib/audioEnhancement").SpeechEnhancementOptions,
+	) => ipcRenderer.invoke("enhance-speech-audio", input, options),
 	openAudioFilePicker: () => {
 		return ipcRenderer.invoke("open-audio-file-picker");
 	},

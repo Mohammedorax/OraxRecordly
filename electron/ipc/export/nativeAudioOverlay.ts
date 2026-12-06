@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { getAudioFadeDurations } from "../../../src/components/video-editor/audio/audioFade";
 import {
 	isValidNativeAudioOverlay,
 	type NativeAudioOverlay,
@@ -71,8 +72,19 @@ export function buildOverlayMixArgs(
 	const start = overlay.sourceStartMs * 48;
 	const length = (overlay.endMs - overlay.startMs) * 48;
 	const total = Math.round(durationSec * 48000);
+	const lengthMs = overlay.endMs - overlay.startMs;
+	const { fadeIn, fadeOut } = getAudioFadeDurations(overlay, lengthMs);
+	const fade = [
+		fadeIn > 0 ? `afade=t=in:st=0:d=${fadeIn / 1000}:curve=tri` : "",
+		fadeOut > 0
+			? `afade=t=out:st=${(lengthMs - fadeOut) / 1000}:d=${fadeOut / 1000}:curve=tri`
+			: "",
+	]
+		.filter(Boolean)
+		.map((value) => "," + value)
+		.join("");
 	const filters = [
-		`[1:a:0]aresample=48000,aformat=sample_fmts=fltp,atrim=start_sample=${start}:end_sample=${start + length},asetpts=N/SR/TB${pan},volume=${overlay.volume}[clip]`,
+		`[1:a:0]aresample=48000,aformat=sample_fmts=fltp,atrim=start_sample=${start}:end_sample=${start + length},asetpts=N/SR/TB${pan},volume=${overlay.volume}${fade}[clip]`,
 	];
 	let clip = "[clip]";
 	if (overlay.startMs > 0) {

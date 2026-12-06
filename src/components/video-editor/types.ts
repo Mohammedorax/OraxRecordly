@@ -558,6 +558,7 @@ export interface AudioRegion {
 	endMs: number;
 	audioPath: string;
 	originalAudioPath?: string;
+	enhancementOptions?: import("../../lib/audioEnhancement").SpeechEnhancementOptions;
 	fadeInMs?: number;
 	fadeOutMs?: number;
 	volume: number;

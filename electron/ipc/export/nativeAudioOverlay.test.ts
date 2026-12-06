@@ -53,7 +53,9 @@ it("authorizes the overlay and rejects malformed parameters before reading files
 	expect(deny).not.toHaveBeenCalled();
 	await expect(resolveNativeAudioOverlay(overlay, 2, deny)).rejects.toThrow("Not approved");
 	const region = { id: "a", audioPath: overlay.path, ...overlay };
-	expect(getNativeAudioOverlay({ ...region, fadeOutMs: 20 }, overlay.path, 2)).toBeUndefined();
+	expect(getNativeAudioOverlay({ ...region, fadeOutMs: 20 }, overlay.path, 2)).toMatchObject({
+		fadeOutMs: 20,
+	});
 	expect(getNativeAudioOverlay({ ...region, normalize: true }, overlay.path, 2)).toBeUndefined();
 	expect(getNativeAudioOverlay(region, null, 2)).toBeUndefined();
 });
@@ -147,4 +149,36 @@ it("downmixes stereo into mono and applies the editor's soft limiter after summi
 		error += (pcm.readFloatLE(4 * i) - limited) ** 2;
 	}
 	expect(Math.sqrt(error / 4800)).toBeLessThan(0.0002);
+});
+
+it("matches linear fades, including overlapping fades, without changing clip placement", () => {
+	const source = path.join(directory, "fade-source.mp4");
+	run(["-f", "lavfi", "-i", "color=s=64x64:r=24:d=2", "-c:v", "libx264", source]);
+	for (const fadeMs of [100, 400]) {
+		const output = path.join(directory, `fade-${fadeMs}.mp4`);
+		const args = buildOverlayMixArgs(
+			source,
+			output,
+			{ ...overlay, fadeInMs: fadeMs, fadeOutMs: fadeMs },
+			2,
+			0,
+			1,
+		);
+		args[args.indexOf("-c:a") + 1] = "alac";
+		run(args);
+		const pcm = run(["-i", output, "-map", "0:a", "-ac", "2", "-f", "f32le", "-"]);
+		const fade = Math.min(fadeMs, 250) / 1000;
+		let squaredError = 0;
+		for (let sample = 0; sample < 96000; sample++) {
+			const t = sample / 48000;
+			const elapsed = t - 0.5;
+			const envelope =
+				elapsed >= 0 && elapsed < 0.5
+					? Math.max(0, Math.min(1, elapsed / fade, (0.5 - elapsed) / fade))
+					: 0;
+			const expected = 0.2 * Math.sin(2 * Math.PI * 600 * (elapsed + 0.5)) * envelope;
+			squaredError += (pcm.readFloatLE(sample * 8) - expected) ** 2;
+		}
+		expect(Math.sqrt(squaredError / 96000)).toBeLessThan(0.0002);
+	}
 });

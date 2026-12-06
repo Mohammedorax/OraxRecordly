@@ -8,6 +8,7 @@ import {
 } from "react";
 import { toast } from "@/components/ui/toast";
 import { useScopedT } from "@/contexts/I18nContext";
+import type { SpeechEnhancementOptions } from "@/lib/audioEnhancement";
 import { probeAudioDurationMs } from "../timeline/hooks/actions/useTimelineAudioActions";
 import type { AudioRegion } from "../types";
 
@@ -59,7 +60,10 @@ export function useSpeechEnhancement(
 			requests.current.set(id, token);
 			setPendingIds((old) => new Set(old).add(id));
 			try {
-				const result = await window.electronAPI.enhanceSpeechAudio(audioPath);
+				const result = await window.electronAPI.enhanceSpeechAudio(
+					originalAudioPath ?? audioPath,
+					selected.enhancementOptions,
+				);
 				if (requests.current.get(id) !== token) return;
 				if (result.storageFull) {
 					toast.error(
@@ -75,7 +79,11 @@ export function useSpeechEnhancement(
 				setRegions((regions) =>
 					regions.map((region) =>
 						region.id === id && region.audioPath === audioPath
-							? { ...region, audioPath: enhancedPath, originalAudioPath: audioPath }
+							? {
+									...region,
+									audioPath: enhancedPath,
+									originalAudioPath: originalAudioPath ?? audioPath,
+								}
 							: region,
 					),
 				);
@@ -147,7 +155,20 @@ export function useSpeechEnhancement(
 		}
 	}, [selected, finish, setRegions, t]);
 
+	const changeEnhancementOptions = useCallback(
+		(options: SpeechEnhancementOptions) => {
+			if (!selected) return;
+			setRegions((regions) =>
+				regions.map((region) =>
+					region.id === selected.id ? { ...region, enhancementOptions: options } : region,
+				),
+			);
+		},
+		[selected, setRegions],
+	);
+
 	return {
+		changeEnhancementOptions,
 		changeSpeechEnhancement,
 		relinkAudio,
 		isEnhancing: selected ? pendingIds.has(selected.id) : false,

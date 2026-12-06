@@ -33,6 +33,10 @@ it.each([
 		"output.mp4",
 	);
 	expect(args[args.indexOf("-crf") + 1]).toBe(crf);
+	if (encodingMode === "balanced") {
+		expect(args[args.indexOf("-threads") + 1]).toBe("2");
+		expect(args[args.indexOf("-preset") + 1]).toBe("veryfast");
+	}
 	expect(args[args.indexOf("-maxrate") + 1]).toBe("4800000");
 	expect(args).not.toContain("-b:v");
 });

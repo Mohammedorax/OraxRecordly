@@ -71,10 +71,8 @@ export function useEditorSettingsPanelProps(input: Input): ComponentProps<typeof
 		(region) => region.id === timeline.selectedAudioId,
 	);
 
-	const { changeSpeechEnhancement, isEnhancing, relinkAudio } = useSpeechEnhancement(
-		selectedAudio,
-		timeline.setAudioRegions,
-	);
+	const { changeSpeechEnhancement, changeEnhancementOptions, isEnhancing, relinkAudio } =
+		useSpeechEnhancement(selectedAudio, timeline.setAudioRegions);
 	const clipAudioReset = useClipAudioReset(timeline);
 
 	// `captionCurrentTimeMs` is only read by the caption editor section. Deriving it from
@@ -139,6 +137,8 @@ export function useEditorSettingsPanelProps(input: Input): ComponentProps<typeof
 				);
 			},
 			selectedAudioEnhanced: Boolean(selectedAudio?.originalAudioPath),
+			selectedAudioEnhancementOptions: selectedAudio?.enhancementOptions,
+			onAudioEnhancementOptionsChange: changeEnhancementOptions,
 			selectedAudioEnhancing: isEnhancing,
 			onAudioEnhancementChange: changeSpeechEnhancement,
 			onAudioRelink: relinkAudio,
@@ -374,6 +374,7 @@ export function useEditorSettingsPanelProps(input: Input): ComponentProps<typeof
 			audioCommands.handleAudioVolumeChange,
 			audioCommands.handleAudioNormalizeChange,
 			changeSpeechEnhancement,
+			changeEnhancementOptions,
 			relinkAudio,
 			isEnhancing,
 			audioCommands.handleAudioDelete,

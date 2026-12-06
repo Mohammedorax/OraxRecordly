@@ -81,6 +81,8 @@ test("copies the original video packets and mixes an imported audio clip on the 
 						startMs: 500,
 						endMs: 1500,
 						volume: 0.5,
+						fadeInMs: 150,
+						fadeOutMs: 150,
 						normalize: false,
 					},
 				],

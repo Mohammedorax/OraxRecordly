@@ -216,3 +216,54 @@ test("split and trim imported audio independently from the picture", async ({ pa
 	await page.keyboard.press("Meta+z");
 	await expect(audio).toHaveCount(2);
 });
+
+test("speech enhancement is optional and custom changes process only on Apply", async ({
+	page,
+}) => {
+	await page.route(/\/tests\/ui\/fixtures\/(audio-cut|enhanced)\.m4a$/, (route) =>
+		route.fulfill({ path: "tests/ui/fixtures/audio-cut.m4a", contentType: "audio/mp4" }),
+	);
+	await page.evaluate(() => {
+		const calls: Array<{ path: string; options: unknown }> = [];
+		Object.assign(window, { speechCalls: calls });
+		window.electronAPI.openAudioFilePicker = async () => ({
+			success: true,
+			path: `${location.origin}/tests/ui/fixtures/audio-cut.m4a`,
+		});
+		window.electronAPI.enhanceSpeechAudio = async (path, options) => {
+			calls.push({ path, options });
+			return { success: true, path: `${location.origin}/tests/ui/fixtures/enhanced.m4a` };
+		};
+	});
+	await page.getByRole("button", { name: "Add Layer", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Audio", exact: true }).click();
+	await page.locator('[data-variant="audio"]').click();
+	const toggle = page.getByRole("switch", { name: "Enhance speech", exact: true });
+	await expect(toggle).not.toBeChecked();
+	await page.getByText("Customize speech enhancement", { exact: true }).click();
+	const slider = page.getByRole("slider", { name: "Noise reduction", exact: true });
+	await expect(slider).toHaveValue("6");
+	await slider.press("ArrowRight");
+	await expect(slider).toHaveValue("7");
+	const calls = () =>
+		page.evaluate(() => (window as unknown as { speechCalls: unknown[] }).speechCalls);
+	expect(await calls()).toHaveLength(0);
+	await toggle.press("Space");
+	await expect(toggle).toBeChecked();
+	await expect.poll(async () => (await calls()).length).toBe(1);
+	await slider.press("ArrowRight");
+	await expect(slider).toHaveValue("8");
+	await page.screenshot({ path: test.info().outputPath("speech-settings.png") });
+	expect(await calls()).toHaveLength(1);
+	await page.getByRole("button", { name: "Apply enhancement settings", exact: true }).click();
+	await expect.poll(async () => (await calls()).length).toBe(2);
+	const requests = (await calls()) as Array<{
+		path: string;
+		options: { noiseReductionDb: number };
+	}>;
+	expect(requests[1].path).toContain("/audio-cut.m4a");
+	expect(requests[1].options.noiseReductionDb).toBe(8);
+	await toggle.press("Space");
+	await expect(toggle).not.toBeChecked();
+	expect(await calls()).toHaveLength(2);
+});

@@ -768,6 +768,7 @@ interface Window {
 		}>;
 		enhanceSpeechAudio: (
 			input: string,
+			options?: import("../src/lib/audioEnhancement").SpeechEnhancementOptions,
 		) => Promise<{ success: boolean; path?: string; storageFull?: boolean }>;
 		openAudioFilePicker: () => Promise<{ success: boolean; path?: string; canceled?: boolean }>;
 		openWhisperExecutablePicker: () => Promise<{
