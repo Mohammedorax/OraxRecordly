@@ -134,6 +134,7 @@ import {
 	resolvePreviewMotionMode,
 	resolveSceneZoomTarget,
 	shouldComposePreviewFrame,
+	syncPreviewBlurPasses,
 } from "./videoPlayback/sceneMotion";
 import { usePreviewVideoReady } from "./videoPlayback/usePreviewVideoReady";
 import {
@@ -1577,6 +1578,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			zoomBlurFilter.strength = 0;
 			zoomBlurFilter.innerRadius = 0;
 			zoomBlurFilter.radius = -1;
+			syncPreviewBlurPasses(motionBlurFilter, zoomBlurFilter);
 			motionBlurStateRef.current = createMotionBlurState();
 		}, [pixiReady]);
 
@@ -1870,6 +1872,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 				videoEffectsContainerRef.current = videoEffectsContainer;
 				zoomBlurFilterRef.current = new ZoomBlurFilter({ strength: 0, maxKernelSize: 13 });
 				motionBlurFilterRef.current = new MotionBlurFilter([0, 0], 5, 0);
+				syncPreviewBlurPasses(motionBlurFilterRef.current, zoomBlurFilterRef.current);
 				videoEffectsContainer.filters = [
 					motionBlurFilterRef.current,
 					zoomBlurFilterRef.current,
@@ -2114,6 +2117,10 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 					motionBlurState: motionBlurStateRef.current,
 					frameTimeMs: timelineTimeRef.current * 1000,
 				});
+
+				if (motionBlurFilterRef.current && zoomBlurFilterRef.current) {
+					syncPreviewBlurPasses(motionBlurFilterRef.current, zoomBlurFilterRef.current);
+				}
 
 				state.x = appliedTransform.x;
 				state.y = appliedTransform.y;
