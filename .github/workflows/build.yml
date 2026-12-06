@@ -4,6 +4,10 @@ name: Build Electron App
 on:
   workflow_dispatch:
     inputs:
+      verify_public_downloads:
+        description: Verify full public release downloads
+        type: boolean
+        default: false
       publish_existing_preview:
         description: Publish the verified a80e0417 preview artifacts
         type: boolean
@@ -17,7 +21,7 @@ permissions:
 
 jobs:
   build-windows:
-    if: ${{ !inputs.publish_existing_preview }}
+    if: ${{ !inputs.publish_existing_preview && !inputs.verify_public_downloads }}
     runs-on: windows-latest
     steps:
       - name: Checkout code
@@ -76,7 +80,7 @@ jobs:
           retention-days: 30
 
   build-macos:
-    if: ${{ !inputs.publish_existing_preview }}
+    if: ${{ !inputs.publish_existing_preview && !inputs.verify_public_downloads }}
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -149,7 +153,7 @@ jobs:
           retention-days: 30
 
   build-linux:
-    if: ${{ !inputs.publish_existing_preview }}
+    if: ${{ !inputs.publish_existing_preview && !inputs.verify_public_downloads }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -242,3 +246,49 @@ jobs:
           done
           gh release upload "$TAG" "${files[@]}" --clobber
           gh release edit "$TAG" --draft=false --prerelease --latest=false
+
+  verify-public-downloads:
+    if: ${{ inputs.verify_public_downloads }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 20
+    steps:
+      - name: Download and hash every platform package without authentication
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,re,subprocess,concurrent.futures,time
+          repo='Mohammedorax/OraxRecordly'
+          work=[]
+          def curl(url):
+           return ['curl','-q','-fLsS','--max-time','420','--speed-time','35','--speed-limit','1024',url]
+          for tag in ['v1.13.6','v1.13.6-preview.a80e0417']:
+           assets=json.loads(subprocess.check_output(curl(f'https://api.github.com/repos/{repo}/releases/tags/{tag}')))['assets']
+           for a in assets: a['url']=a['browser_download_url']
+           sums={}
+           for a in assets:
+            if a['name'].startswith('SHA256SUMS'):
+             data=subprocess.check_output(curl(a['url']))
+             assert hashlib.sha256(data).hexdigest()==a['digest'].split(':')[1]
+             for line in data.decode().splitlines():
+              h,n=line.split(maxsplit=1); sums[n.lstrip('*')]=h.lower()
+           for a in assets:
+            if re.search(r'\.(exe|msi|dmg|zip|appimage|deb|rpm)$',a['name'],re.I):
+             work.append((tag,a,sums.get(a['name'])))
+          def verify(item):
+           tag,a,expected=item
+           for trial in range(3):
+            h=hashlib.sha256(); n=0
+            url=a['url']+'?verify-full='+str(time.time_ns())
+            with subprocess.Popen(curl(url),stdout=subprocess.PIPE) as p:
+             for b in iter(lambda:p.stdout.read(1024*1024),b''): h.update(b); n+=len(b)
+             rc=p.wait()
+            digest=h.hexdigest()
+            if rc==0 and n==a['size'] and a['digest']=='sha256:'+digest and (not expected or expected==digest):
+             print('OK',tag,a['name'],n,'manifest+API' if expected else 'API',flush=True); return True
+            print('RETRY',tag,a['name'],n,rc,flush=True)
+           return False
+          assert len(work)==17
+          with concurrent.futures.ThreadPoolExecutor(5) as pool: result=list(pool.map(verify,work))
+          print('VERIFIED',sum(result),'/',len(result),flush=True)
+          assert all(result)
+          PY
