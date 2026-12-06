@@ -131,6 +131,34 @@ describe("AudioProcessor offline render preparation", () => {
 		).resolves.toBeNull();
 	});
 
+	it("reports an unreadable imported clip even if the recording has its own audio", async () => {
+		const processor = new AudioProcessor() as unknown as OfflineRenderTestHarness;
+		const main = { duration: 1, numberOfChannels: 1 } as AudioBuffer;
+		vi.spyOn(processor, "decodeAudioFromUrl").mockImplementation(async (path) =>
+			path.endsWith(".mp4") ? main : null,
+		);
+		const clip = {
+			id: "voice",
+			audioPath: "D:\\recordings\\voice.wav",
+			startMs: 0,
+			endMs: 700,
+			volume: 1,
+		};
+		await expect(
+			processor.renderEditedAudioTrack("recording.mp4", [], [], [clip]),
+		).rejects.toThrow(/Imported audio could not be exported.*Relink or replace "voice\.wav"/);
+	});
+
+	it("skips unavailable muted imported clips on a silent recording", async () => {
+		const processor = new AudioProcessor() as unknown as OfflineRenderTestHarness;
+		const decode = vi.spyOn(processor, "decodeAudioFromUrl").mockResolvedValue(null);
+		const clip = { id: "voice", audioPath: "missing.wav", startMs: 0, endMs: 700, volume: 0 };
+		await expect(
+			processor.renderEditedAudioTrack("silent.mp4", [], [], [clip]),
+		).resolves.toBeNull();
+		expect(decode).not.toHaveBeenCalledWith("missing.wav");
+	});
+
 	it("writes the edited WAV into one exactly sized buffer", async () => {
 		const processor = new AudioProcessor() as unknown as OfflineRenderTestHarness & {
 			renderToWavArrayBufferChunked(prepared: unknown): Promise<ArrayBuffer>;

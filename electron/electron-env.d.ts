@@ -121,6 +121,7 @@ interface RendererNativeStaticLayoutChunkMetric {
 	backend:
 		| "cuda-overlay"
 		| "cuda-scale-cpu-pad"
+		| "source-video-copy"
 		| "cpu-static-composite"
 		| "cuda-static-composite"
 		| "nvidia-cuda-compositor"
@@ -405,6 +406,9 @@ interface Window {
 			error?: string;
 		}>;
 		nativeStaticLayoutExport: (options: {
+			allowSourceVideoCopy?: boolean;
+			sourceCopyOnly?: boolean;
+			audioOverlay?: import("../src/lib/exporter/nativeAudioOverlay").NativeAudioOverlay;
 			sessionId?: string;
 			inputPath: string;
 			width: number;
@@ -613,6 +617,9 @@ interface Window {
 			error?: string;
 		}>;
 		discardExportedTemp: (tempPath: string) => Promise<{ success: boolean; error?: string }>;
+		getExportWorkingDirectory: () => Promise<{ path: string; custom: boolean }>;
+		chooseExportWorkingDirectory: () => Promise<{ path: string; custom: boolean } | null>;
+		resetExportWorkingDirectory: () => Promise<{ path: string; custom: boolean }>;
 		getExportDirectory: () => Promise<{ success: boolean; path?: string; error?: string }>;
 		/** Free space on the volume a capture or export will write to. */
 		getAvailableDiskSpace: (
@@ -622,6 +629,7 @@ interface Window {
 			success: boolean;
 			path?: string;
 			availableBytes?: number;
+			workingFolderUnavailable?: boolean;
 			error?: string;
 		}>;
 		warmNativeExport: (options?: {

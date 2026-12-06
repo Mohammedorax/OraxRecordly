@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { toast } from "@/components/ui/toast";
 import type { ExportSettings } from "@/lib/exporter/types";
 import type { ExportRunnerInput } from "./exportRunnerSupport";
 import { useExportDialogActions } from "./useExportDialogActions";
@@ -74,7 +75,7 @@ function createRunner(getAvailableDiskSpace = vi.fn(), smokeOutputPath: string |
 	});
 	const exportSession = useExportSession();
 	const playback = {
-		video: { currentTime: 5 },
+		video: { currentTime: 5, duration: 5 },
 		pause: vi.fn(),
 		play: vi.fn().mockResolvedValue(undefined),
 	};
@@ -120,6 +121,24 @@ describe("editor export lifecycle", () => {
 		expect(window.close).toHaveBeenCalledOnce();
 	});
 
+	it("stops before encoding when the selected work drive is offline", async () => {
+		const disk = vi.fn().mockResolvedValue({
+			success: false,
+			workingFolderUnavailable: true,
+			path: "X:/scratch",
+		});
+		const { handleExport, playback } = createRunner(disk, "D:/exports/test.mp4");
+		await handleExport({ format: "mp4" });
+		expect(disk).toHaveBeenCalledTimes(1);
+		expect(playback.pause).not.toHaveBeenCalled();
+		const [[report]] = vi.mocked(window.electronAPI.writeExportedVideoToPath).mock.calls;
+		expect(JSON.parse(new TextDecoder().decode(report))).toMatchObject({
+			success: false,
+			phase: "preflight",
+			error: expect.stringContaining("Reconnect the drive"),
+		});
+	});
+
 	it("checks the export scratch and destination volumes before encoding", async () => {
 		const diskSpace = vi
 			.fn()
@@ -132,6 +151,57 @@ describe("editor export lifecycle", () => {
 			["D:/output/movie.mp4", "output-file"],
 		]);
 		expect(playback.pause).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ quality: "good", message: "Encoding this timeline" },
+		{ quality: "source", message: "If the video needs re-encoding" },
+	] as const)("reports the encoding estimate for $quality quality when applicable", async ({
+		quality,
+		message,
+	}) => {
+		const disk = vi
+			.fn()
+			.mockResolvedValue({ success: true, availableBytes: 1024 ** 3, path: "D:/scratch" });
+		const { handleExport, playback, finalizeExportedVideo } = createRunner(disk);
+		playback.video.duration = 86400;
+		legacyExport.mockResolvedValueOnce({ success: true, tempFilePath: "legacy.mp4" });
+		finalizeExportedVideo.mockResolvedValueOnce({ canceled: true });
+		const warning = vi.spyOn(toast, "warning").mockImplementation(() => "test-warning");
+		try {
+			await handleExport({ format: "mp4", quality });
+			expect(finalizeExportedVideo).toHaveBeenCalledTimes(1);
+			expect(warning).toHaveBeenCalledWith(expect.stringContaining(message));
+		} finally {
+			warning.mockRestore();
+		}
+	});
+
+	it("does not add the completed file to the scratch peak again on the same drive", async () => {
+		const disk = vi.fn().mockResolvedValue({ success: true, availableBytes: 2 * 1024 ** 3 });
+		const { handleExport, playback, finalizeExportedVideo } = createRunner(disk);
+		window.electronAPI.getExportDirectory = vi
+			.fn()
+			.mockResolvedValue({ success: true, path: "D:/exports" });
+		playback.video.duration = 20000;
+		legacyExport.mockResolvedValueOnce({ success: true, tempFilePath: "legacy.mp4" });
+		finalizeExportedVideo.mockResolvedValueOnce({ canceled: true });
+		const warning = vi.spyOn(toast, "warning").mockImplementation(() => "test-warning");
+		try {
+			await handleExport({ format: "mp4", quality: "good" });
+			expect(disk.mock.calls).toEqual([
+				[undefined, "export-temp"],
+				["D:/exports", undefined],
+			]);
+			expect(
+				warning.mock.calls.some(([message]) =>
+					String(message).includes("Encoding this timeline"),
+				),
+			).toBe(false);
+			expect(finalizeExportedVideo).toHaveBeenCalledTimes(1);
+		} finally {
+			warning.mockRestore();
+		}
 	});
 
 	it("allows one export during preflight and restores playback once after sharing", async () => {

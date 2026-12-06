@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AudioRegion, SpeedRegion, ZoomRegion } from "@/components/video-editor/types";
+import { AudioProcessor } from "./audioEncoder";
 import { ModernVideoExporter } from "./modernVideoExporter";
 import type { DecodedVideoInfo } from "./streamingDecoder";
 
@@ -39,6 +40,12 @@ function createExporter(overrides: Record<string, unknown> = {}) {
 		experimentalNativeExport: true,
 		...overrides,
 	} as never) as unknown as {
+		reportSourceCopyProgress: (frame: number, total: number, percentage: number) => void;
+		renderEditedAudioForNativeMux: (
+			description: string,
+			progress: (ratio: number) => void,
+			paths: string[],
+		) => Promise<{ editedAudioTempPath?: string } | null>;
 		buildNativeAudioPlan: (videoInfo: DecodedVideoInfo) => unknown;
 		buildNativeStaticLayoutVideoTimelineSegments: (videoInfo: DecodedVideoInfo) => Array<{
 			sourceStartMs: number;
@@ -88,6 +95,70 @@ afterEach(() => {
 });
 
 describe("ModernVideoExporter native static-layout eligibility", () => {
+	it("reports copied frames and mux percentage without a GPU renderer or rendering FPS", () => {
+		const onProgress = vi.fn();
+		const exporter = createExporter({ onProgress });
+		exporter.reportSourceCopyProgress(300, 1200, 25);
+		expect(onProgress).toHaveBeenCalledWith({
+			currentFrame: 300,
+			totalFrames: 1200,
+			percentage: 25,
+			phase: "finalizing",
+			renderProgress: 25,
+			encoderName: "source-video-copy",
+			encodeBackend: "ffmpeg",
+			estimatedTimeRemaining: 0,
+		});
+	});
+	it("reuses the finalized audio mix across video fallback with the same sources", async () => {
+		const exporter = createExporter();
+		const discard = vi.fn().mockResolvedValue({ success: true });
+		const close = vi
+			.fn()
+			.mockResolvedValueOnce({ success: true, tempPath: "first.wav" })
+			.mockResolvedValueOnce({ success: true, tempPath: "second.wav" });
+		vi.stubGlobal("window", {
+			electronAPI: {
+				openExportStream: vi.fn().mockResolvedValue({ success: true, streamId: "wav" }),
+				writeExportStreamChunk: vi.fn().mockResolvedValue({ success: true }),
+				closeExportStream: close,
+				discardExportedTemp: discard,
+			},
+		});
+		const render = vi
+			.spyOn(AudioProcessor.prototype, "renderEditedAudioTrack")
+			.mockImplementation(async (...args) => {
+				await args[8]?.(new Uint8Array([1]), 0);
+				return null;
+			});
+		try {
+			const progress = vi.fn();
+			expect(
+				await exporter.renderEditedAudioForNativeMux("first", progress, ["mic.wav"]),
+			).toEqual({ editedAudioTempPath: "first.wav" });
+			expect(
+				await exporter.renderEditedAudioForNativeMux("retry", progress, ["mic.wav"]),
+			).toEqual({ editedAudioTempPath: "first.wav" });
+			expect(render).toHaveBeenCalledTimes(1);
+			expect(progress).toHaveBeenCalledWith(1);
+			expect(
+				await exporter.renderEditedAudioForNativeMux("changed", progress, ["system.wav"]),
+			).toEqual({ editedAudioTempPath: "second.wav" });
+			expect(discard).toHaveBeenCalledWith("first.wav");
+			expect(render).toHaveBeenCalledTimes(2);
+		} finally {
+			render.mockRestore();
+		}
+	});
+	it("renders a shortened single clip even when the clip starts at zero", () => {
+		const exporter = createExporter({
+			clipRegions: [{ id: "a", startMs: 0, endMs: 30000, sourceStartMs: 0, speed: 1 }],
+		});
+		expect(
+			exporter.getNativeStaticLayoutSkipReasons({ audioMode: "none" }, videoInfo, 60),
+		).toContain("explicit-clip-timeline");
+	});
+
 	it("uses configured zoom transition durations for native telemetry", () => {
 		const zoomRegions: ZoomRegion[] = [
 			{

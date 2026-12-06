@@ -50,6 +50,7 @@ type NativeStaticLayoutChunkMetric = {
 	backend:
 		| "cuda-overlay"
 		| "cuda-scale-cpu-pad"
+		| "source-video-copy"
 		| "cpu-static-composite"
 		| "cuda-static-composite"
 		| "nvidia-cuda-compositor"
@@ -266,6 +267,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
 		}>;
 	},
 	nativeStaticLayoutExport: (options: {
+		allowSourceVideoCopy?: boolean;
+		sourceCopyOnly?: boolean;
+		audioOverlay?: import("../src/lib/exporter/nativeAudioOverlay").NativeAudioOverlay;
 		sessionId?: string;
 		inputPath: string;
 		width: number;
@@ -1305,6 +1309,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	getRecordingsDirectory: () => {
 		return ipcRenderer.invoke("get-recordings-directory");
 	},
+	getExportWorkingDirectory: () => ipcRenderer.invoke("get-export-working-directory"),
+	chooseExportWorkingDirectory: () => ipcRenderer.invoke("choose-export-working-directory"),
+	resetExportWorkingDirectory: () => ipcRenderer.invoke("reset-export-working-directory"),
 	getExportDirectory: () => {
 		return ipcRenderer.invoke("get-export-directory") as Promise<{
 			success: boolean;
@@ -1318,6 +1325,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 			success: boolean;
 			path?: string;
 			availableBytes?: number;
+			workingFolderUnavailable?: boolean;
 			error?: string;
 		}>;
 	},

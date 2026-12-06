@@ -1,7 +1,7 @@
 import { useCallback, useRef } from "react";
 import { toast } from "@/components/ui/toast";
 import { useI18n, useScopedT } from "@/contexts/I18nContext";
-import { formatBytesForMessage } from "@/lib/diskSpace";
+import { estimateMp4DiskSpace, formatBytesForMessage } from "@/lib/diskSpace";
 import { checkCaptureDiskSpace } from "@/lib/diskSpaceGuard";
 import { getMp4ExportBitrate } from "@/lib/exporter/exportBitrate";
 import {
@@ -20,6 +20,7 @@ import { calculateMp4ExportDimensions, capMp4ShareDimensions } from "../exportDi
 import { resolveMp4ExportRouting } from "../mp4ExportRouting";
 import { resolveMp4ExportSettings } from "../mp4ExportSettings";
 import { createSmokeExportProgressSampler } from "../smokeExportProgress";
+import { getTimelineDurationMs } from "../types";
 import { buildExportRenderOptions } from "./buildExportRenderOptions";
 import { recordExportHistory } from "./exportHistory";
 import {
@@ -192,24 +193,42 @@ export function useExportRunner(input: ExportRunnerInput) {
 					}
 				}
 
-				// Rendering writes to Electron's temp directory even when the source recording
+				// Rendering writes to the working directory even when the source recording
 				// and final destination are on different volumes.
-				let diskSpace = await checkCaptureDiskSpace(undefined, "export-temp");
+				const tempSpace = await checkCaptureDiskSpace(undefined, "export-temp");
 				if (exportWasCancelled()) return;
 				const outputFile = smokeExportConfig.enabled ? smokeExportConfig.outputPath : null;
-				if (diskSpace.verdict !== "insufficient" && (outputFile || exportSaveDirectory)) {
-					diskSpace = await checkCaptureDiskSpace(
-						outputFile || exportSaveDirectory || undefined,
-						outputFile ? "output-file" : undefined,
-					);
-				}
+				const outputSpace =
+					tempSpace.verdict !== "insufficient" && (outputFile || exportSaveDirectory)
+						? await checkCaptureDiskSpace(
+								outputFile || exportSaveDirectory || undefined,
+								outputFile ? "output-file" : undefined,
+							)
+						: null;
 				if (exportWasCancelled()) return;
-				if (diskSpace.verdict === "insufficient" && diskSpace.availableBytes !== null) {
-					const message = t(
-						"export.notEnoughSpace",
-						"Only {{size}} free on this disk. Free some space and export again.",
-						{ size: formatBytesForMessage(diskSpace.availableBytes) },
-					);
+				const diskSpace = tempSpace.verdict === "insufficient" ? tempSpace : outputSpace;
+				const locationLabel = (temporary: boolean, path?: string) => {
+					const label = temporary
+						? t("export.tempFolder", "Temporary export folder")
+						: t("export.outputFolder", "Export destination");
+					return path ? `${label} (${path})` : label;
+				};
+				if (diskSpace?.verdict === "insufficient") {
+					const location = locationLabel(diskSpace === tempSpace, diskSpace.path);
+					const message = diskSpace.workingFolderUnavailable
+						? t(
+								"export.workingFolderUnavailable",
+								"{{location}} is unavailable. Reconnect the drive or choose a working folder in Settings > Files.",
+								{ location },
+							)
+						: t(
+								"export.notEnoughSpaceAt",
+								"{{location}} has only {{size}} free. Free some space and try again.",
+								{
+									location,
+									size: formatBytesForMessage(diskSpace.availableBytes ?? 0),
+								},
+							);
 					setExportError(message);
 					showExportErrorToast(message);
 					keepExportDialogOpen = options?.destination !== "share";
@@ -490,12 +509,52 @@ export function useExportRunner(input: ExportRunnerInput) {
 						encodingMode,
 						useModernNativeStaticLayout: useExperimentalNativeExport,
 					});
+					const allowSourceVideoCopy =
+						quality === "source" && options?.destination !== "share";
+					const durationSec =
+						getTimelineDurationMs(clipRegions ?? [], video.duration * 1000) / 1000;
+					const estimate = estimateMp4DiskSpace(
+						durationSec,
+						bitrate,
+						(audioRegions?.length ?? 0) > 0,
+					);
+					// A stream copy retains the input bitrate, which can be far below the encoding target.
+					if (estimate) {
+						for (const [temporary, space, estimatedBytes] of [
+							[true, tempSpace, estimate.tempBytes],
+							[false, outputSpace, estimate.outputBytes],
+						] as const) {
+							if (
+								space?.availableBytes != null &&
+								space.availableBytes < estimatedBytes
+							) {
+								const mayCopy = allowSourceVideoCopy && useExperimentalNativeExport;
+								toast.warning(
+									t(
+										mayCopy
+											? "export.estimatedSpaceIfEncoding"
+											: "export.estimatedSpaceWarning",
+										mayCopy
+											? "{{location}} has {{free}} free. If the video needs re-encoding, allow about {{estimated}}."
+											: "{{location}} has {{free}} free. Encoding this timeline may need {{estimated}}.",
+										{
+											location: locationLabel(temporary, space.path),
+											free: formatBytesForMessage(space.availableBytes),
+											estimated: formatBytesForMessage(estimatedBytes),
+										},
+									),
+								);
+								break;
+							}
+						}
+					}
 					const sourceAudioTrackSettingsForExport =
 						selectedClipId !== null
 							? audio.selectedClipSourceAudioTrackSettings
 							: audio.activeSourceAudioTrackSettings;
 
 					const exporterConfig = {
+						allowSourceVideoCopy,
 						videoUrl: videoPath,
 						width: exportWidth,
 						height: exportHeight,

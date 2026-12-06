@@ -33,6 +33,26 @@ export function evaluateDiskSpace(availableBytes: number | null | undefined): Di
 	return availableBytes < LOW_FREE_BYTES_WARNING ? "low" : "ok";
 }
 
+/** Estimate peak scratch use while the encoded video and muxed MP4 coexist. */
+export function estimateMp4DiskSpace(
+	durationSec: number,
+	videoBitrate: number,
+	editedAudio: boolean,
+) {
+	if (
+		!Number.isFinite(durationSec) ||
+		durationSec <= 0 ||
+		!Number.isFinite(videoBitrate) ||
+		videoBitrate <= 0
+	)
+		return null;
+
+	const videoBytes = Math.ceil((durationSec * videoBitrate) / 8);
+	const outputBytes = videoBytes + Math.ceil((durationSec * 192_000) / 8);
+	const wavBytes = editedAudio ? Math.ceil(durationSec * 48_000 * 2 * 2) : 0;
+	return { outputBytes, tempBytes: videoBytes + outputBytes + wavBytes };
+}
+
 /** Human-readable size for the message shown to the user. */
 export function formatBytesForMessage(bytes: number): string {
 	if (!Number.isFinite(bytes) || bytes <= 0) {

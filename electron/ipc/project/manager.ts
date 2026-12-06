@@ -16,6 +16,7 @@ import {
 	RECENT_PROJECTS_FILE,
 	RECORDINGS_SETTINGS_FILE,
 } from "../constants";
+import { isOwnedExportPath } from "../export/exportStream";
 import { getFfmpegBinaryPath } from "../ffmpeg/binary";
 import { probeNativeVideoMetadata } from "../ffmpeg/metadata";
 import {
@@ -86,7 +87,8 @@ export function isAllowedLocalReadPath(candidatePath: string) {
 	// dialog, app-produced exports).
 	const isAllowed = (candidate: string) =>
 		allowedPrefixes.some((prefix) => isPathInsideDirectory(candidate, prefix)) ||
-		approvedLocalReadPaths.has(candidate);
+		approvedLocalReadPaths.has(candidate) ||
+		isOwnedExportPath(candidate);
 
 	if (!canonicalCandidatePath || canonicalCandidatePath === normalizedCandidatePath) {
 		return isAllowed(normalizedCandidatePath);

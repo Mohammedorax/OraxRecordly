@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { app } from "electron";
 import { releaseExportActivity } from "../../exportPowerGuard";
 import { journalExportTemp, removeExportTempJournal } from "./exportTempJournal";
+import { getExportWorkingDirectory } from "./exportWorkingDirectory";
 
 type ExportStreamSession = {
 	streamId: string;
@@ -21,7 +21,10 @@ type ExportStreamSession = {
 type ExportStreamResult = { tempPath: string | null; bytesWritten: number };
 
 type ExportOwnership = { sessionDir?: string; rendererId?: number };
-type OwnedExport = ExportOwnership & { journal: Promise<string | undefined> };
+type OwnedExport = ExportOwnership & {
+	journal: Promise<string | undefined>;
+	ownsWorkspace: boolean;
+};
 
 const exportStreamSessions = new Map<string, ExportStreamSession>();
 
@@ -43,23 +46,29 @@ function normalizeOwnedPath(candidate: string): string {
 export async function registerOwnedExportPath(
 	candidate: string,
 	ownership: ExportOwnership = {},
+	existingJournal?: string,
 ): Promise<void> {
 	const tempPath = normalizeOwnedPath(candidate);
 	if (ownedExportPaths.has(tempPath)) return;
-	const journal = journalExportTemp(tempPath);
-	ownedExportPaths.set(tempPath, { ...ownership, journal });
+	const journal = existingJournal
+		? Promise.resolve(existingJournal)
+		: journalExportTemp(tempPath);
+	ownedExportPaths.set(tempPath, { ...ownership, journal, ownsWorkspace: !!existingJournal });
 	await journal;
 }
 
-async function removeEmptyExportDirectory(sessionDir?: string): Promise<void> {
-	if (!sessionDir) return;
+async function removeEmptyExportDirectory(sessionDir?: string): Promise<boolean> {
+	if (!sessionDir) return true;
 	try {
 		await fsp.rmdir(sessionDir);
+		return true;
 	} catch (error) {
 		const code = (error as NodeJS.ErrnoException).code;
-		if (code !== "ENOENT" && code !== "ENOTEMPTY" && code !== "EEXIST") {
+		if (code === "ENOENT") return true;
+		if (code !== "ENOTEMPTY" && code !== "EEXIST") {
 			console.warn("[export] Could not remove the empty export directory", error);
 		}
+		return false;
 	}
 }
 
@@ -67,10 +76,13 @@ export async function releaseOwnedExportPath(candidate: string): Promise<void> {
 	const tempPath = normalizeOwnedPath(candidate);
 	const ownership = ownedExportPaths.get(tempPath);
 	ownedExportPaths.delete(tempPath);
+	const removedDirectory = await removeEmptyExportDirectory(ownership?.sessionDir);
+	// An encoder or antivirus can briefly hold scratch files after a successful save.
+	// Keep their original recovery record until the workspace can actually be reclaimed.
+	if (ownership?.ownsWorkspace && !removedDirectory) return;
 	await removeExportTempJournal(await ownership?.journal).catch((error) => {
 		console.warn("[export] Could not remove a temporary export journal", error);
 	});
-	await removeEmptyExportDirectory(ownership?.sessionDir);
 }
 
 export async function replaceOwnedExportPath(previous: string, next: string): Promise<void> {
@@ -161,7 +173,9 @@ export async function openExportStream(
 	// Per-session 0700 directory defeats TOCTOU/symlink races on shared
 	// tempdirs (e.g. /tmp on Linux): only the current user can enter the dir,
 	// so an adversary cannot pre-plant a symlink at the file path.
-	const sessionDir = await fsp.mkdtemp(path.join(app.getPath("temp"), SESSION_DIR_PREFIX));
+	const sessionDir = await fsp.mkdtemp(
+		path.join(await getExportWorkingDirectory(), SESSION_DIR_PREFIX),
+	);
 	try {
 		await fsp.chmod(sessionDir, 0o700);
 	} catch {

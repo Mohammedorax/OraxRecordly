@@ -77,6 +77,7 @@ export type NativeStaticLayoutBackend =
 	| "cuda-overlay"
 	| "cuda-scale-cpu-pad"
 	| "cpu-scale-pad"
+	| "source-video-copy"
 	| "cpu-static-composite"
 	| "cuda-static-composite"
 	| "nvidia-cuda-compositor"

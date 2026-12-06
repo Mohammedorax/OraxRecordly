@@ -747,3 +747,46 @@ test("empty filtered libraries do not prompt for a first recording", async ({ pa
 	await expect(home.getByText("No matching projects", { exact: true })).toBeVisible();
 	await expect(first).toHaveCount(0);
 });
+
+test("temporary export folder handles selection, cancellation, an unavailable drive and reset", async ({
+	page,
+}) => {
+	await installDesktopBridge(page);
+	await installDesktopBridgeOverrides(page, () => {
+		window.electronAPI.getCurrentVideoPath = async () => ({ success: false });
+		localStorage.setItem("recordly.open-dashboard", String(Date.now()));
+		let attempts = 0;
+		const original = { path: "/system/temp", custom: false };
+		window.electronAPI.getExportWorkingDirectory = async () => original;
+		window.electronAPI.chooseExportWorkingDirectory = async () => {
+			attempts += 1;
+			if (attempts === 1) return null;
+			if (attempts === 3) throw new Error("Test drive unavailable");
+			return { path: "/external/export-work", custom: true };
+		};
+		window.electronAPI.resetExportWorkingDirectory = async () => original;
+	});
+	await page.goto("/?windowType=editor");
+	const home = page.getByRole("dialog", { name: "Projects dashboard" });
+	await home.getByRole("button", { name: "Settings", exact: true }).click();
+	await home.getByRole("row", { name: "Files", exact: true }).click();
+	const row = home
+		.locator("section")
+		.filter({ has: page.getByText("Temporary export folder", { exact: true }) })
+		.filter({ has: page.getByRole("button", { name: "Change folder", exact: true }) })
+		.last();
+	const choose = row.getByRole("button", { name: "Change folder", exact: true });
+	await expect(row.getByText("/system/temp", { exact: true })).toBeVisible();
+	await choose.click();
+	await expect(row.getByText("/system/temp", { exact: true })).toBeVisible();
+	await choose.click();
+	await expect(row.getByText("/external/export-work", { exact: true })).toBeVisible();
+	await choose.click();
+	await expect(
+		page.getByText("Error: Test drive unavailable", { exact: true }).first(),
+	).toBeVisible();
+	await expect(row.getByText("/external/export-work", { exact: true })).toBeVisible();
+	await row.getByRole("button", { name: "Use system default" }).click();
+	await expect(row.getByText("/system/temp", { exact: true })).toBeVisible();
+	await expect(row.getByRole("button", { name: "Use system default" })).toHaveCount(0);
+});

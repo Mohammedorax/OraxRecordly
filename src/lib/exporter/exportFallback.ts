@@ -1,5 +1,22 @@
 import type { ExportPipelineModel } from "./types";
 
+/** Both FFmpeg diagnostics and filesystem errors cross the export IPC boundary. */
+export function isExportDiskFullError(error: unknown): boolean {
+	const code = typeof error === "object" && error !== null && "code" in error ? error.code : null;
+	if (code === "ENOSPC" || code === "EDQUOT") return true;
+	const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+	return /\b(?:ENOSPC|EDQUOT)\b|no space left on device|disk quota exceeded|not enough space on the disk|disk is full/i.test(
+		message,
+	);
+}
+
+export const IMPORTED_AUDIO_EXPORT_ERROR = "Imported audio could not be exported.";
+
+export function isTerminalExportError(error: unknown) {
+	const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+	return isExportDiskFullError(error) || message.includes(IMPORTED_AUDIO_EXPORT_ERROR);
+}
+
 /**
  * Automatic downgrade of an MP4 export to the legacy pipeline.
  *
@@ -72,6 +89,7 @@ export function isRendererUnavailableExportError(message: string): boolean {
  * render-time crashes point at a driver or Pixi backend regression.
  */
 export function isRecoverableRendererExportError(message: string): boolean {
+	if (isTerminalExportError(message)) return false;
 	if (isRendererUnavailableExportError(message)) {
 		return true;
 	}

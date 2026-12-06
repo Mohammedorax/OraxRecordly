@@ -28,6 +28,7 @@ import {
 	type TimelineSlice,
 	type TrimLikeRegion,
 } from "./audioProcessorShared";
+import { IMPORTED_AUDIO_EXPORT_ERROR } from "./exportFallback";
 import type { VideoMuxer } from "./muxer";
 
 export class OfflineAudioProcessor extends AudioMediaProcessor {
@@ -131,17 +132,24 @@ export class OfflineAudioProcessor extends AudioMediaProcessor {
 
 		// Decode audio region overlay files
 		const regionEntries: Array<{ buffer: AudioBuffer; region: AudioRegion }> = [];
-		const regionBuffers = new Map<string, AudioBuffer | null>();
+		const regionBuffers = new Map<string, AudioBuffer>();
 		for (const region of audioRegions) {
 			if (this.cancelled) throw new Error("Export cancelled");
-			if (!regionBuffers.has(region.audioPath)) {
-				regionBuffers.set(
-					region.audioPath,
-					await this.decodeAudioFromUrl(region.audioPath),
-				);
+			if (region.volume <= 0 || region.endMs <= region.startMs) continue;
+			let buffer = regionBuffers.get(region.audioPath);
+			if (!buffer) {
+				const decoded = await this.decodeAudioFromUrl(region.audioPath);
+				if (this.cancelled) throw new Error("Export cancelled");
+				if (!decoded) {
+					const name = region.audioPath.split(/[\\/]/).pop() || region.id;
+					throw new Error(
+						`${IMPORTED_AUDIO_EXPORT_ERROR} Relink or replace "${name}" before exporting.`,
+					);
+				}
+				buffer = decoded;
+				regionBuffers.set(region.audioPath, buffer);
 			}
-			const buffer = regionBuffers.get(region.audioPath);
-			if (buffer) regionEntries.push({ buffer, region });
+			regionEntries.push({ buffer, region });
 		}
 
 		this.onProgress?.(0.2);

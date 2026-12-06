@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	estimateMp4DiskSpace,
 	evaluateDiskSpace,
 	formatBytesForMessage,
 	LOW_FREE_BYTES_WARNING,
@@ -29,5 +30,20 @@ describe("disk space preflight", () => {
 		expect(formatBytesForMessage(3.5 * 1024 * 1024 * 1024)).toBe("3.5 GB");
 		expect(formatBytesForMessage(640 * 1024 * 1024)).toBe("640 MB");
 		expect(formatBytesForMessage(0)).toBe("0 MB");
+	});
+});
+
+describe("MP4 disk estimates", () => {
+	it("accounts for intermediate video, final audio and the edited stereo PCM track", () => {
+		expect(estimateMp4DiskSpace(3600, 2_800_000, true)).toEqual({
+			outputBytes: 1_346_400_000,
+			tempBytes: 3_297_600_000,
+		});
+		expect(estimateMp4DiskSpace(3600, 2_800_000, false)?.tempBytes).toBe(2_606_400_000);
+	});
+
+	it("skips an unknown duration or encoding rate", () => {
+		expect(estimateMp4DiskSpace(Infinity, 4_000_000, false)).toBeNull();
+		expect(estimateMp4DiskSpace(10, 0, false)).toBeNull();
 	});
 });

@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { Readable, Writable } from "node:stream";
-import type { SaveDialogOptions, WebContents } from "electron";
+import type { OpenDialogOptions, SaveDialogOptions, WebContents } from "electron";
 import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from "electron";
 import { HIDDEN_WINDOW_OPTIONS } from "../../childProcess";
 import { acquireExportActivity, releaseExportActivity } from "../../exportPowerGuard";
@@ -21,6 +21,13 @@ import {
 	withOwnedExportPath,
 	writeToExportStream,
 } from "../export/exportStream";
+import {
+	ExportWorkingFolderUnavailable,
+	findExportWorkingRoot,
+	getExportWorkingDirectory,
+	getExportWorkingDirectorySettings,
+	setExportWorkingFolder,
+} from "../export/exportWorkingDirectory";
 import {
 	enqueueNativeVideoExportFrameWrite,
 	enqueueNativeVideoExportFrameWrites,
@@ -44,6 +51,7 @@ import {
 	sendNativeVideoExportWriteFrameResult,
 	settleNativeVideoExportWriteFrameRequest,
 } from "../export/native-video";
+import { resolveNativeAudioOverlay } from "../export/nativeAudioOverlay";
 import { getFfmpegBinaryPath } from "../ffmpeg/binary";
 import {
 	buildNativeH264StreamExportArgs,
@@ -239,6 +247,13 @@ async function sanitizeNativeStaticLayoutExportOptions(
 		}
 	}
 
+	if (options.audioOverlay !== undefined) {
+		sanitized.audioOverlay = await resolveNativeAudioOverlay(
+			options.audioOverlay,
+			options.durationSec,
+			resolveAllowedReadableFilePath,
+		);
+	}
 	const audioOptions = sanitized.audioOptions;
 	if (audioOptions?.audioSourcePath) {
 		sanitized.audioOptions = {
@@ -251,16 +266,6 @@ async function sanitizeNativeStaticLayoutExportOptions(
 	}
 
 	return sanitized;
-}
-
-function isTempPathSafe(tempPath: string): boolean {
-	const tempRoot = path.resolve(app.getPath("temp"));
-	const candidate = path.resolve(tempPath);
-	if (candidate === tempRoot) {
-		return false;
-	}
-	const withSep = tempRoot.endsWith(path.sep) ? tempRoot : tempRoot + path.sep;
-	return candidate.startsWith(withSep);
 }
 
 const watchedExportRenderers = new WeakSet<WebContents>();
@@ -278,9 +283,15 @@ async function registerRendererExportPath(
 	sender: WebContents,
 	rendererId: number,
 	tempPath: string,
+	workspaceJournal?: string,
 ): Promise<void> {
-	if (!isTempPathSafe(tempPath)) throw new Error("Output is outside the export temp directory");
-	await registerOwnedExportPath(tempPath, { rendererId });
+	if (!(await findExportWorkingRoot(tempPath)))
+		throw new Error("Output is outside the export temp directory");
+	await registerOwnedExportPath(
+		tempPath,
+		{ rendererId, sessionDir: workspaceJournal ? path.dirname(tempPath) : undefined },
+		workspaceJournal,
+	);
 	if (sender.isDestroyed()) {
 		await discardOwnedExportPath(tempPath);
 		throw new Error("Export window closed");
@@ -309,7 +320,7 @@ export function registerExportHandlers() {
 				const ffmpegPath = getFfmpegBinaryPath();
 				const inputMode = options.inputMode ?? "rawvideo";
 				const sessionId = `recordly-export-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-				const outputPath = path.join(app.getPath("temp"), `${sessionId}.mp4`);
+				const outputPath = path.join(await getExportWorkingDirectory(), `${sessionId}.mp4`);
 
 				let encoderName: string;
 				let ffmpegArgs: string[];
@@ -508,21 +519,28 @@ export function registerExportHandlers() {
 						event.sender.send("native-static-layout-export-progress", progress);
 					},
 				);
-				await registerRendererExportPath(event.sender, rendererId, result.outputPath);
+				await registerRendererExportPath(
+					event.sender,
+					rendererId,
+					result.outputPath,
+					result.workspaceJournal,
+				);
 				const primaryBackend = result.metrics.chunks[0]?.backend;
 				return {
 					success: true,
 					tempPath: result.outputPath,
 					encoderName:
-						primaryBackend === "cpu-static-composite"
-							? "static-layout-libx264"
-							: primaryBackend === "nvidia-cuda-compositor"
-								? "nvidia-cuda-compositor"
-								: primaryBackend === "windows-d3d11-compositor"
-									? "windows-d3d11-compositor"
-									: result.metrics.chunkCount > 1
-										? "chunked-h264-nvenc"
-										: "static-layout-h264-nvenc",
+						primaryBackend === "source-video-copy"
+							? "source-video-copy"
+							: primaryBackend === "cpu-static-composite"
+								? "static-layout-libx264"
+								: primaryBackend === "nvidia-cuda-compositor"
+									? "nvidia-cuda-compositor"
+									: primaryBackend === "windows-d3d11-compositor"
+										? "windows-d3d11-compositor"
+										: result.metrics.chunkCount > 1
+											? "chunked-h264-nvenc"
+											: "static-layout-h264-nvenc",
 					metrics: result.metrics,
 				};
 			} catch (error) {
@@ -1034,6 +1052,19 @@ export function registerExportHandlers() {
 		},
 	);
 
+	ipcMain.handle("get-export-working-directory", () => getExportWorkingDirectorySettings());
+	ipcMain.handle("reset-export-working-directory", () => setExportWorkingFolder(null));
+	ipcMain.handle("choose-export-working-directory", async (event) => {
+		const owner = BrowserWindow.fromWebContents(event.sender);
+		const options = {
+			properties: ["openDirectory", "createDirectory"],
+		} satisfies OpenDialogOptions;
+		const selection = owner
+			? await dialog.showOpenDialog(owner, options)
+			: await dialog.showOpenDialog(options);
+		if (selection.canceled || !selection.filePaths[0]) return null;
+		return setExportWorkingFolder(selection.filePaths[0]);
+	});
 	ipcMain.handle("get-export-directory", async () => {
 		try {
 			const exportDir = await ensureExportDirectory(await getRecordingsDir());
@@ -1055,7 +1086,7 @@ export function registerExportHandlers() {
 			try {
 				let directory: string;
 				if (targetKind === "export-temp") {
-					directory = app.getPath("temp");
+					directory = await getExportWorkingDirectory();
 				} else if (typeof targetPath === "string" && targetPath.length > 0) {
 					directory =
 						targetKind === "output-file" ? path.dirname(targetPath) : targetPath;
@@ -1069,6 +1100,14 @@ export function registerExportHandlers() {
 					availableBytes: stats.bavail * stats.bsize,
 				};
 			} catch (error) {
+				if (error instanceof ExportWorkingFolderUnavailable) {
+					return {
+						success: false,
+						workingFolderUnavailable: true,
+						path: error.directory,
+						error: error.message,
+					};
+				}
 				// An unsupported or unreadable volume must not stop the user: the write
 				// itself still reports a real failure.
 				return { success: false, error: String(error) };
@@ -1179,7 +1218,7 @@ export function registerExportHandlers() {
 				return { success: false, error: "Invalid finalize-exported-video payload" };
 			}
 
-			if (!isTempPathSafe(tempPath) || !isOwnedExportPath(tempPath)) {
+			if (!(await findExportWorkingRoot(tempPath)) || !isOwnedExportPath(tempPath)) {
 				return {
 					success: false,
 					error: "Temp path is not an app-managed export temp",
@@ -1293,7 +1332,7 @@ export function registerExportHandlers() {
 		if (typeof tempPath !== "string" || tempPath.length === 0) {
 			return { success: false, error: "Invalid temp path" };
 		}
-		if (!isTempPathSafe(tempPath) || !isOwnedExportPath(tempPath)) {
+		if (!(await findExportWorkingRoot(tempPath)) || !isOwnedExportPath(tempPath)) {
 			return {
 				success: false,
 				error: "Temp path is not an app-managed export temp",

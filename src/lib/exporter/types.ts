@@ -1,4 +1,5 @@
 export interface ExportConfig {
+	allowSourceVideoCopy?: boolean;
 	width: number;
 	height: number;
 	frameRate: number;
