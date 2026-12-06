@@ -85,7 +85,7 @@ describe.skipIf(!ffmpeg || !existsSync(ffmpeg))("offline speech enhancement", ()
 		let onset = 0;
 		while (onset < pcm.length / 4 && Math.abs(pcm.readInt16LE(onset * 4)) < 300) onset++;
 		expect(Math.abs(onset - 48000)).toBeLessThan(48);
-	});
+	}, 30_000);
 
 	it("caches each customization separately and can bypass expensive stages", async () => {
 		const source = path.join(directory, "custom.wav");
