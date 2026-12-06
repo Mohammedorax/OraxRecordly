@@ -96,6 +96,11 @@ async function decodeFrame(video: HTMLVideoElement): Promise<ImageBitmap> {
 	);
 }
 
+/** Preserve the sample positions while the preview owns the decoder. */
+export function readCachedFilmstrip(path: string, times: number[]): (ImageBitmap | undefined)[] {
+	return times.map((time) => readCachedFrame(frameCacheKey(path, time)));
+}
+
 export function extractFilmstrip(
 	path: string,
 	times: number[],

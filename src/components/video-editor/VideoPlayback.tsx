@@ -136,7 +136,10 @@ import {
 	shouldComposePreviewFrame,
 	syncPreviewBlurPasses,
 } from "./videoPlayback/sceneMotion";
-import { SoftwarePreviewTexture, usesSoftwareWebGL } from "./videoPlayback/softwarePreviewTexture";
+import {
+	SoftwarePreviewTexture,
+	usesSoftwarePreviewRenderer,
+} from "./videoPlayback/softwarePreviewTexture";
 import { usePreviewVideoReady } from "./videoPlayback/usePreviewVideoReady";
 import {
 	applyZoomTransform,
@@ -2001,7 +2004,10 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 
 			const source = previewVideoSourceRef.current.getSource();
 			const videoTexture = new Texture({ source });
-			if ("gl" in app.renderer && usesSoftwareWebGL(app.renderer)) {
+			if (
+				("gl" in app.renderer || "gpu" in app.renderer) &&
+				usesSoftwarePreviewRenderer(app.renderer)
+			) {
 				softwareTextureRef.current = new SoftwarePreviewTexture(video, videoTexture);
 			}
 

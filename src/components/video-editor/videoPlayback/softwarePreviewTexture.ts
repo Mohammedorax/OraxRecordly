@@ -1,17 +1,41 @@
 import { CanvasSource, Rectangle, type Sprite, Texture, type VideoSource } from "pixi.js";
 
-export function usesSoftwareWebGL(renderer: { gl?: WebGLRenderingContext }): boolean {
-	const gl = renderer.gl;
-	if (!gl) return false;
+type AdapterInfo = Partial<
+	Pick<GPUAdapterInfo, "vendor" | "architecture" | "description" | "device" | "isFallbackAdapter">
+>;
+type PreviewRenderer = {
+	gl?: WebGLRenderingContext;
+	gpu?: {
+		adapter?: { info?: AdapterInfo; isFallbackAdapter?: boolean };
+		device?: { adapterInfo?: AdapterInfo };
+	};
+};
+
+const softwareRendererName =
+	/swiftshader|llvmpipe|lavapipe|softpipe|software rasterizer|microsoft basic render/i;
+
+/** Inspect the renderer Pixi actually initialized. Asking for a second adapter may select another GPU. */
+export function usesSoftwarePreviewRenderer(renderer: PreviewRenderer): boolean {
 	try {
+		if (renderer.gpu) {
+			const { adapter, device } = renderer.gpu;
+			if (adapter?.isFallbackAdapter === true) return true;
+			return [adapter?.info, device?.adapterInfo].some(
+				(info) =>
+					info &&
+					(info.isFallbackAdapter === true ||
+						softwareRendererName.test(
+							[info.vendor, info.architecture, info.description, info.device].join(
+								" ",
+							),
+						)),
+			);
+		}
+		const gl = renderer.gl;
+		if (!gl) return false;
 		const debug = gl.getExtension("WEBGL_debug_renderer_info");
 		const name = gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
-		return (
-			typeof name === "string" &&
-			/swiftshader|llvmpipe|lavapipe|softpipe|software rasterizer|microsoft basic render/i.test(
-				name,
-			)
-		);
+		return typeof name === "string" && softwareRendererName.test(name);
 	} catch {
 		return false;
 	}

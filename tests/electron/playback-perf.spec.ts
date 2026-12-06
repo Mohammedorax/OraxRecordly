@@ -209,40 +209,10 @@ test("preview playback keeps frame pacing on a 4K source", async () => {
 				.sort((a, b) => b.hits - a.hits)
 				.slice(0, 10);
 			console.log("PLAYBACK_CPU", JSON.stringify(hottest));
-			const shadowProbe = await page.evaluate(async () => {
-				const layer = Array.from(document.querySelectorAll("canvas"))
-					.map((c) => c.parentElement)
-					.find((el) => el && getComputedStyle(el).filter.includes("drop-shadow"));
-				const video = document.querySelector("video");
-				if (!layer || !video) return null;
-				const original = layer.style.filter;
-				async function measure() {
-					if (!video) return 0;
-					video.currentTime = 1;
-					await video.play();
-					const start = performance.now();
-					let frames = 0;
-					await new Promise<void>((resolve) => {
-						function tick() {
-							frames++;
-							if (performance.now() - start >= 2000) resolve();
-							else requestAnimationFrame(tick);
-						}
-						requestAnimationFrame(tick);
-					});
-					return (frames * 1000) / (performance.now() - start);
-				}
-				try {
-					const originalFps = await measure();
-					layer.style.filter = "none";
-					return { originalFps, noShadowFps: await measure(), filter: original };
-				} finally {
-					layer.style.filter = original;
-				}
-			});
-			console.log("PLAYBACK_SHADOW_PROBE", JSON.stringify(shadowProbe));
+			const profilePath = test.info().outputPath("playback.cpuprofile");
+			await fs.writeFile(profilePath, JSON.stringify(profile));
 			await test.info().attach("playback.cpuprofile", {
-				body: JSON.stringify(profile),
+				path: profilePath,
 				contentType: "application/json",
 			});
 		}

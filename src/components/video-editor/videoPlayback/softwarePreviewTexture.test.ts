@@ -1,6 +1,6 @@
 import { DOMAdapter, Sprite, Texture, VideoSource } from "pixi.js";
 import { afterEach, expect, it, vi } from "vitest";
-import { SoftwarePreviewTexture, usesSoftwareWebGL } from "./softwarePreviewTexture";
+import { SoftwarePreviewTexture, usesSoftwarePreviewRenderer } from "./softwarePreviewTexture";
 
 const adapter = DOMAdapter.get();
 afterEach(() => DOMAdapter.set(adapter));
@@ -82,9 +82,46 @@ it("only uses the software path for a recognized GL adapter", () => {
 		({ gl: { getParameter: () => name, getExtension: () => null } }) as unknown as {
 			gl: WebGLRenderingContext;
 		};
-	expect(usesSoftwareWebGL(renderer("ANGLE (Google, Vulkan SwiftShader Device)"))).toBe(true);
-	expect(usesSoftwareWebGL(renderer("llvmpipe (LLVM)"))).toBe(true);
-	expect(usesSoftwareWebGL(renderer("AMD Radeon"))).toBe(false);
-	expect(usesSoftwareWebGL(renderer(""))).toBe(false);
-	expect(usesSoftwareWebGL({})).toBe(false);
+	expect(usesSoftwarePreviewRenderer(renderer("ANGLE (Google, Vulkan SwiftShader Device)"))).toBe(
+		true,
+	);
+	expect(usesSoftwarePreviewRenderer(renderer("llvmpipe (LLVM)"))).toBe(true);
+	expect(usesSoftwarePreviewRenderer(renderer("AMD Radeon"))).toBe(false);
+	expect(usesSoftwarePreviewRenderer(renderer(""))).toBe(false);
+	expect(usesSoftwarePreviewRenderer({})).toBe(false);
+});
+
+it("checks the selected WebGPU adapter and device without guessing from a hardware vendor", () => {
+	expect(
+		usesSoftwarePreviewRenderer({ gpu: { adapter: { info: { isFallbackAdapter: true } } } }),
+	).toBe(true);
+	expect(usesSoftwarePreviewRenderer({ gpu: { adapter: { isFallbackAdapter: true } } })).toBe(
+		true,
+	);
+	expect(
+		usesSoftwarePreviewRenderer({
+			gpu: { adapter: { info: { architecture: "swiftshader" } } },
+		}),
+	).toBe(true);
+	expect(
+		usesSoftwarePreviewRenderer({
+			gpu: {
+				adapter: { info: {} },
+				device: { adapterInfo: { description: "llvmpipe (LLVM)" } },
+			},
+		}),
+	).toBe(true);
+	expect(
+		usesSoftwarePreviewRenderer({
+			gpu: {
+				adapter: { info: { vendor: "google", architecture: "", isFallbackAdapter: false } },
+			},
+		}),
+	).toBe(false);
+	expect(
+		usesSoftwarePreviewRenderer({
+			gpu: { adapter: { info: { vendor: "intel", description: "UHD Graphics" } } },
+		}),
+	).toBe(false);
+	expect(usesSoftwarePreviewRenderer({ gpu: {} })).toBe(false);
 });

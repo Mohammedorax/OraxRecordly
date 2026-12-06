@@ -20,6 +20,7 @@ import type { useAppearanceState } from "../state/useAppearanceState";
 import type { useEditorUiState } from "../state/useEditorUiState";
 import type { useProjectState } from "../state/useProjectState";
 import type { useTimelineState } from "../state/useTimelineState";
+import { FilmstripPlaybackContext } from "../timeline/components/filmstrip/filmstripPlayback";
 import type { EditorEffectSection } from "../types";
 import { CropEditorDialog } from "./CropEditorDialog";
 import { EditorDialogs } from "./EditorDialogs";
@@ -341,28 +342,30 @@ export function EditorShell(props: Props) {
 						setError={handlePreviewError}
 					/>
 				</div>
-				<EditorTimelinePanel
-					panelRef={timelinePanelRef}
-					timelineRef={ui.timelineRef}
-					timeline={timeline}
-					projection={projection}
-					playback={playback}
-					audio={audio}
-					zoomCommands={zoomCommands}
-					clipCommands={clipCommands}
-					audioCommands={audioCommands}
-					captionCommands={captionCommands}
-					annotationCommands={annotationCommands}
-					videoPath={project.videoPath}
-					videoSourcePath={project.videoSourcePath}
-					cursorTelemetrySourcePath={timeline.cursorTelemetrySourcePath}
-					normalizedCursorTelemetry={cursor.normalizedCursorTelemetry}
-					autoSuggestZoomsTrigger={ui.autoSuggestZoomsTrigger}
-					handleAutoSuggestZoomsConsumed={handleAutoSuggestZoomsConsumed}
-					disableSuggestedZooms={!appearance.autoApplyFreshRecordingAutoZooms}
-					currentTime={ui.currentTime}
-					handleSelectAnnotation={handleSelectAnnotation}
-				/>
+				<FilmstripPlaybackContext.Provider value={ui.isPlaying}>
+					<EditorTimelinePanel
+						panelRef={timelinePanelRef}
+						timelineRef={ui.timelineRef}
+						timeline={timeline}
+						projection={projection}
+						playback={playback}
+						audio={audio}
+						zoomCommands={zoomCommands}
+						clipCommands={clipCommands}
+						audioCommands={audioCommands}
+						captionCommands={captionCommands}
+						annotationCommands={annotationCommands}
+						videoPath={project.videoPath}
+						videoSourcePath={project.videoSourcePath}
+						cursorTelemetrySourcePath={timeline.cursorTelemetrySourcePath}
+						normalizedCursorTelemetry={cursor.normalizedCursorTelemetry}
+						autoSuggestZoomsTrigger={ui.autoSuggestZoomsTrigger}
+						handleAutoSuggestZoomsConsumed={handleAutoSuggestZoomsConsumed}
+						disableSuggestedZooms={!appearance.autoApplyFreshRecordingAutoZooms}
+						currentTime={ui.currentTime}
+						handleSelectAnnotation={handleSelectAnnotation}
+					/>
+				</FilmstripPlaybackContext.Provider>
 			</div>
 			{library.importing && (
 				<div
