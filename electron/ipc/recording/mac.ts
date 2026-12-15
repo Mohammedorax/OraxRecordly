@@ -9,6 +9,7 @@ import {
 	lastNativeCaptureDiagnostics,
 	nativeCaptureMicrophonePath,
 	nativeCaptureOutputBuffer,
+	nativeCaptureProcess,
 	nativeCaptureStopRequested,
 	nativeCaptureSystemAudioPath,
 	nativeCaptureTargetPath,
@@ -17,6 +18,7 @@ import {
 	setCurrentProjectPath,
 	setCurrentVideoPath,
 	setNativeCaptureMicrophonePath,
+	setNativeCapturePaused,
 	setNativeCaptureProcess,
 	setNativeCaptureStopRequested,
 	setNativeCaptureSystemAudioPath,
@@ -191,6 +193,9 @@ export async function muxNativeMacRecordingWithAudio(
 
 export function attachNativeCaptureLifecycle(process: ChildProcessWithoutNullStreams) {
 	process.once("close", () => {
+		// Stdio can finish closing after a failed start has already been retried.
+		// Only the current helper owns the recording and its recovery paths.
+		if (nativeCaptureProcess !== process) return;
 		const wasActive = nativeScreenRecordingActive;
 		setNativeCaptureProcess(null);
 
@@ -199,6 +204,7 @@ export function attachNativeCaptureLifecycle(process: ChildProcessWithoutNullStr
 		}
 
 		setNativeScreenRecordingActive(false);
+		setNativeCapturePaused(false);
 		console.log("[mac-finalize] Optimization active: skipping safety-net muxing.");
 		setNativeCaptureTargetPath(null);
 		setNativeCaptureStopRequested(false);

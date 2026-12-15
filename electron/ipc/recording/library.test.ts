@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({ root: "", approved: new Set<string>() }));
 vi.mock("electron", () => ({
-	app: { getPath: () => state.root },
+	app: { getPath: () => state.root, getAppPath: () => process.cwd(), isPackaged: false },
 	shell: {
 		trashItem: vi.fn(async (file: string) => {
 			await fs.mkdir(path.join(state.root, ".test-trash"), { recursive: true });
@@ -39,13 +39,6 @@ vi.mock("../project/manager", () => ({
 	resolveApprovedLocalMediaPath: async (file: string) => (state.approved.has(file) ? file : null),
 	isPathInsideDirectory: (file: string, root: string) => file.startsWith(`${root}${path.sep}`),
 }));
-vi.mock("../ffmpeg/binary", async () => {
-	const require = createRequire(import.meta.url);
-	return {
-		getFfmpegBinaryPath: () => require("ffmpeg-static"),
-		getFfprobeBinaryPath: () => require("ffprobe-static").path,
-	};
-});
 
 import { getCompanionAudioFallbackInfo } from "./diagnostics";
 import { discardRecordingImport, importRecording } from "./importRecording";
@@ -77,6 +70,111 @@ it("lists footage from the root and the cache folder but never a finished export
 	const listed = (await listRecordings()).map((entry) => entry.path).sort();
 
 	expect(listed).toEqual([cachedRecording, rootRecording].sort());
+});
+
+it("removes only the selected cache recording and its exact sidecars", async () => {
+	const cache = path.join(state.root, "Cache");
+	await fs.mkdir(cache);
+	const root = path.join(state.root, "demo.mp4");
+	const cached = path.join(cache, "demo.mp4");
+	const adjacent = path.join(cache, "demo.other.mic.wav");
+	const mic = path.join(cache, "demo.mic.wav");
+	for (const file of [root, cached, adjacent, mic]) await fs.writeFile(file, file);
+	await setRecordingsRemoved([cached], true);
+	await expect(fs.readFile(root, "utf8")).resolves.toBe(root);
+	await expect(fs.readFile(adjacent, "utf8")).resolves.toBe(adjacent);
+	for (const file of [cached, mic])
+		await expect(fs.access(file)).rejects.toMatchObject({ code: "ENOENT" });
+	await setRecordingsRemoved([cached], false);
+	for (const file of [cached, mic]) await expect(fs.readFile(file, "utf8")).resolves.toBe(file);
+});
+
+it("restores same-name footage and companions to both original directories", async () => {
+	const cache = path.join(state.root, "Cache");
+	await fs.mkdir(cache);
+	const videos = [state.root, cache].map((dir) => path.join(dir, "take.webm"));
+	const files = videos.flatMap((video) => [
+		video,
+		`${video}.cursor.json`,
+		video.replace(".webm", ".mic.webm.json"),
+	]);
+	for (const file of files) await fs.writeFile(file, file);
+	await setRecordingsRemoved(videos, true);
+	await expect(listRecordings(true)).resolves.toEqual([]);
+	await setRecordingsRemoved(videos.reverse(), false);
+	for (const file of files) await expect(fs.readFile(file, "utf8")).resolves.toBe(file);
+});
+
+it("rolls back a partially staged multi-directory removal", async () => {
+	const cache = path.join(state.root, "Cache");
+	await fs.mkdir(cache);
+	const files = [state.root, cache].map((dir) => path.join(dir, "take.mp4"));
+	for (const file of files) await fs.writeFile(file, file);
+	const rename = fs.rename.bind(fs);
+	const spy = vi.spyOn(fs, "rename").mockImplementation(async (file, destination) => {
+		if (file === files[1]) throw new Error("locked");
+		await rename(file, destination);
+	});
+	try {
+		await expect(setRecordingsRemoved(files, true)).rejects.toThrow("locked");
+	} finally {
+		spy.mockRestore();
+	}
+	for (const file of files) await expect(fs.readFile(file, "utf8")).resolves.toBe(file);
+	expect((await fs.readdir(state.root)).sort()).toEqual(["Cache", "take.mp4"]);
+});
+
+it("recovers an interrupted removal on refresh without replacing a newer recording", async () => {
+	const staged = await fs.mkdtemp(path.join(state.root, ".recordly-removing-"));
+	await fs.mkdir(path.join(staged, "Cache"));
+	await fs.mkdir(path.join(state.root, "Cache"));
+	await fs.writeFile(path.join(staged, "Cache", "take.mp4"), "cache");
+	await fs.writeFile(path.join(staged, "take.mp4"), "old");
+	await fs.writeFile(path.join(staged, "take.mic.wav"), "original audio");
+	await fs.writeFile(path.join(state.root, "take.mp4"), "new");
+	const restored = await listRecordings();
+	expect(restored).toHaveLength(2);
+	await expect(fs.readFile(path.join(state.root, "Cache", "take.mp4"), "utf8")).resolves.toBe(
+		"cache",
+	);
+	await expect(fs.readFile(path.join(state.root, "take.mp4"), "utf8")).resolves.toBe("new");
+	await expect(fs.readFile(path.join(staged, "take.mp4"), "utf8")).resolves.toBe("old");
+	await expect(fs.readFile(path.join(staged, "take.mic.wav"), "utf8")).resolves.toBe(
+		"original audio",
+	);
+	await expect(fs.access(path.join(state.root, "take.mic.wav"))).rejects.toMatchObject({
+		code: "ENOENT",
+	});
+});
+
+it("rejects a linked Cache folder for listing and removal", async () => {
+	const unrelated = path.join(state.root, "other");
+	const cache = path.join(state.root, "Cache");
+	await fs.mkdir(unrelated);
+	await fs.writeFile(path.join(unrelated, "take.mp4"), "untouched");
+	await fs.symlink(unrelated, cache, process.platform === "win32" ? "junction" : "dir");
+	await expect(listRecordings()).resolves.toEqual([]);
+	await expect(setRecordingsRemoved([path.join(cache, "take.mp4")], true)).rejects.toThrow(
+		"unavailable",
+	);
+	await expect(fs.readFile(path.join(unrelated, "take.mp4"), "utf8")).resolves.toBe("untouched");
+});
+
+it("still lists remaining recordings when a file disappears mid-refresh", async () => {
+	const missing = path.join(state.root, "first.mp4");
+	const kept = path.join(state.root, "second.mp4");
+	await fs.writeFile(missing, "first");
+	await fs.writeFile(kept, "second");
+	const lstat = fs.lstat.bind(fs);
+	const spy = vi.spyOn(fs, "lstat").mockImplementation(async (file) => {
+		if (file === missing) await fs.unlink(missing);
+		return lstat(file);
+	});
+	try {
+		expect((await listRecordings()).map((entry) => entry.path)).toEqual([kept]);
+	} finally {
+		spy.mockRestore();
+	}
 });
 
 it("lists recordings, moves recordings and their companions to Trash with reversible removals, and excludes companion media and symlinks", async () => {

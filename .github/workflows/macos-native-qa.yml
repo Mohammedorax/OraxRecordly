@@ -28,12 +28,18 @@ jobs:
           test "$(node -p process.arch)" = arm64
           swiftc --version
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Run recorder lifecycle and POSIX permission tests without skips
+      - name: Stage media tools for recording tests
+        run: |
+          node scripts/install-ffmpeg-static.mjs
+          node scripts/mac-ffprobe/prepare.mjs
+      - name: Verify recorder recovery, project integrity and POSIX permissions without skips
         run: |
           set -euo pipefail
           node_modules/.bin/vitest run --pool=forks --maxWorkers=1 \
             electron/native/ScreenCaptureKitRecorder.lifecycle.test.ts \
-            electron/ipc/project/atomicSave.test.ts electron/ipc/ffmpeg/binary.test.ts \
+            electron/ipc/project/ electron/ipc/ffmpeg/binary.test.ts \
+            electron/ipc/recording/browserCapture.test.ts electron/ipc/recording/mac.test.ts \
+            electron/ipc/recording/library.test.ts \
             --reporter=verbose --reporter=json --outputFile.json=results.json
           node <<'JS'
           const assert = require("node:assert/strict");
@@ -43,6 +49,9 @@ jobs:
           assert(tests.every(t => t.status === "passed"));
           assert.equal(tests.filter(t => t.fullName.includes("recorder process lifecycle")).length, 6);
           assert.equal(tests.filter(t => t.fullName.includes("process umask")).length, 1);
+          for (const file of ["browserCapture", "library", "mac", "manager", "renameLibraryProject"]) {
+            assert(report.testResults.some(s => s.name.endsWith("/" + file + ".test.ts") && s.assertionResults.length));
+          }
           console.log("All seven platform-specific tests passed");
           JS
       - name: Build the production recorder and verify native FFprobe on video
@@ -72,7 +81,6 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: |
           set -euo pipefail
-          node scripts/install-ffmpeg-static.mjs
           npm run build:whisper-runtime
           npm run build:app
           npm run smoke:electron-main-cjs

@@ -82,6 +82,17 @@ async function syncExistingFile(filePath: string): Promise<void> {
 	}
 }
 
+/** Retain the recovery generation before an editor rename removes its source. */
+export async function preserveRenamedProjectBackup(source: string, target: string): Promise<void> {
+	// A pre-existing target has already had its previous generation rotated on save.
+	if (await hasProjectBackup(target)) return;
+	const backup = getProjectBackupPath(target);
+	const previous = (await hasProjectBackup(source)) ? getProjectBackupPath(source) : source;
+	await fs.copyFile(previous, backup, fsConstants.COPYFILE_EXCL);
+	await syncExistingFile(backup);
+	await syncParentDirectory(path.dirname(target));
+}
+
 async function syncParentDirectory(parentDir: string): Promise<void> {
 	if (process.platform === "win32") {
 		return;
@@ -147,21 +158,24 @@ export async function writeProjectFileAtomically(
 	contents: string,
 	beforeCommit?: () => Promise<void>,
 ): Promise<void> {
-	const queueKey = getQueueKey(projectPath);
-	const previousWrite = pendingWrites.get(queueKey) ?? Promise.resolve();
-	const currentWrite = previousWrite
-		.catch(() => undefined)
-		.then(async () => {
-			await beforeCommit?.();
-			await commitProjectFile(projectPath, contents);
-		});
-	pendingWrites.set(queueKey, currentWrite);
+	return queueProjectOperation([projectPath], async () => {
+		await beforeCommit?.();
+		await commitProjectFile(projectPath, contents);
+	});
+}
 
+// Reserve every affected path before yielding. This also serializes A→B and B→A
+// renames without taking nested locks in opposite orders.
+export async function queueProjectOperation(paths: string[], operation: () => Promise<void>) {
+	const keys = new Set(paths.map(getQueueKey));
+	const previous = Array.from(keys, (key) => pendingWrites.get(key));
+	const currentWrite = Promise.allSettled(previous).then(operation);
+	for (const key of keys) pendingWrites.set(key, currentWrite);
 	try {
 		await currentWrite;
 	} finally {
-		if (pendingWrites.get(queueKey) === currentWrite) {
-			pendingWrites.delete(queueKey);
+		for (const key of keys) {
+			if (pendingWrites.get(key) === currentWrite) pendingWrites.delete(key);
 		}
 	}
 }
