@@ -1,0 +1,48 @@
+name: Verify installer data continuity
+on:
+  workflow_call:
+    inputs:
+      run_id:
+        required: true
+        type: string
+  push:
+    branches: ['codex/recordly-1.17']
+    paths:
+      - scripts/verify-windows-upgrade.ps1
+      - .github/workflows/windows-upgrade.yml
+permissions:
+  actions: read
+  contents: read
+jobs:
+  upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Find matching Windows artifact
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN: ${{ inputs.run_id }}
+        run: |
+          $id = $env:BUILD_RUN
+          if (!$id) {
+            # Reuse only when no app or package inputs have changed.
+            $source = git log -1 --format=%H -- . ':(exclude)scripts/verify-windows-upgrade.ps1' ':(exclude).github/workflows/windows-upgrade.yml' ':(exclude).github/workflows/candidate.yml'
+            if (!$source) { throw 'Missing candidate source' }
+            $runs = gh run list --branch $env:GITHUB_REF_NAME --commit $source --json databaseId,workflowName | ConvertFrom-Json
+            $id = ($runs | Where-Object workflowName -eq 'Validate complete desktop release' | Select-Object -First 1).databaseId
+            if (!$id) { throw 'No candidate run for this revision' }
+          }
+          for ($i=0; $i -lt 50; $i++) {
+            $items = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$id/artifacts" | ConvertFrom-Json
+            if ($items.artifacts.name -contains 'candidate-windows') { break }
+            Start-Sleep -Seconds 20
+          }
+          gh run download $id -n candidate-windows -D packages
+      - name: Verify 1.15.0 upgrade and rollback
+        shell: pwsh
+        run: ./scripts/verify-windows-upgrade.ps1
