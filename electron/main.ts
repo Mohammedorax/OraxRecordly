@@ -36,7 +36,11 @@ import { readScreenshotPreferences } from "./ipc/settings/screenshotPreferencesS
 import { getRecordingsDir } from "./ipc/utils";
 import { ensureMediaServer } from "./mediaServer";
 import { hardenWebContentsNavigation, shouldHardenWebContentsType } from "./navigationPolicy";
-import { shouldGrantDisplayCapture, shouldGrantMediaPermission } from "./permissionPolicy";
+import {
+	resolveCaptureSource,
+	shouldGrantDisplayCapture,
+	shouldGrantMediaPermission,
+} from "./permissionPolicy";
 import { decideRendererCrashRecovery, type RendererCrashRecord } from "./rendererCrashRecovery";
 import { ensurePackagedRendererServer, getPackagedRendererBaseUrl } from "./rendererServer";
 import {
@@ -1571,9 +1575,7 @@ app.whenReady().then(async () => {
 				return;
 			}
 			const sources = await desktopCapturer.getSources({ types: ["screen", "window"] });
-			const source = sourceId
-				? (sources.find((s) => s.id === sourceId) ?? sources[0])
-				: sources[0];
+			const source = resolveCaptureSource(sources, sourceId, getSelectedSourceId());
 			if (source) {
 				callback({
 					video: { id: source.id, name: source.name },

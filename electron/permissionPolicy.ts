@@ -154,3 +154,12 @@ export function shouldGrantDisplayCapture(
 		isSecurityOriginForDocument(request.securityOrigin, request.currentDocumentUrl)
 	);
 }
+/** A vanished window must never turn a request into a full desktop capture. */
+export function resolveCaptureSource<T extends { id: string }>(
+	sources: readonly T[],
+	requested: string | null,
+	current: string | null,
+) {
+	if (current !== requested) return undefined;
+	return requested === null ? sources[0] : sources.find((item) => item.id === requested);
+}

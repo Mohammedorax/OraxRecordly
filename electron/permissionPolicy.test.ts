@@ -2,9 +2,23 @@ import { describe, expect, it } from "vitest";
 
 import {
 	isTrustedCaptureDocumentUrl,
+	resolveCaptureSource,
 	shouldGrantDisplayCapture,
 	shouldGrantMediaPermission,
 } from "./permissionPolicy";
+
+describe("display selection while enumerating sources", () => {
+	const sources = [{ id: "screen:0:0" }, { id: "window:7:0" }];
+	it("rejects a vanished window or changed selection without substituting the desktop", () => {
+		expect(resolveCaptureSource(sources, "window:8:0", "window:8:0")).toBeUndefined();
+		expect(resolveCaptureSource(sources, "window:7:0", null)).toBeUndefined();
+		expect(resolveCaptureSource(sources, null, "window:7:0")).toBeUndefined();
+	});
+	it("keeps explicit window selection and the initial default distinct", () => {
+		expect(resolveCaptureSource(sources, "window:7:0", "window:7:0")).toBe(sources[1]);
+		expect(resolveCaptureSource(sources, null, null)).toBe(sources[0]);
+	});
+});
 
 const TRUSTED_DOCUMENT_BASE_URLS = [
 	"http://localhost:5173/",
