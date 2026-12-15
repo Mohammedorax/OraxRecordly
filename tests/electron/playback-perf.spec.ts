@@ -97,7 +97,15 @@ test("preview playback keeps frame pacing on a 4K source", async () => {
 	const env: NodeJS.ProcessEnv = { ...process.env };
 	delete env.ELECTRON_RUN_AS_NODE;
 
-	const appProcess = spawn(resolveElectronBinary(), [repoRoot], {
+	// The Linux runner uses an Xvfb display with Mesa and no physical GPU.
+	// Use ANGLE's GL backend there so the 4K fixture runs through Mesa instead
+	// of Chromium's SwiftShader fallback. Keep desktop launches unchanged.
+	const args = [repoRoot];
+	if (process.platform === "linux" && env.GITHUB_ACTIONS === "true") {
+		args.unshift("--use-gl=angle", "--use-angle=gl", "--ignore-gpu-blocklist");
+		env.LIBGL_ALWAYS_SOFTWARE = "1";
+	}
+	const appProcess = spawn(resolveElectronBinary(), args, {
 		cwd: repoRoot,
 		env: {
 			...env,
