@@ -2,6 +2,9 @@
 @import "@heroui/styles";
 @plugin "tailwindcss-animate";
 @custom-variant dark (&:where(.dark, .dark *));
+/* Follow the OS motion setting directly. HeroUI's attribute variant appends
+   :is() after ::before/::after, which cannot match a pseudo-element. */
+@custom-variant motion-reduce (@media (prefers-reduced-motion: reduce));
 @source "../index.html";
 
 /* DM Sans is bundled for consistent typography and offline desktop use. */

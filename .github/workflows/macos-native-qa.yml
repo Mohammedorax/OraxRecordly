@@ -13,10 +13,10 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
           node-version: '22'
           architecture: arm64
@@ -67,3 +67,24 @@ jobs:
           assert.equal(Number(video.duration), 6);
           assert(Number(video.nb_read_frames) > 0);
           JS
+      - name: Verify FFprobe inside the Apple Silicon application bundle
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          set -euo pipefail
+          node scripts/install-ffmpeg-static.mjs
+          npm run build:whisper-runtime
+          npm run build:app
+          npm run smoke:electron-main-cjs
+          node_modules/.bin/electron-builder --mac dir --arm64 --publish never --config.mac.identity=null
+          app="release/mac-arm64/OraxRecordly.app"
+          probe="$app/Contents/Resources/ffprobe/ffprobe"
+          test -x "$probe"
+          lipo "$probe" -verify_arch arm64
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          npm run smoke:packaged-binaries
+          arch -arm64 "$probe" -v error -select_streams v:0 -count_frames \
+            -show_entries stream=codec_name,width,height,duration,nb_read_frames \
+            -of json tests/ui/fixtures/filmstrip.mp4 | tee packaged-probe.json
+          diff -u probe.json packaged-probe.json
