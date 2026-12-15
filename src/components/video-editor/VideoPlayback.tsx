@@ -2199,7 +2199,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 						!document.hidden &&
 						!videoRef.current?.seeking
 					) {
-						adaptive.sample(performance.now(), 60);
+						adaptive.sample(performance.now(), 60, videoRef.current);
 					} else {
 						adaptive.resetSample();
 					}

@@ -248,7 +248,13 @@ export function useProjectOpenActions({
 		videoPlaybackRef.current?.pause();
 		setIsPlaying(false);
 		if (project.videoPath && !project.error) {
-			await saveProject(false, { remountPreviewAfterSave: false });
+			if (
+				!(await saveProject(false, {
+					remountPreviewAfterSave: false,
+					onDashboardExit: true,
+				}))
+			)
+				return;
 		}
 		project.setProjectBrowserOpen(true);
 		void refreshProjectLibrary();

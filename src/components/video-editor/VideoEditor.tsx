@@ -221,6 +221,7 @@ export default function VideoEditor() {
 	});
 
 	const projectController = useEditorProjectController({
+		duration,
 		t,
 		project,
 		appearance,

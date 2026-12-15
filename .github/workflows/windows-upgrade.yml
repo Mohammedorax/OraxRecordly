@@ -5,11 +5,7 @@ on:
       run_id:
         required: true
         type: string
-  push:
-    branches: ['codex/recordly-1.17']
-    paths:
-      - scripts/verify-windows-upgrade.ps1
-      - .github/workflows/windows-upgrade.yml
+  workflow_dispatch:
 permissions:
   actions: read
   contents: read

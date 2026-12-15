@@ -9,6 +9,7 @@ import { cloneStructured, getErrorMessage } from "../videoEditorUtils";
 import { ProjectAutosave } from "./projectAutosave";
 
 type SaveProjectOptions = {
+	onDashboardExit?: boolean;
 	silent?: boolean;
 	remountPreviewAfterSave?: boolean;
 	refreshLibraryAfterSave?: boolean;
@@ -16,6 +17,7 @@ type SaveProjectOptions = {
 };
 
 type UseProjectSaveActionsInput = {
+	readOnly: boolean;
 	project: ReturnType<typeof useProjectState>;
 	currentSourcePath: string | null;
 	/** Video URL the preview is currently bound to (the preview key includes it). */
@@ -34,6 +36,7 @@ type UseProjectSaveActionsInput = {
 };
 
 export function useProjectSaveActions({
+	readOnly,
 	project,
 	currentSourcePath,
 	previewSource,
@@ -64,6 +67,9 @@ export function useProjectSaveActions({
 		setProjectBrowserOpen,
 	} = project;
 	const savingNameRef = useRef(false);
+	// Only an autosave which omitted its thumbnail owes a refresh on exit.
+	// Identity prevents a reopened project at the same path from inheriting it.
+	const pendingPreview = useRef<EditorProjectData | null>(null);
 	const activePathRef = useRef(currentProjectPath);
 	const activeSourceRef = useRef(currentSourcePath);
 	const activePreviewSourceRef = useRef(previewSource);
@@ -101,6 +107,13 @@ export function useProjectSaveActions({
 	const saveProject = useCallback(
 		async (forceSaveAs: boolean, options?: SaveProjectOptions) => {
 			clearPendingAutosave();
+			if (
+				options?.onDashboardExit &&
+				!hasUnsavedChanges &&
+				(!lastSavedSnapshot || pendingPreview.current !== lastSavedSnapshot)
+			)
+				return true;
+			if (readOnly) return false;
 			if (forceSaveAs)
 				return openProjectSaveDialog(
 					projectDisplayName || t("project.untitled", "Untitled Project"),
@@ -163,15 +176,15 @@ export function useProjectSaveActions({
 						activePathRef.current = result.path;
 						setCurrentProjectPath(result.path);
 					}
-					setLastSavedSnapshot(
-						cloneStructured(
-							createProjectData(
-								projectData.videoPath,
-								projectData.editor,
-								result.projectId ?? projectData.projectId ?? null,
-							),
+					const saved = cloneStructured(
+						createProjectData(
+							projectData.videoPath,
+							projectData.editor,
+							result.projectId ?? projectData.projectId ?? null,
 						),
 					);
+					pendingPreview.current = captureThumbnail ? null : saved;
+					setLastSavedSnapshot(saved);
 					if (refreshLibrary) await refreshProjectLibrary();
 
 					return true;
@@ -190,6 +203,8 @@ export function useProjectSaveActions({
 			});
 		},
 		[
+			readOnly,
+			hasUnsavedChanges,
 			clearPendingAutosave,
 			queueSave,
 			shouldRemountPreviewAfterSave,
@@ -246,6 +261,7 @@ export function useProjectSaveActions({
 
 	const saveProjectWithName = useCallback(
 		async (name: string, mode: "rename" | "copy" = "rename") => {
+			if (readOnly) return false;
 			const trimmedName = name.trim();
 			if (!trimmedName) {
 				toast.error(t("project.nameRequired", "Project name is required"));
@@ -327,6 +343,7 @@ export function useProjectSaveActions({
 			});
 		},
 		[
+			readOnly,
 			clearPendingAutosave,
 			queueSave,
 			shouldRemountPreviewAfterSave,

@@ -4,6 +4,88 @@ import { expect, test } from "@playwright/test";
 import { hasFreshProjectThumbnail } from "../../electron/ipc/project/thumbnailFreshness";
 import { installDesktopBridge, installDesktopBridgeOverrides } from "./bridge";
 
+test("restoring the interrupted playhead keeps the project paused and unmodified", async ({
+	page,
+}) => {
+	await installDesktopBridge(page, "filmstrip.mp4");
+	await installDesktopBridgeOverrides(page, () => {
+		const get = window.electronAPI.getAppSetting;
+		window.electronAPI.getAppSetting = (key) =>
+			key === "editor.interruptedPosition.v1"
+				? {
+						id: "legacy",
+						time: 2,
+						clip: null,
+						range: { start: 0, end: 4000 },
+						updated: Date.now(),
+					}
+				: get(key);
+		window.electronAPI.loadCurrentProjectFile = async () => ({
+			success: true,
+			path: "/projects/Legacy.recordly",
+			project: {
+				projectId: "legacy",
+				version: 1,
+				videoPath: location.origin + "/tests/ui/fixtures/filmstrip.mp4",
+				editor: { padding: 12 },
+			},
+		});
+		const save = window.electronAPI.saveProjectFile;
+		window.electronAPI.saveProjectFile = async (...args) => {
+			document.documentElement.dataset.legacyWrite = "yes";
+			return save(...args);
+		};
+	});
+	await page.goto("/?windowType=editor");
+	await expect(page.getByRole("button", { name: "Rename project" })).toContainText("Legacy");
+	await page.getByRole("button", { name: "Restore position" }).click();
+	await expect
+		.poll(() =>
+			page
+				.locator("video")
+				.first()
+				.evaluate((v: HTMLVideoElement) => v.currentTime),
+		)
+		.toBeCloseTo(2, 1);
+	expect(
+		await page
+			.locator("video")
+			.first()
+			.evaluate((v: HTMLVideoElement) => v.paused),
+	).toBe(true);
+	await page.waitForTimeout(2000);
+	expect(await page.locator("html").getAttribute("data-legacy-write")).toBeNull();
+});
+
+test("loads large libraries in batches while searching all projects", async ({ page }) => {
+	await installDesktopBridge(page);
+	await page.addInitScript(() => {
+		const entries = Array.from({ length: 1000 }, (_, i) => ({
+			path: "/projects/item-" + i + ".recordly",
+			name: "Project " + i,
+			updatedAt: 1758000000000 - i,
+			thumbnailPath: null,
+			isCurrent: false,
+			isInProjectsDirectory: true,
+		}));
+		window.electronAPI.listProjectFiles = async () => ({
+			success: true,
+			projects: [],
+			entries,
+		});
+	});
+	await page.goto("/?windowType=editor");
+	await page.getByRole("button", { name: "Home", exact: true }).click();
+	const home = page.getByRole("dialog", { name: "Projects dashboard" });
+	const cards = home.getByRole("list", { name: "Your projects" }).locator("li > button");
+	await expect(cards).toHaveCount(48);
+	await home.getByRole("button", { name: /Show more/ }).scrollIntoViewIfNeeded();
+	await expect.poll(() => cards.count()).toBeGreaterThan(48);
+	await home.getByRole("textbox", { name: "Search projects" }).fill("Project 999");
+	await expect(cards).toHaveCount(1);
+	await expect(cards.first()).toHaveAccessibleName("Project 999");
+});
+
 test("home dashboard searches, sorts, opens projects and returns to the editor", async ({
 	page,
 }) => {

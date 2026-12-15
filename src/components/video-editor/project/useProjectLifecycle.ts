@@ -202,13 +202,16 @@ export function useProjectLifecycle(input: Input) {
 		refs.nextAnnotationZIndexRef.current =
 			editor.annotationRegions.reduce((max, region) => Math.max(max, region.zIndex), 0) + 1;
 		current.resetHistory();
+		// Keep a missing legacy track distinguishable from an explicitly deleted
+		// track until media metadata supplies its length. These two bootstrap
+		// markers are runtime refs, not fields in the live editor snapshot.
+		const baseline = current.buildPersistedEditorState(editor);
+		delete baseline.autoFullTrackClipId;
+		delete baseline.autoFullTrackClipEndMs;
+		if (!Array.isArray(persistedEditor.clipRegions)) delete baseline.clipRegions;
 		project.setLastSavedSnapshot(
 			cloneStructured(
-				createProjectData(
-					sourcePath,
-					current.buildPersistedEditorState(editor),
-					loadedProject.projectId ?? null,
-				),
+				createProjectData(sourcePath, baseline, loadedProject.projectId ?? null),
 			),
 		);
 		// The library listing is not part of the project load: `useInitialEditorSource`

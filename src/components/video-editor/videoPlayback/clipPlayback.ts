@@ -72,9 +72,10 @@ export function createClipPlayback({
 			? getClipSourceStartMs(clip) + (timeMs - clip.startMs) * clip.speed
 			: null;
 		if (clip && sourceMs !== null) {
-			enablePitchPreservingPlayback(video);
 			try {
-				video.playbackRate = clip.speed;
+				// Do not repeatedly reconfigure the media pipeline on every tick.
+				if (seek || clip !== activeClip) enablePitchPreservingPlayback(video);
+				if (video.playbackRate !== clip.speed) video.playbackRate = clip.speed;
 			} catch (error) {
 				pause();
 				onError(error);

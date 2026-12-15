@@ -3,10 +3,6 @@ on:
   push:
     branches: ['codex/recordly-1.17']
     tags: ['v*']
-    paths-ignore:
-      - scripts/verify-windows-upgrade.ps1
-      - .github/workflows/windows-upgrade.yml
-      - .github/workflows/candidate.yml
   workflow_dispatch:
 permissions:
   contents: read

@@ -58,38 +58,37 @@ export function useDashboardModel({
 	};
 	const libraryEntries = isRaw ? raw.entries : entries;
 	const [busy, setBusy] = useState(false);
-	const visible = useMemo(
-		() =>
-			libraryEntries
-				.filter((entry) => {
-					const cutoff =
-						period === "week"
-							? Date.now() - 7 * 86400000
-							: period === "month"
-								? Date.now() - 30 * 86400000
-								: 0;
-					const folder = folders.find((f) => f.id === section);
-					return (
-						entry.updatedAt >= cutoff &&
-						entry.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()) &&
-						(!folder || folder.paths.includes(entry.path))
-					);
-				})
-				.sort((a, b) =>
-					sort === "name"
-						? a.name.localeCompare(b.name)
-						: sort === "created"
-							? (b.createdAt ?? b.updatedAt) - (a.createdAt ?? a.updatedAt)
-							: b.updatedAt - a.updatedAt,
-				),
-		[libraryEntries, query, period, sort, folders, section],
-	);
+	const search = query.trim().toLocaleLowerCase();
+	const folderPaths = useMemo(() => {
+		const folder = folders.find((f) => f.id === section);
+		return folder ? new Set(folder.paths) : null;
+	}, [folders, section]);
+	const visible = useMemo(() => {
+		const days = period === "week" ? 7 : period === "month" ? 30 : 0;
+		const cutoff = days ? Date.now() - days * 86400000 : 0;
+		return libraryEntries
+			.filter(
+				(entry) =>
+					entry.updatedAt >= cutoff &&
+					(!folderPaths || folderPaths.has(entry.path)) &&
+					(!search || entry.name.toLocaleLowerCase().includes(search)),
+			)
+			.sort((a, b) =>
+				sort === "name"
+					? a.name.localeCompare(b.name)
+					: sort === "created"
+						? (b.createdAt ?? b.updatedAt) - (a.createdAt ?? a.updatedAt)
+						: b.updatedAt - a.updatedAt,
+			);
+	}, [libraryEntries, search, period, sort, folderPaths]);
 	const screenshotEntries = useMemo(
 		() =>
-			screenshots.entries.filter((entry) =>
-				entry.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
-			),
-		[screenshots.entries, query],
+			search
+				? screenshots.entries.filter((entry) =>
+						entry.name.toLocaleLowerCase().includes(search),
+					)
+				: screenshots.entries,
+		[screenshots.entries, search],
 	);
 	const openScreenshot = async (path: string) => {
 		const result = await window.electronAPI.openImageEditor(path);

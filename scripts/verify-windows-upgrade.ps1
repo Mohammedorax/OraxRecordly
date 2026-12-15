@@ -40,9 +40,13 @@ Copy-Item -LiteralPath $project -Destination "$project.bak"
 $settings = Join-Path $profileRoot 'app-settings.json'
 '{"recordly.locale":"en","upgradeMarker":"1.15.0"}' | Set-Content -LiteralPath $settings
 $files = @($project,"$project.bak",$clip)
-$hashes = (Get-FileHash -LiteralPath $files).Hash
+$hashes = Get-FileHash -LiteralPath $files
 function Assert-RecordlyData {
-    if (Compare-Object $hashes (Get-FileHash -LiteralPath $files).Hash) { throw 'Project or recording changed' }
+    foreach ($entry in $hashes) {
+        if ((Get-FileHash -LiteralPath $entry.Path).Hash -ne $entry.Hash) {
+            throw "File changed: $($entry.Path)"
+        }
+    }
     if ((Get-Content -LiteralPath $settings -Raw | ConvertFrom-Json).upgradeMarker -ne '1.15.0') { throw 'Settings changed' }
 }
 Install-RecordlyBuild $candidate $version

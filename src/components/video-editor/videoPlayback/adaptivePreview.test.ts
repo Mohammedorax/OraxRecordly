@@ -12,9 +12,38 @@ describe("adaptive preview", () => {
 	});
 
 	it("limits the first 4K upload and keeps small sources at native resolution", () => {
-		expect(new AdaptivePreview(3840, 2160).quality).toBe("balanced");
+		expect(new AdaptivePreview(3840, 2160).quality).toBe("performance");
+		expect(new AdaptivePreview(2560, 1440).quality).toBe("balanced");
 		expect(new AdaptivePreview(3840, 2160, true).quality).toBe("economy");
 		expect(new AdaptivePreview(1280, 720).quality).toBe("full");
+	});
+
+	it("does not penalize a 20 fps source playing at its native cadence", () => {
+		const preview = new AdaptivePreview(1920, 1080);
+		const video = {
+			currentTime: 0,
+			playbackRate: 1,
+			paused: false,
+			seeking: false,
+			getVideoPlaybackQuality: () => ({
+				totalVideoFrames: Math.round(video.currentTime * 20),
+			}),
+		};
+		for (let i = 0; i < 160; i++) {
+			video.currentTime = i / 20;
+			preview.sample(i * 50, 60, video as HTMLVideoElement);
+		}
+		expect(preview.quality).toBe("full");
+	});
+
+	it("reduces the 4K upload budget when the render loop repeats stale video frames", () => {
+		const preview = new AdaptivePreview(3840, 2160);
+		const video = { currentTime: 0, playbackRate: 1, paused: false, seeking: false };
+		for (let i = 0; i < 240; i++) {
+			video.currentTime = i / 600;
+			preview.sample((i * 1000) / 60, 60, video as HTMLVideoElement);
+		}
+		expect(preview.quality).toBe("economy");
 	});
 
 	it("requires sustained slowdown and respects cooldown, seeks and stable recovery", () => {

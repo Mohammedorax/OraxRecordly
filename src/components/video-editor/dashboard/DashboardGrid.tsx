@@ -20,6 +20,7 @@ type PreviewOffset = {
 	width: number;
 	height: number;
 };
+const PAGE_SIZE = 48;
 
 /**
  * The single hover-preview host. Only one card can be previewing at a time, so
@@ -127,6 +128,26 @@ export function DashboardGrid({
 >) {
 	const t = useScopedT("editor");
 	const tCommon = useScopedT("common");
+	// Search and sort the whole library, but mount only the cards near the user.
+	const [page, setPage] = useState({ section, query, count: PAGE_SIZE });
+	const count = page.section === section && page.query === query ? page.count : PAGE_SIZE;
+	const more = useRef<HTMLButtonElement>(null);
+	const hasMore = count < visible.length;
+	const loadMore = useCallback(() => {
+		setPage({ section, query, count: count + PAGE_SIZE });
+	}, [section, query, count]);
+	useEffect(() => {
+		const button = more.current;
+		if (!button || !hasMore || typeof IntersectionObserver === "undefined") return;
+		const observer = new IntersectionObserver(
+			(entries) => {
+				if (entries.some((entry) => entry.isIntersecting)) loadMore();
+			},
+			{ root: button.closest("main"), rootMargin: "320px 0px" },
+		);
+		observer.observe(button);
+		return () => observer.disconnect();
+	}, [hasMore, loadMore]);
 	// At most one card may own the hover preview, so mounting a new one always
 	// follows the previous preview's unmount.
 	const [activePreviewPath, setActivePreviewPath] = useState<string | null>(null);
@@ -202,7 +223,7 @@ export function DashboardGrid({
 							}
 							className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,280px),1fr))] gap-x-7 gap-y-10 lg:gap-x-9"
 						>
-							{visible.map((entry) => (
+							{visible.slice(0, count).map((entry) => (
 								<ProjectCard
 									key={entry.path}
 									{...{
@@ -232,6 +253,19 @@ export function DashboardGrid({
 								/>
 							))}
 						</ul>
+						{hasMore && (
+							<button
+								type="button"
+								ref={more}
+								onClick={loadMore}
+								className="mx-auto mt-5 block rounded-lg px-4 py-2 text-sm text-accent focus-visible:outline"
+							>
+								{t("dashboard.loadMore", "Show more")}{" "}
+								<bdi>
+									({count} / {visible.length})
+								</bdi>
+							</button>
+						)}
 						{preview?.offset && (
 							// The single host reused by every card. It unmounts only with
 							// the grid itself (section change, filter that empties the

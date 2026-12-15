@@ -24,10 +24,15 @@ export class AdaptivePreview {
 	private lastEvaluation = -Infinity;
 	private slowSince: number | null = null;
 	private fastSince: number | null = null;
+	private mediaSample: { at: number; time: number; frames: number; rate: number } | null = null;
+	private sourceFps = 0;
 
 	constructor(width: number, height: number, software = false) {
-		// Bound the very first upload on software-rendered 4K previews.
-		if (width * height > 1920 * 1080) this.level = software ? 3 : 1;
+		// A 4K frame is 32 MiB before scaling. Avoid starting at 1080p and
+		// waiting for two successive downgrades on a saturated decoder.
+		if (width * height > 1920 * 1080) {
+			this.level = software ? 3 : width * height >= 3840 * 2160 ? 2 : 1;
+		}
 	}
 
 	get quality(): Level {
@@ -38,12 +43,37 @@ export class AdaptivePreview {
 		this.frames.length = 0;
 		this.slowSince = this.fastSince = null;
 		this.lastEvaluation = -Infinity;
+		this.mediaSample = null;
 	}
 
-	sample(now: number, targetFps: number) {
+	sample(now: number, targetFps: number, video?: HTMLVideoElement | null) {
 		this.frames.push(now);
 		if (now - this.lastEvaluation < 500) return;
 		this.lastEvaluation = now;
+		// Ticker callbacks alone cannot tell whether playback is keeping up:
+		// the renderer can present the same decoded frame many times. Estimate
+		// source cadence in media time, counting dropped frames as well.
+		let mediaProgress = 1;
+		if (video && !video.paused && !video.seeking && video.playbackRate > 0) {
+			const previous = this.mediaSample;
+			const time = video.currentTime;
+			const rate = video.playbackRate;
+			const frames = video.getVideoPlaybackQuality?.().totalVideoFrames ?? 0;
+			this.mediaSample = { at: now, time, frames, rate };
+			if (previous && previous.rate === rate && time >= previous.time) {
+				const advanced = time - previous.time;
+				mediaProgress = (advanced * 1000) / (rate * (now - previous.at));
+				if (advanced >= 0.25 && mediaProgress <= 1.25 && frames > previous.frames) {
+					const fps = (frames - previous.frames) / advanced;
+					if (fps >= 1 && fps <= 240) {
+						this.sourceFps = this.sourceFps ? this.sourceFps * 0.75 + fps * 0.25 : fps;
+					}
+				}
+			}
+			if (this.sourceFps) targetFps = Math.min(targetFps, this.sourceFps * rate);
+		} else {
+			this.mediaSample = null;
+		}
 		// Retain the frame bracketing the start of the window, including when a
 		// single frame took longer than two seconds.
 		let first = 0;
@@ -51,7 +81,10 @@ export class AdaptivePreview {
 		if (first) this.frames.splice(0, first);
 		const elapsed = now - this.frames[0];
 		if (elapsed < 2000) return;
-		const ratio = ((this.frames.length - 1) * 1000) / elapsed / targetFps;
+		const ratio = Math.min(
+			mediaProgress,
+			((this.frames.length - 1) * 1000) / elapsed / targetFps,
+		);
 		this.slowSince = ratio < 0.8 ? (this.slowSince ?? this.frames[0]) : null;
 		this.fastSince = ratio >= 0.95 ? (this.fastSince ?? this.frames[0]) : null;
 		if (now - this.lastChange < 5000) return;

@@ -356,6 +356,7 @@
 		"whisperModelSelected": "Whisper model selected"
 	},
 	"dashboard": {
+		"loadMore": "Show more",
 		"aboutDescription": "Version, licence, attribution and third-party notices.",
 		"aboutOpen": "View",
 		"aboutTitle": "About OraxRecordly",

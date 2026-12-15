@@ -356,6 +356,7 @@
 		"whisperModelSelected": "تم اختيار نموذج Whisper"
 	},
 	"dashboard": {
+		"loadMore": "عرض المزيد",
 		"aboutDescription": "الإصدار والترخيص وحقوق النسب وإشعارات الأطراف الثالثة.",
 		"aboutOpen": "عرض",
 		"aboutTitle": "حول OraxRecordly",

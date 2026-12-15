@@ -7,7 +7,7 @@ import { loadEditorPreferences } from "../editorPreferences";
 import type { useExportSettings } from "../export/useExportSettings";
 import { useEditorHistory } from "../hooks/useEditorHistory";
 import { useEditorPreferencesPersistence } from "../presets/useEditorPreferencesPersistence";
-import { hasUnsavedProjectChanges } from "../projectDirtyState";
+import { hasUnsavedProjectChanges, projectBaselineAtDuration } from "../projectDirtyState";
 import { getDevOpenRecordingConfig, getSmokeExportConfig } from "../smokeExportConfig";
 import type { useAppearanceState } from "../state/useAppearanceState";
 import type { useProjectState } from "../state/useProjectState";
@@ -21,6 +21,7 @@ import { useProjectSaveActions } from "./useProjectSaveActions";
 import { useProjectSnapshotModel } from "./useProjectSnapshotModel";
 
 type Input = {
+	duration: number;
 	t: ReturnType<typeof useI18n>["t"];
 	project: ReturnType<typeof useProjectState>;
 	appearance: ReturnType<typeof useAppearanceState>;
@@ -132,13 +133,15 @@ export function useEditorProjectController(input: Input) {
 			autoSuggestedVideoPathRef: input.autoSuggestedVideoPathRef,
 		},
 	});
+	const baseline = useMemo(
+		() => projectBaselineAtDuration(input.project.lastSavedSnapshot, input.duration),
+		[input.project.lastSavedSnapshot, input.duration],
+	);
 	const hasUnsavedChanges = useMemo(
 		() =>
-			hasUnsavedProjectChanges(
-				lifecycle.currentProjectSnapshot,
-				input.project.lastSavedSnapshot,
-			),
-		[lifecycle.currentProjectSnapshot, input.project.lastSavedSnapshot],
+			!input.smokeConfig.enabled &&
+			hasUnsavedProjectChanges(lifecycle.currentProjectSnapshot, baseline),
+		[input.smokeConfig.enabled, lifecycle.currentProjectSnapshot, baseline],
 	);
 
 	useInitialEditorSource({
@@ -183,6 +186,7 @@ export function useEditorProjectController(input: Input) {
 		syncActiveVideoSource: lifecycle.syncActiveVideoSource,
 	});
 	const saveActions = useProjectSaveActions({
+		readOnly: input.smokeConfig.enabled,
 		project: input.project,
 		currentSourcePath: snapshot.currentSourcePath,
 		previewSource: input.videoPath,
