@@ -247,6 +247,12 @@ test("autosave creates one untitled project, stays idle without edits, and refre
 		const save = window.electronAPI.saveProjectFile;
 		window.electronAPI.saveProjectFile = async (...args) => {
 			const result = await save(...args);
+			const project = args[0] as { editor?: { zoomRegions?: unknown[] } };
+			if (result.success && project.editor?.zoomRegions?.length) {
+				document.documentElement.dataset.savedZoomCount = String(
+					project.editor.zoomRegions.length,
+				);
+			}
 			if (args[3]) document.documentElement.dataset.savedThumbnail = args[3];
 			return result;
 		};
@@ -272,6 +278,9 @@ test("autosave creates one untitled project, stays idle without edits, and refre
 	);
 	const initialSaves = Number(await page.locator("html").getAttribute("data-project-saves"));
 	await page.getByRole("button", { name: "Add Zoom (Z)", exact: true }).click();
+	// An initial metadata save can finish between reading the counter and the
+	// click. Wait for the actual edit to reach disk before testing idle writes.
+	await expect(page.locator("html")).toHaveAttribute("data-saved-zoom-count", "1");
 	await expect
 		.poll(async () => Number(await page.locator("html").getAttribute("data-project-saves")))
 		.toBeGreaterThan(initialSaves);
