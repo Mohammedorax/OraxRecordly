@@ -1,0 +1,24 @@
+name: Check public 1.17.0 downloads
+on:
+  push:
+    branches: [codex/verify-public-117]
+permissions: {}
+jobs:
+  downloads:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download complete assets anonymously and verify against the approved manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=https://github.com/Mohammedorax/OraxRecordly/releases/download/v1.17.0
+          curl --proto '=https' --retry 3 -fsSL "$base/SHA256SUMS.txt" -o SHA256SUMS.txt
+          echo 'fad69719b3c63dd96bf63daf7fc0c6895a2f697ee7e21c820110fb167779d981  SHA256SUMS.txt' | sha256sum --check
+          test "$(wc -l < SHA256SUMS.txt)" -eq 15
+          while read -r hash asset; do
+            [[ "$asset" =~ ^[A-Za-z0-9._-]+$ ]]
+            curl --proto '=https' --retry 3 -fsSL "$base/$asset" -o "$asset"
+          done < SHA256SUMS.txt
+          sha256sum --check --strict SHA256SUMS.txt
+          grep -Fx 'version: 1.17.0' latest.yml latest-linux.yml
