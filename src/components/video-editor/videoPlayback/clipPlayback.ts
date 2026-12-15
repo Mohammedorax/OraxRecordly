@@ -20,12 +20,13 @@ export function findPreviewClipAtTimelineTime(
 
 /** Timeline time advances at 1x; only the source media uses the clip's speed. */
 export function createClipPlayback({
-	video,
+	video: original,
 	getClips,
 	onTime,
 	onPlaying,
 	onError,
 	onSourceSeek,
+	onVideoChange,
 }: {
 	video: HTMLVideoElement;
 	getClips: () => ClipRegion[];
@@ -33,7 +34,23 @@ export function createClipPlayback({
 	onPlaying: (playing: boolean) => void;
 	onError: (error: unknown) => void;
 	onSourceSeek?: (reason: "cut" | "seek") => void;
+	onVideoChange?: (video: HTMLVideoElement) => void;
 }) {
+	let video = original;
+	let proxy: HTMLVideoElement | null = null;
+	// One element owns both sound and the timeline clock. The original remains
+	// attached to the editor for source metadata, thumbnails and export.
+	const selectVideo = (next: HTMLVideoElement) => {
+		if (video === next) return;
+		playRequest++;
+		video.pause();
+		video = next;
+		if (video !== original) {
+			video.volume = original.volume;
+			video.muted = original.muted;
+		}
+		onVideoChange?.(video);
+	};
 	let timeMs = 0;
 	let playing = false;
 	let request: number | null = null;
@@ -48,13 +65,27 @@ export function createClipPlayback({
 		if (request !== null) cancelAnimationFrame(request);
 		request = null;
 		video.pause();
+		if (video !== original) {
+			selectVideo(original);
+			sync(true);
+		}
 		onPlaying(false);
+	};
+	const setProxy = (next: HTMLVideoElement | null) => {
+		proxy = next;
+		if (!playing || video === (proxy ?? original)) return;
+		selectVideo(proxy ?? original);
+		sync(true);
 	};
 	const playSource = () => {
 		const request = ++playRequest;
 		void video.play().catch((error) => {
 			// A deliberate seek/pause can interrupt a pending play request.
 			if (!playing || request !== playRequest) return;
+			if (video !== original) {
+				setProxy(null);
+				return;
+			}
 			pause();
 			onError(error);
 		});
@@ -139,6 +170,10 @@ export function createClipPlayback({
 		else request = requestAnimationFrame(tick);
 	};
 	return {
+		setProxy,
+		get activeVideo() {
+			return video;
+		},
 		get isPlaying() {
 			return playing;
 		},
@@ -146,6 +181,7 @@ export function createClipPlayback({
 			if (playing || getClips().length === 0) return;
 			if (timeMs >= duration()) timeMs = 0;
 			playing = true;
+			if (proxy) selectVideo(proxy);
 			onPlaying(true);
 			lastTick = performance.now();
 			sync(true);
@@ -161,6 +197,12 @@ export function createClipPlayback({
 			timeMs = Math.min(timeMs, duration());
 			sync(true);
 		},
-		dispose: pause,
+		dispose: () => {
+			// Never seek the original during teardown. React may have already
+			// assigned the next project's URL to that same element.
+			proxy = null;
+			selectVideo(original);
+			pause();
+		},
 	};
 }

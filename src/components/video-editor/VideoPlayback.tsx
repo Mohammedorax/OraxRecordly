@@ -131,6 +131,7 @@ import {
 } from "./videoPlayback/motionSmoothing";
 import { updateOverlayIndicator } from "./videoPlayback/overlayUtils";
 import { PreviewFrameScaler } from "./videoPlayback/previewFrameScaler";
+import { attachPreviewProxy } from "./videoPlayback/previewProxy";
 import { PreviewVideoSource } from "./videoPlayback/previewVideoSource";
 import { getSceneEffectMetrics } from "./videoPlayback/sceneEffects";
 import {
@@ -358,6 +359,8 @@ function resolveCaptionTimeKeyMs(options: {
 }
 
 interface VideoPlaybackProps {
+	/** Only the editor may own a transcode. Hover cards share the renderer. */
+	allowPreviewProxy?: boolean;
 	autoPlay?: boolean;
 	clipRegions: ClipRegion[];
 	videoPath: string;
@@ -434,6 +437,8 @@ export interface VideoPlaybackRef {
 	readonly isPlaying: boolean;
 	seekTimeline: (time: number) => void;
 	video: HTMLVideoElement | null;
+	/** Current display frame only. Source dimensions and export always use video. */
+	readonly thumbnailVideo?: HTMLVideoElement | null;
 	app: Application | null;
 	videoSprite: Sprite | null;
 	videoContainer: Container | null;
@@ -449,6 +454,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 		{
 			videoPath,
 			autoPlay = false,
+			allowPreviewProxy = false,
 			onDurationChange,
 			onPreviewReadyChange,
 			onTimeUpdate,
@@ -519,7 +525,13 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 		ref,
 	) => {
 		const t = useScopedT("editor");
-		const { previewQuality } = usePerformancePreferences();
+		const { previewQuality, previewProxy } = usePerformancePreferences();
+		// Explicit 1080p and native selections take priority over a 720p proxy.
+		const allowProxy =
+			allowPreviewProxy &&
+			previewProxy &&
+			previewQuality !== "full" &&
+			previewQuality !== "balanced";
 		const qualityRef = useRef(previewQuality);
 		const adaptiveRef = useRef<AdaptivePreview | null>(null);
 		const scalerRef = useRef<PreviewFrameScaler | null>(null);
@@ -595,7 +607,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 				return;
 			}
 
-			const video = videoRef.current;
+			const video = clipPlaybackRef.current?.activeVideo ?? videoRef.current;
 			if (!video || video.videoWidth <= 0) {
 				return;
 			}
@@ -1262,6 +1274,11 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			const nextVolume = Math.max(0, Math.min(1, volume));
 			video.volume = nextVolume;
 			video.muted = nextVolume <= 0.001;
+			const active = clipPlaybackRef.current?.activeVideo;
+			if (active && active !== video) {
+				active.volume = video.volume;
+				active.muted = video.muted;
+			}
 		}, [volume]);
 
 		useEffect(() => {
@@ -1326,6 +1343,9 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 				clipPlaybackRef.current?.seek(time);
 			},
 			video: videoRef.current,
+			get thumbnailVideo() {
+				return clipPlaybackRef.current?.activeVideo ?? videoRef.current;
+			},
 			app: appRef.current,
 			videoSprite: videoSpriteRef.current,
 			videoContainer: videoContainerRef.current,
@@ -2066,8 +2086,22 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 				}
 				onPlaybackErrorRef.current(error instanceof Error ? error.message : String(error));
 			};
+			let activeVideo = video;
 			const transport = createClipPlayback({
 				video,
+				onVideoChange: (next) => {
+					activeVideo.removeEventListener("seeked", handleSeeked);
+					activeVideo.removeEventListener("seeking", handleSeeking);
+					activeVideo = next;
+					activeVideo.addEventListener("seeked", handleSeeked);
+					activeVideo.addEventListener("seeking", handleSeeking);
+					if (next === video) delete video.dataset.previewProxy;
+					else video.dataset.previewProxy = "active";
+					isSeekingRef.current = next.seeking;
+					scaler.setInput(next);
+					adaptiveRef.current?.resetSample();
+					startPreviewTicker();
+				},
 				getClips: () => clipRegionsRef.current,
 				onSourceSeek: (reason) => {
 					preserveCameraAcrossCut = reason === "cut";
@@ -2083,9 +2117,6 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 				},
 				onError: reportPlaybackError,
 			});
-			clipPlaybackRef.current = transport;
-			transport.seek(timelineTimeRef.current);
-			if (autoPlay) void transport.play().catch(reportPlaybackError);
 			const handleSeeked = () => {
 				scaler.invalidate();
 				isSeekingRef.current = false;
@@ -2102,14 +2133,17 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			};
 			video.addEventListener("seeked", handleSeeked);
 			video.addEventListener("seeking", handleSeeking);
+			clipPlaybackRef.current = transport;
+			transport.seek(timelineTimeRef.current);
+			if (autoPlay) void transport.play().catch(reportPlaybackError);
 
 			return () => {
+				transport.dispose();
 				scaler.dispose();
 				scalerRef.current = null;
 				adaptiveRef.current = null;
 				video.removeEventListener("seeked", handleSeeked);
 				video.removeEventListener("seeking", handleSeeking);
-				transport.dispose();
 				clipPlaybackRef.current = null;
 
 				videoEffectsContainer.mask = null;
@@ -2123,6 +2157,24 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 				videoSpriteRef.current = null;
 			};
 		}, [autoPlay, onPlayStateChange, onTimeUpdate, pixiReady, startPreviewTicker, videoReady]);
+
+		// biome-ignore lint/correctness/useExhaustiveDependencies: Mirror the transport lifetime above without restarting it when the preference changes.
+		useEffect(() => {
+			const video = videoRef.current;
+			const transport = clipPlaybackRef.current;
+			if (allowProxy && videoReady && pixiReady && video && transport) {
+				return attachPreviewProxy(video, videoPath, transport);
+			}
+		}, [
+			autoPlay,
+			onPlayStateChange,
+			onTimeUpdate,
+			pixiReady,
+			startPreviewTicker,
+			videoReady,
+			videoPath,
+			allowProxy,
+		]);
 
 		useEffect(() => {
 			if (!pixiReady || !videoReady) return;
@@ -2190,16 +2242,12 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 					return;
 				}
 				const adaptive = adaptiveRef.current;
+				const activeVideo = clipPlaybackRef.current?.activeVideo ?? videoRef.current;
 				if (adaptive) {
 					const mode = qualityRef.current;
 					const playing = isPlayingRef.current;
-					if (
-						mode === "auto" &&
-						playing &&
-						!document.hidden &&
-						!videoRef.current?.seeking
-					) {
-						adaptive.sample(performance.now(), 60, videoRef.current);
+					if (mode === "auto" && playing && !document.hidden && !activeVideo?.seeking) {
+						adaptive.sample(performance.now(), 60, activeVideo);
 					} else {
 						adaptive.resetSample();
 					}
@@ -2209,7 +2257,9 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 								? "full"
 								: adaptive.quality
 							: mode;
-					scalerRef.current?.update(quality);
+					scalerRef.current?.update(quality, () =>
+						clipPlaybackRef.current?.setProxy(null),
+					);
 					const { width, height } = stageSizeRef.current;
 					const resolution = previewResolution(
 						width,
@@ -2256,7 +2306,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 				if (
 					!shouldComposePreviewFrame({
 						motionMode,
-						isSeeking: isSeekingRef.current || Boolean(videoRef.current?.seeking),
+						isSeeking: isSeekingRef.current || Boolean(activeVideo?.seeking),
 						contentTimeChanged,
 						shouldSnapPausedFrame: shouldSnapPausedFrameRef.current,
 					})

@@ -36,6 +36,15 @@ for (const [locale, dashboard, settings, performance, measure] of [
 		const option = home.getByRole("row", { name: /720p/ });
 		await option.click();
 		await expect(option).toHaveAttribute("aria-selected", "true");
+		const proxy = home.getByRole("switch", {
+			name: locale === "ar" ? "تسريع معاينة فيديو 4K" : "Speed up 4K previews",
+		});
+		await expect(proxy).not.toBeChecked();
+		await proxy.locator("xpath=ancestor::label[1]").click();
+		await expect(proxy).toBeChecked();
+		await proxy.press("Space");
+		await expect(proxy).not.toBeChecked();
+		await expect(option).toHaveAttribute("aria-selected", "true");
 		await page.screenshot({
 			path: test.info().outputPath("quality.png"),
 			animations: "disabled",

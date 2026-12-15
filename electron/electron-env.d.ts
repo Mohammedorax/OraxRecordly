@@ -389,6 +389,10 @@ interface Window {
 			files?: string[];
 			error?: string;
 		}>;
+		createPreviewProxy: (
+			sourcePath: string,
+		) => Promise<{ success: boolean; path?: string; error?: string }>;
+		releasePreviewProxy: (sourcePath: string) => Promise<void>;
 		readLocalFile: (
 			filePath: string,
 		) => Promise<{ success: boolean; data?: Uint8Array; error?: string }>;

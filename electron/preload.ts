@@ -226,6 +226,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	listAssetDirectory: (relativeDir: string) => {
 		return ipcRenderer.invoke("list-asset-directory", relativeDir);
 	},
+	createPreviewProxy: (sourcePath: string) =>
+		ipcRenderer.invoke("create-preview-proxy", sourcePath),
+	releasePreviewProxy: (sourcePath: string) =>
+		ipcRenderer.invoke("release-preview-proxy", sourcePath),
 	readLocalFile: (filePath: string) => {
 		return ipcRenderer.invoke("read-local-file", filePath);
 	},

@@ -234,11 +234,13 @@ export function useExportRunner(input: ExportRunnerInput) {
 				}
 				clearPendingExportSave();
 				smokeExportStartedAt = smokeExportConfig.enabled ? performance.now() : null;
-				restoreTime = video.currentTime;
 				wasPlaying = inputRef.current.isPlaying;
 				if (wasPlaying) {
 					videoPlaybackRef.current?.pause();
 				}
+				// Pausing proxy playback first aligns the original to the active
+				// source timestamp, including when the user cancels the export.
+				restoreTime = video.currentTime;
 
 				// Get preview CONTAINER dimensions for scaling
 				const playbackRef = videoPlaybackRef.current;

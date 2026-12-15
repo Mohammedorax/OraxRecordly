@@ -7,10 +7,16 @@ describe("performance preferences", () => {
 			null,
 			undefined,
 			[],
-			{ previewQuality: "4k", limitBackground: 0, reduceMotion: "false" },
+			{
+				previewQuality: "4k",
+				limitBackground: 0,
+				reduceMotion: "false",
+				previewProxy: "true",
+			},
 		]) {
 			expect(normalizePerformancePreferences(data)).toEqual({
 				previewQuality: "auto",
+				previewProxy: false,
 				limitBackground: true,
 				reduceMotion: false,
 			});
@@ -20,11 +26,17 @@ describe("performance preferences", () => {
 		expect(
 			normalizePerformancePreferences({
 				previewQuality: "economy",
+				previewProxy: true,
 				limitBackground: false,
 				reduceMotion: true,
 				exportFps: 12,
 			}),
-		).toEqual({ previewQuality: "economy", limitBackground: false, reduceMotion: true });
+		).toEqual({
+			previewQuality: "economy",
+			previewProxy: true,
+			limitBackground: false,
+			reduceMotion: true,
+		});
 	});
 	it("bounds cache budgets for small and high-memory devices", () => {
 		expect([0, 4, 8, 16, 32, 128].map(cacheBudgetMiB)).toEqual([96, 96, 192, 384, 512, 512]);

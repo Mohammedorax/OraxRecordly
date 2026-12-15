@@ -449,6 +449,8 @@
 		"balanced": "Balanced · 1080p",
 		"performance": "Performance · 720p",
 		"economy": "Economy · 540p",
+		"previewProxy": "Speed up 4K previews",
+		"previewProxyHint": "Creates a temporary 720p copy for compatible clips in Auto, 720p or 540p mode. Preparation takes time and disk space. Exports use the original.",
 		"limitBackground": "Defer thumbnails when the editor is hidden",
 		"reduceMotion": "Reduce interface motion",
 		"saveError": "Unable to save your preferences.",

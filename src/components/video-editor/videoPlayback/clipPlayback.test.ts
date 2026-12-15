@@ -84,6 +84,75 @@ describe("clip timeline playback", () => {
 		expect(onTime).not.toHaveBeenCalled();
 	});
 
+	it("plays proxy audio at clip speed, then restores the original at the correct paused frame", async () => {
+		const { video, playback } = setup();
+		const proxy = setup().video;
+		video.volume = 0.42;
+		video.muted = false;
+		playback.setProxy(proxy);
+		playback.seek(2.2);
+		expect(playback.activeVideo).toBe(video);
+		await playback.play();
+		expect(playback.activeVideo).toBe(proxy);
+		expect(video.play).not.toHaveBeenCalled();
+		expect(proxy.volume).toBe(0.42);
+		expect(proxy.muted).toBe(false);
+		expect(proxy.playbackRate).toBe(3);
+		expect(proxy.currentTime).toBeCloseTo(6.6);
+		proxy.currentTime = 7.5;
+		advance(300);
+		playback.pause();
+		expect(proxy.pause).toHaveBeenCalled();
+		expect(video.currentTime).toBeCloseTo(7.5);
+		expect(playback.activeVideo).toBe(video);
+	});
+
+	it("does not surface a failed proxy as a source error or restart playback from zero", async () => {
+		const { video, playback, onError } = setup();
+		const proxy = setup().video;
+		vi.mocked(proxy.play).mockRejectedValue(new Error("proxy decode failed"));
+		await playback.play();
+		video.currentTime = 1.5;
+		advance(500);
+		playback.setProxy(proxy);
+		expect(proxy.currentTime).toBeCloseTo(1.5);
+		await vi.waitFor(() => expect(playback.activeVideo).toBe(video));
+		expect(video.currentTime).toBeCloseTo(1.5);
+		expect(playback.isPlaying).toBe(true);
+		expect(onError).not.toHaveBeenCalled();
+	});
+
+	it("does not seek a newly assigned source on proxy teardown", async () => {
+		const { video, playback } = setup();
+		const proxy = setup().video;
+		playback.setProxy(proxy);
+		await playback.play();
+		proxy.currentTime = 2;
+		advance(600);
+		playback.dispose();
+		expect(video.currentTime).toBe(0);
+		expect(proxy.pause).toHaveBeenCalled();
+	});
+
+	it("seeks the active proxy across cuts and resumes on the original if disabled mid-playback", async () => {
+		const { video, playback, onTime } = setup();
+		const proxy = setup().video;
+		playback.setProxy(proxy);
+		await playback.play();
+		playback.seek(2.5);
+		expect(proxy.currentTime).toBeCloseTo(7.5);
+		expect(video.currentTime).toBe(0);
+		proxy.currentTime = 9;
+		advance(500);
+		playback.setProxy(null);
+		expect(playback.activeVideo).toBe(video);
+		expect(playback.isPlaying).toBe(true);
+		expect(proxy.pause).toHaveBeenCalled();
+		expect(video.currentTime).toBeCloseTo(9);
+		expect(video.play).toHaveBeenCalledOnce();
+		expect(onTime).toHaveBeenLastCalledWith(3, 9);
+	});
+
 	it("skips a deleted middle at 3x and resumes at the retained source in-point", async () => {
 		const { video, playback, onTime } = setup();
 		await playback.play();

@@ -34,6 +34,19 @@ afterEach(() => {
 });
 
 describe("preview frame scaling", () => {
+	it("keeps 4K texture geometry during proxy playback and restores original detail on pause", () => {
+		const { scaler, sprite, video, drawImage } = fixture();
+		const proxy = { ...video, videoWidth: 1280, videoHeight: 720 };
+		scaler.setInput(proxy as unknown as HTMLVideoElement);
+		scaler.update("full");
+		expect(drawImage).toHaveBeenCalledWith(proxy, 0, 0, 1280, 720);
+		expect([sprite.texture.width, sprite.texture.height]).toEqual([3840, 2160]);
+		scaler.setInput(video as unknown as HTMLVideoElement);
+		expect(proxy.cancelVideoFrameCallback).toHaveBeenCalledWith(42);
+		scaler.update("full");
+		expect(sprite.texture).toBe(Texture.EMPTY);
+		sprite.destroy();
+	});
 	it("coalesces video callbacks and preserves the original geometry for overlays", () => {
 		const { scaler, sprite, video, source, drawImage } = fixture();
 		scaler.update("economy");

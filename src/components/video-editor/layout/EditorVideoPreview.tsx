@@ -104,6 +104,7 @@ export function EditorVideoPreview({
 
 	return (
 		<VideoPlayback
+			allowPreviewProxy
 			clipRegions={timeline.clipRegions}
 			key={`${videoPath || "no-video"}:${previewVersion}:inline`}
 			aspectRatio={aspectRatio}

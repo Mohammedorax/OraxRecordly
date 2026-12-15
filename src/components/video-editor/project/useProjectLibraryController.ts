@@ -94,10 +94,12 @@ export function useProjectLibraryController({
 
 	const captureProjectThumbnail = useCallback(async () => {
 		const previewHandle = videoPlaybackRef.current;
-		const previewVideo = previewHandle?.video ?? null;
+		// The original is intentionally parked during proxy playback. Refreshing
+		// that parked element would capture the pre-play frame at the new time.
+		const previewVideo = previewHandle?.thumbnailVideo ?? previewHandle?.video ?? null;
 		const previewCanvas = previewHandle?.app?.canvas ?? null;
 
-		if (previewHandle && previewVideo && previewVideo.paused) {
+		if (previewHandle && !previewHandle.isPlaying && previewVideo?.paused) {
 			try {
 				await previewHandle.refreshFrame();
 				await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));

@@ -65,10 +65,21 @@ export function PerformanceSettings() {
 					))}
 				</ChoiceGroup>
 			</SettingsRow>
-			{(["limitBackground", "reduceMotion"] as const).map((key) => {
+			{(["previewProxy", "limitBackground", "reduceMotion"] as const).map((key) => {
 				const title = t(`performance.${key}`, key);
 				return (
-					<SettingsRow key={key} title={title}>
+					<SettingsRow
+						key={key}
+						title={title}
+						description={
+							key === "previewProxy"
+								? t(
+										"performance.previewProxyHint",
+										"Uses temporary disk space. Export uses the original.",
+									)
+								: undefined
+						}
+					>
 						<Switch
 							aria-label={title}
 							checked={preferences[key]}

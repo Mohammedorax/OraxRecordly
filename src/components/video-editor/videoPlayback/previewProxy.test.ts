@@ -1,0 +1,87 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { attachPreviewProxy } from "./previewProxy";
+
+const url = "http://127.0.0.1:34117/video?i=token";
+
+function fixture() {
+	const original = {
+		src: url,
+		videoWidth: 3840,
+		videoHeight: 2160,
+		duration: 12,
+		after: vi.fn(),
+	} as unknown as HTMLVideoElement;
+	const proxy = Object.assign(new EventTarget(), {
+		videoWidth: 1280,
+		videoHeight: 720,
+		duration: 12,
+		dataset: {},
+		pause: vi.fn(),
+		load: vi.fn(),
+		remove: vi.fn(),
+		removeAttribute: vi.fn(),
+		setAttribute: vi.fn(),
+	});
+	const api = {
+		resolveMediaTokenSync: vi.fn(() => "/tmp/real recording.mp4"),
+		createPreviewProxy: vi.fn(async () => ({ success: true, path: "/tmp/preview.mp4" })),
+		releasePreviewProxy: vi.fn(async () => undefined),
+		getLocalMediaUrl: vi.fn(async () => ({
+			success: true,
+			url: "http://localhost:34117/video?i=preview",
+		})),
+	};
+	vi.stubGlobal("window", { electronAPI: api });
+	vi.stubGlobal("document", { createElement: () => proxy });
+	const setProxy = vi.fn();
+	const transport = { setProxy } as unknown as Parameters<typeof attachPreviewProxy>[2];
+	const attach = () => attachPreviewProxy(original, url, transport);
+	return { attach, original, proxy, api, setProxy };
+}
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+});
+
+describe("temporary preview lifecycle", () => {
+	it("keeps the original URL and cleans up only once after a decoder error", async () => {
+		const { attach, original, proxy, api, setProxy } = fixture();
+		const release = attach();
+		await vi.waitFor(() => expect(original.after).toHaveBeenCalledWith(proxy));
+		expect(api.createPreviewProxy).toHaveBeenCalledWith("/tmp/real recording.mp4");
+		expect(setProxy).not.toHaveBeenCalled();
+		proxy.dispatchEvent(new Event("loadeddata"));
+		expect(setProxy).toHaveBeenLastCalledWith(proxy);
+		proxy.dispatchEvent(new Event("error"));
+		expect(setProxy).toHaveBeenLastCalledWith(null);
+		release?.();
+		expect(original.src).toBe(url);
+		expect(proxy.removeAttribute).toHaveBeenCalledWith("src");
+		expect(proxy.remove).toHaveBeenCalledOnce();
+		expect(api.releasePreviewProxy).toHaveBeenCalledExactlyOnceWith("/tmp/real recording.mp4");
+	});
+
+	it("ignores a late proxy after changing projects", async () => {
+		const { attach, original, proxy, api, setProxy } = fixture();
+		attach()?.();
+		await Promise.resolve();
+		proxy.dispatchEvent(new Event("loadeddata"));
+		expect(original.after).not.toHaveBeenCalled();
+		expect(api.getLocalMediaUrl).not.toHaveBeenCalled();
+		expect(api.releasePreviewProxy).toHaveBeenCalledOnce();
+		expect(setProxy).not.toHaveBeenCalledWith(proxy);
+	});
+
+	it.each([
+		{ duration: 11.5 },
+		{ videoWidth: 1200 },
+	])("refuses mismatched metadata %o", async (metadata) => {
+		const { attach, original, proxy, api, setProxy } = fixture();
+		Object.assign(proxy, metadata);
+		attach();
+		await vi.waitFor(() => expect(original.after).toHaveBeenCalled());
+		proxy.dispatchEvent(new Event("loadeddata"));
+		expect(api.releasePreviewProxy).toHaveBeenCalledOnce();
+		expect(setProxy).not.toHaveBeenCalledWith(proxy);
+	});
+});

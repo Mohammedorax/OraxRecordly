@@ -6,6 +6,7 @@ import { registerClipboardHandlers } from "./register/clipboard";
 import { registerExportHandlers } from "./register/export";
 import { registerKeycastHandlers } from "./register/keycast";
 import { registerPermissionHandlers } from "./register/permissions";
+import { registerPreviewProxyHandlers } from "./register/previewProxy";
 import { registerProjectHandlers } from "./register/project";
 import { registerRecordingHandlers } from "./register/recording";
 import { registerScreenshotHandlers } from "./register/screenshot";
@@ -76,6 +77,7 @@ export function registerIpcHandlers(
 	registerScreenshotSettingsHandlers();
 	registerScreenshotLibraryHandlers();
 	registerPermissionHandlers();
+	registerPreviewProxyHandlers();
 	registerAnnouncementHandlers();
 	registerAssetHandlers();
 	registerSystemWallpaperHandlers();

@@ -11,6 +11,7 @@ export const previewQualities = [
 ] as const satisfies readonly PreviewQuality[];
 export interface PerformancePreferences {
 	previewQuality: PreviewQuality;
+	previewProxy: boolean;
 	reduceMotion: boolean;
 	limitBackground: boolean;
 }
@@ -20,6 +21,7 @@ export function normalizePerformancePreferences(value: unknown): PerformancePref
 		value && typeof value === "object" ? (value as Partial<PerformancePreferences>) : {};
 	return {
 		previewQuality: previewQualities.find((q) => q === data.previewQuality) ?? "auto",
+		previewProxy: data.previewProxy === true,
 		reduceMotion: data.reduceMotion === true,
 		limitBackground: data.limitBackground !== false,
 	};
