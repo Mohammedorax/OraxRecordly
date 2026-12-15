@@ -25,7 +25,7 @@ for (const [locale, label, destination] of [
 		const submit = dialog.getByRole("button", { name: `${label} MP4`, exact: true });
 		await expect(submit).toBeInViewport({ ratio: 0.99 });
 		await expect(dialog.getByText(/recordingsrecordings/)).toHaveCount(1);
-		for (const scale of [1.25, 1.5]) {
+		for (const scale of [1.25, 1.5, 2]) {
 			await page.setViewportSize({
 				width: Math.round(1024 / scale),
 				height: Math.round(640 / scale),

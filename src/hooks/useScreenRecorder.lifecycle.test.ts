@@ -7,7 +7,7 @@ const hooks = vi.hoisted(() => ({
 	stateIndex: 0,
 	refIndex: 0,
 }));
-const notifications = vi.hoisted(() => ({ error: vi.fn() }));
+const notifications = vi.hoisted(() => ({ error: vi.fn(), warning: vi.fn() }));
 
 vi.mock("react", () => ({
 	useCallback: (callback: unknown) => callback,
@@ -144,6 +144,30 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("screen recorder lifecycle", () => {
+	it("warns once on disconnected system audio and continues recording video", async () => {
+		const { api, audioTrack } = setup({ systemAudio: true });
+		renderRecorder().setSystemAudioEnabled(true);
+		await startRecording(api);
+		audioTrack.dispatchEvent(new Event("ended"));
+		audioTrack.dispatchEvent(new Event("ended"));
+		expect(notifications.warning).toHaveBeenCalledOnce();
+		expect(TestRecorder.instances[0].state).toBe("recording");
+		await TestRecorder.instances[0].finish("video");
+		expect(api.switchToEditor).toHaveBeenCalledOnce();
+	});
+
+	it("ignores an already finalized recorder and retains the encoder's final chunk", async () => {
+		const { api } = setup();
+		await startRecording(api);
+		const recorder = TestRecorder.instances[0];
+		recorder.onerror?.(new Event("error"));
+		expect(notifications.warning).toHaveBeenCalledOnce();
+		await recorder.finish("salvaged data");
+		await recorder.finish("late event");
+		expect(api.switchToEditor).toHaveBeenCalledOnce();
+		expect(api.storeRecordedVideo).toHaveBeenCalledOnce();
+	});
+
 	it("signals cancellation before waiting for a blocked write", async () => {
 		const { api } = setup();
 		let written!: () => void;

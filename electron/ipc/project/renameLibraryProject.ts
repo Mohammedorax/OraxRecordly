@@ -1,6 +1,11 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { hasProjectBackup, ProjectBackupConflictError, queueProjectOperation } from "./atomicSave";
+import {
+	hasProjectRecovery,
+	ProjectBackupConflictError,
+	queueProjectOperation,
+} from "./atomicSave";
+import { transferProjectHistory } from "./projectHistory";
 
 export async function renameLibraryProject(
 	source: string,
@@ -26,7 +31,7 @@ export async function renameLibraryProject(
 }
 
 async function moveProject(source: string, target: string, sidecars: (path: string) => string[]) {
-	if (await hasProjectBackup(target)) throw new ProjectBackupConflictError();
+	if (await hasProjectRecovery(target)) throw new ProjectBackupConflictError();
 	const original = await fs.lstat(source, { bigint: true });
 	if (!original.isFile()) throw new Error("Project must be a regular file");
 	const unchanged = async (file: string) => {
@@ -57,6 +62,7 @@ async function moveProject(source: string, target: string, sidecars: (path: stri
 		throw error;
 	}
 	// Auxiliary files can be cleaned up independently once the project has moved.
+	await transferProjectHistory(source, target);
 	await Promise.all(
 		sidecars(source).map((file) => fs.rm(file, { force: true }).catch(() => undefined)),
 	);

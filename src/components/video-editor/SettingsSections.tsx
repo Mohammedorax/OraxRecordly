@@ -2,9 +2,10 @@ import { createContext, type ReactNode, useContext, useState } from "react";
 import { ChoiceGroup, ChoiceItem } from "@/components/ui/choice-group";
 import { useScopedT } from "@/contexts/I18nContext";
 
-type Category = "general" | "motion" | "recording" | "files" | "advanced" | "about";
+type Category = "general" | "motion" | "performance" | "recording" | "files" | "advanced" | "about";
 const labels: Record<Category, { key: string; fallback: string }> = {
 	general: { key: "categories.general", fallback: "General" },
+	performance: { key: "categories.performance", fallback: "Performance" },
 	motion: { key: "categories.motion", fallback: "Motion" },
 	recording: { key: "categories.recording", fallback: "Recording" },
 	files: { key: "categories.files", fallback: "Files" },

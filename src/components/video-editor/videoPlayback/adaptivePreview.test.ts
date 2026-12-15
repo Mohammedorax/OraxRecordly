@@ -1,0 +1,44 @@
+import { describe, expect, it } from "vitest";
+import { AdaptivePreview, previewResolution } from "./adaptivePreview";
+
+describe("adaptive preview", () => {
+	it("caps only the backing buffer and handles portrait and ultrawide frames", () => {
+		expect(previewResolution(3840, 2160, 1, "full")).toBe(1);
+		expect(previewResolution(1920, 1080, 2, "balanced")).toBe(1);
+		expect(previewResolution(2160, 3840, 1, "performance")).toBeCloseTo(1 / 3);
+		expect(previewResolution(3840, 1080, 1, "economy")).toBe(0.25);
+		expect(previewResolution(480, 270, 1, "economy")).toBe(1);
+		expect(previewResolution(0, 0, 2, "economy")).toBe(2);
+	});
+
+	it("limits the first 4K upload and keeps small sources at native resolution", () => {
+		expect(new AdaptivePreview(3840, 2160).quality).toBe("balanced");
+		expect(new AdaptivePreview(3840, 2160, true).quality).toBe("economy");
+		expect(new AdaptivePreview(1280, 720).quality).toBe("full");
+	});
+
+	it("requires sustained slowdown and respects cooldown, seeks and stable recovery", () => {
+		const preview = new AdaptivePreview(1920, 1080);
+		for (let t = 0; t < 3000; t += 50) preview.sample(t, 60);
+		expect(preview.quality).toBe("full");
+		preview.sample(3000, 60);
+		expect(preview.quality).toBe("balanced");
+		for (let t = 3100; t < 8000; t += 100) preview.sample(t, 60);
+		expect(preview.quality).toBe("balanced");
+		preview.sample(8100, 60);
+		expect(preview.quality).toBe("performance");
+		preview.resetSample();
+		for (let t = 20000; t < 30000; t += 20) preview.sample(t, 50);
+		expect(preview.quality).toBe("performance");
+		preview.sample(30000, 50);
+		expect(preview.quality).toBe("balanced");
+	});
+
+	it("does not count long background pauses as expensive frames", () => {
+		const preview = new AdaptivePreview(1920, 1080);
+		for (let t = 0; t < 3000; t += 50) preview.sample(t, 60);
+		preview.resetSample();
+		preview.sample(60000, 60);
+		expect(preview.quality).toBe("full");
+	});
+});

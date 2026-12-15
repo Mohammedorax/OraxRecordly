@@ -11,6 +11,7 @@ import {
 	readMissingProjectRecording,
 	relinkProjectRecording,
 } from "./manager";
+import { rememberOpenedProject } from "./projectRevision";
 import { projectDialogLanguage } from "./recoveryDialog";
 
 export type RecordingRelinkLabels = {
@@ -128,11 +129,13 @@ export async function promptToRelinkProjectRecording(
 			: dialog.showMessageBox(confirm));
 		if (confirmation.response !== 1 || sender.isDestroyed())
 			return { success: false, canceled: true };
-		return await relinkProjectRecording(
+		const result = await relinkProjectRecording(
 			normalizedPath,
 			project.videoPath,
 			selection.filePaths[0],
 		);
+		rememberOpenedProject(sender, result);
+		return result;
 	} finally {
 		openRelinks.delete(sender);
 	}

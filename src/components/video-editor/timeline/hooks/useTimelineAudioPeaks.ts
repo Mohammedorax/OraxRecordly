@@ -79,12 +79,18 @@ export function useTimelineAudioPeaks(
 
 		setLoading(true);
 		let cancelled = false;
+		const controller = new AbortController();
 
 		const run = async () => {
 			const tryGenerate = async (resource: string): Promise<AudioPeaksData> => {
 				const resolvedUrl = await resolveMediaResourceUrl(resource);
 				const versionedUrl = getVersionedAudioResourceUrl(resolvedUrl, resourceVersion);
-				return waveformGenerator.generate(versionedUrl, peakCount, resourceVersion);
+				return waveformGenerator.generate(
+					versionedUrl,
+					peakCount,
+					resourceVersion,
+					controller.signal,
+				);
 			};
 
 			try {
@@ -98,6 +104,7 @@ export function useTimelineAudioPeaks(
 				// fallthrough
 			}
 
+			if (cancelled) return;
 			if (!enableSourceSidecarFallback && fallbackResources.length === 0) {
 				if (!cancelled && sourceRef.current === mediaResource) {
 					setLoading(false);
@@ -122,6 +129,7 @@ export function useTimelineAudioPeaks(
 				new Set([...fallbackResources, ...sourceSidecarCandidates]),
 			);
 			for (const candidate of candidates) {
+				if (cancelled) return;
 				try {
 					const result = await tryGenerate(candidate);
 					if (!cancelled && sourceRef.current === mediaResource) {
@@ -143,6 +151,7 @@ export function useTimelineAudioPeaks(
 
 		return () => {
 			cancelled = true;
+			controller.abort();
 		};
 	}, [
 		enabled,

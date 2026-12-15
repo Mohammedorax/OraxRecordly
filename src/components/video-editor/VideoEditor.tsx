@@ -13,6 +13,7 @@ import { EditorShell } from "./layout/EditorShell";
 import { useEditorSettingsPanelProps } from "./layout/useEditorSettingsPanelProps";
 import { useEditorProjectController } from "./project/useEditorProjectController";
 import { useProjectLibraryController } from "./project/useProjectLibraryController";
+import { useSessionRecovery } from "./project/useSessionRecovery";
 import { getDevOpenRecordingConfig, getSmokeExportConfig } from "./smokeExportConfig";
 import { useAppearanceState } from "./state/useAppearanceState";
 import { useEditorUiState } from "./state/useEditorUiState";
@@ -321,6 +322,19 @@ export default function VideoEditor() {
 		annotationCommands,
 	} = editing;
 	const { effectiveSpeedRegions, effectiveZoomRegions } = projection;
+	useSessionRecovery({
+		id:
+			!loading && !project.projectBrowserOpen && isPreviewReady && duration > 0
+				? (project.lastSavedSnapshot?.projectId ?? null)
+				: null,
+		time: currentTime,
+		duration,
+		clip: timeline.selectedClipId,
+		clips: timeline.clipRegions,
+		select: timeline.setSelectedClipId,
+		player: videoPlaybackRef,
+		timeline: timelineRef,
+	});
 
 	const exportController = useEditorExportController({
 		t,

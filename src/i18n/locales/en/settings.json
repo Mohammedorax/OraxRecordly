@@ -438,6 +438,29 @@
 		"general": "General",
 		"motion": "Motion",
 		"recording": "Recording",
-		"regionLabel": "{{category}} settings"
+		"regionLabel": "{{category}} settings",
+		"performance": "Performance"
+	},
+	"performance": {
+		"quality": "Preview quality",
+		"hint": "Auto adjusts playback and restores clarity when paused. Recording and export quality are unchanged.",
+		"auto": "Auto",
+		"full": "Full",
+		"balanced": "Balanced · 1080p",
+		"performance": "Performance · 720p",
+		"economy": "Economy · 540p",
+		"limitBackground": "Defer thumbnails when the editor is hidden",
+		"reduceMotion": "Reduce interface motion",
+		"saveError": "Unable to save your preferences.",
+		"measureError": "Unable to read performance data.",
+		"snapshot": "App resource usage",
+		"privacy": "One local sample of all app processes. No data is sent.",
+		"measure": "Measure now",
+		"measuring": "Measuring…",
+		"cpu": "CPU",
+		"memory": "Memory",
+		"processes": "Processes",
+		"resume": "An earlier editing session was interrupted.",
+		"restore": "Restore position"
 	}
 }

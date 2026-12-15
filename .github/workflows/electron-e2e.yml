@@ -1,6 +1,7 @@
 name: Electron E2E
 
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     branches: [main, 'codex/export-platform-qa']
@@ -9,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: electron-e2e-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

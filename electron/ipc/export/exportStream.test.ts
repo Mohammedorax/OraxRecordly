@@ -18,6 +18,7 @@ vi.mock("electron", () => ({
 }));
 
 import {
+	assertExportStreamOwner,
 	cleanupAllExportStreams,
 	closeExportStream,
 	discardOwnedExportPath,
@@ -35,6 +36,15 @@ async function readBytes(filePath: string): Promise<Uint8Array> {
 }
 
 describe("exportStream", () => {
+	it("rejects writes, closes and saves from a different renderer", async () => {
+		const { tempPath, streamId } = await openExportStream({ extension: "mp4" }, 42);
+		expect(() => assertExportStreamOwner(streamId, 42)).not.toThrow();
+		expect(() => assertExportStreamOwner(streamId, 43)).toThrow();
+		expect(isOwnedExportPath(tempPath, 42)).toBe(true);
+		expect(isOwnedExportPath(tempPath, 43)).toBe(false);
+		await closeExportStream(streamId, { abort: true });
+		expect(() => assertExportStreamOwner(streamId, 42)).toThrow();
+	});
 	const openedTempPaths: string[] = [];
 
 	beforeAll(async () => {

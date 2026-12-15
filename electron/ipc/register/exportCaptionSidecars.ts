@@ -116,11 +116,17 @@ export async function writeCaptionSidecars(
 	const basePath = path.join(parsed.dir, parsed.name);
 
 	if (payload.format === "srt" || payload.format === "both") {
-		await fs.writeFile(`${basePath}.srt`, serializeSrt(payload.cues), "utf8");
+		await fs.writeFile(`${basePath}.srt`, serializeSrt(payload.cues), {
+			flag: "wx",
+			flush: true,
+		});
 	}
 
 	if (payload.format === "vtt" || payload.format === "both") {
-		await fs.writeFile(`${basePath}.vtt`, serializeVtt(payload.cues), "utf8");
+		await fs.writeFile(`${basePath}.vtt`, serializeVtt(payload.cues), {
+			flag: "wx",
+			flush: true,
+		});
 	}
 }
 

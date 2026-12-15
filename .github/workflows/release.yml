@@ -1,8 +1,7 @@
 name: Publish Release
 
 on:
-  release:
-    types: [published]
+  # The signed pipeline is opt-in. Never overwrite a staged unsigned release.
   workflow_dispatch:
     inputs:
       tag_name:

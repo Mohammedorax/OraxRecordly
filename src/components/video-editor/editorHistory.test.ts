@@ -27,6 +27,40 @@ function createSnapshot(id: string | null): EditorHistorySnapshot {
 }
 
 describe("editorHistory", () => {
+	it("retains shared payloads once and removes the oldest distinct payload first", () => {
+		const stack = createEditorHistoryStack();
+		const first = createSnapshot("1");
+		first.autoCaptions = [
+			{ text: "x".repeat(4000) } as EditorHistorySnapshot["autoCaptions"][number],
+		];
+		const second = { ...first, selectedClipId: "2" };
+		const third = {
+			...first,
+			selectedClipId: "3",
+			autoCaptions: structuredClone(first.autoCaptions),
+		};
+		for (const snapshot of [first, second, third])
+			recordEditorHistorySnapshot(stack, snapshot, { maxBytes: 12000 });
+		expect(stack.past).toEqual([first, second]);
+		recordEditorHistorySnapshot(stack, createSnapshot("4"), { maxBytes: 12000 });
+		expect(stack.past).toEqual([third]);
+	});
+	it("does not drop the active edit or leak mutations through undo and redo", () => {
+		const stack = createEditorHistoryStack();
+		const first = createSnapshot("1");
+		const second = createSnapshot("2");
+		recordEditorHistorySnapshot(stack, first);
+		recordEditorHistorySnapshot(stack, second);
+		const undone = undoEditorHistoryStack(stack, second);
+		if (!undone) throw new Error("expected undo");
+		undone.selectedClipId = "external";
+		redoEditorHistoryStack(stack, undone);
+		expect(stack.past[0].selectedClipId).toBe("clip-1");
+		const last = createSnapshot("3");
+		recordEditorHistorySnapshot(stack, last, { maxBytes: 1 });
+		expect(stack.current).toBe(last);
+		expect(stack.past).toEqual([]);
+	});
 	it("initializes without adding undo history", () => {
 		const stack = createEditorHistoryStack();
 		const snapshot = createSnapshot("first");

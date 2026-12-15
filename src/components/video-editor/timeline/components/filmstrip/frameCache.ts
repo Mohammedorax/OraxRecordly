@@ -1,4 +1,5 @@
 import { getRenderableVideoUrl } from "@/lib/assetPath";
+import { getPerformancePreferences } from "@/lib/performancePreferences";
 
 // One background decoder at a time; never seek the editor's playback element.
 let queue: Promise<unknown> = Promise.resolve();
@@ -22,7 +23,12 @@ export function frameCacheKey(path: string, timeMs: number) {
 
 /** Cached frame for a key, or undefined when it was never decoded/evicted. */
 export function readCachedFrame(key: string): ImageBitmap | undefined {
-	return frames.get(key);
+	const frame = frames.get(key);
+	if (frame) {
+		frames.delete(key);
+		frames.set(key, frame);
+	}
+	return frame;
 }
 
 /**
@@ -33,6 +39,7 @@ export function readCachedFrame(key: string): ImageBitmap | undefined {
 export function writeCachedFrame(key: string, frame: ImageBitmap): void {
 	const previous = frames.get(key);
 	if (previous && previous !== frame) previous.close();
+	frames.delete(key);
 	frames.set(key, frame);
 	while (frames.size > MAX_CACHED_FRAMES) {
 		const oldest = frames.keys().next().value;
@@ -104,6 +111,22 @@ export function extractFilmstrip(
 	// The clip already unmounted or scrolled away; don't queue work for it.
 	if (signal.aborted) return Promise.resolve([]);
 	const job = queue.then(async () => {
+		if (
+			typeof document !== "undefined" &&
+			document.hidden &&
+			!signal.aborted &&
+			getPerformancePreferences().limitBackground
+		) {
+			await new Promise<void>((resolve) => {
+				const resume = () => {
+					document.removeEventListener("visibilitychange", resume);
+					signal.removeEventListener("abort", resume);
+					resolve();
+				};
+				document.addEventListener("visibilitychange", resume);
+				signal.addEventListener("abort", resume, { once: true });
+			});
+		}
 		if (signal.aborted) return [];
 		const keys = times.map((time) => frameCacheKey(path, time));
 		if (keys.every((key) => frames.has(key))) return keys.map((key) => readCachedFrame(key)!);

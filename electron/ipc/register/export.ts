@@ -9,6 +9,7 @@ import { HIDDEN_WINDOW_OPTIONS } from "../../childProcess";
 import { acquireExportActivity, releaseExportActivity } from "../../exportPowerGuard";
 import { ensureExportDirectory, resolveAvailableExportPath } from "../export/exportDirectory";
 import {
+	assertExportStreamOwner,
 	cleanupAllExportStreams,
 	closeExportStream,
 	discardOwnedExportPath,
@@ -45,6 +46,8 @@ import {
 	sendNativeVideoExportWriteFrameResult,
 	settleNativeVideoExportWriteFrameRequest,
 } from "../export/native-video";
+import { moveExportedTempFile, saveExportBuffer } from "../export/publishExport";
+import { validateExport } from "../export/validateExport";
 import { getFfmpegBinaryPath } from "../ffmpeg/binary";
 import {
 	buildNativeH264StreamExportArgs,
@@ -66,10 +69,25 @@ import {
 	writeCaptionSidecarsBestEffort,
 } from "./exportCaptionSidecars";
 
-function getPartialExportDestinationPath(destinationPath: string) {
-	const parsed = path.parse(destinationPath);
-	const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-	return path.join(parsed.dir, `.recordly-partial-${parsed.name}-${suffix}${parsed.ext}`);
+export { moveExportedTempFile } from "../export/publishExport";
+
+const exportSaveControllers = new WeakMap<WebContents, AbortController>();
+
+function saveOptions(sender: WebContents, expected?: Parameters<typeof validateExport>[2]) {
+	let controller = exportSaveControllers.get(sender);
+	if (!controller) {
+		controller = new AbortController();
+		exportSaveControllers.set(sender, controller);
+	}
+	const { signal } = controller;
+	const checkActive = () => {
+		signal.throwIfAborted();
+		if (sender.isDestroyed() || sender.isCrashed()) throw new Error("Export session ended");
+	};
+	return {
+		checkActive,
+		validate: (file: string) => validateExport(file, checkActive, expected, signal),
+	};
 }
 
 const MAX_IN_MEMORY_EXPORT_BYTES = 0x7fffffff;
@@ -80,77 +98,6 @@ function getInMemoryExportTooLargeMessage(byteLength: number) {
 	}
 
 	return "Export is too large for the legacy in-memory save path. Please retry with temp-file streaming enabled.";
-}
-
-export async function moveExportedTempFile(tempPath: string, destinationPath: string) {
-	await fs.mkdir(path.dirname(destinationPath), { recursive: true });
-	try {
-		await fs.rename(tempPath, destinationPath);
-		return;
-	} catch (error) {
-		const code = (error as NodeJS.ErrnoException).code;
-		if (code !== "EXDEV" && code !== "EPERM" && code !== "ENOTEMPTY" && code !== "EEXIST") {
-			throw error;
-		}
-		// Cross-device or Windows permission quirks — fall back to copy + unlink so
-		// exporting to a different volume still works.
-	}
-
-	const partialDestinationPath = getPartialExportDestinationPath(destinationPath);
-	try {
-		await fs.copyFile(tempPath, partialDestinationPath);
-		try {
-			await fs.rename(partialDestinationPath, destinationPath);
-		} catch (renameError) {
-			const code = (renameError as NodeJS.ErrnoException).code;
-			if (code !== "EEXIST" && code !== "EPERM") {
-				throw renameError;
-			}
-
-			const backupDestinationPath = getPartialExportDestinationPath(destinationPath);
-			let movedExistingDestination = false;
-			try {
-				await fs.rename(destinationPath, backupDestinationPath);
-				movedExistingDestination = true;
-			} catch (backupError) {
-				if ((backupError as NodeJS.ErrnoException).code !== "ENOENT") {
-					throw backupError;
-				}
-			}
-
-			try {
-				await fs.rename(partialDestinationPath, destinationPath);
-			} catch (replaceError) {
-				if (movedExistingDestination) {
-					await fs.rename(backupDestinationPath, destinationPath).catch(() => undefined);
-				}
-				throw replaceError;
-			}
-
-			if (movedExistingDestination) {
-				await fs.rm(backupDestinationPath, { force: true }).catch((cleanupError) => {
-					console.warn(
-						`[export] Failed to remove backup file after replace (${backupDestinationPath}):`,
-						cleanupError,
-					);
-				});
-			}
-		}
-		try {
-			await fs.rm(tempPath, { force: true });
-		} catch (unlinkError) {
-			// Copy succeeded, so the export itself is safe; surface the leaked temp
-			// path instead of silently swallowing the failure so operators can
-			// reclaim disk space manually if the OS temp reaper misses it.
-			console.warn(
-				`[export] Failed to remove temp file after cross-volume copy (${tempPath}):`,
-				unlinkError,
-			);
-		}
-	} catch (error) {
-		await fs.rm(partialDestinationPath, { force: true }).catch(() => undefined);
-		throw error;
-	}
 }
 
 async function resolveAllowedReadableFilePath(
@@ -336,6 +283,10 @@ async function registerRendererExportPath(
 }
 
 export function registerExportHandlers() {
+	ipcMain.on("cancel-export-save", ({ sender }) => {
+		exportSaveControllers.get(sender)?.abort();
+		exportSaveControllers.delete(sender);
+	});
 	ipcMain.handle(
 		"native-video-export-start",
 		async (
@@ -801,7 +752,7 @@ export function registerExportHandlers() {
 	ipcMain.handle(
 		"mux-exported-video-audio-from-path",
 		async (event, videoPath: string, options?: NativeVideoExportFinishOptions) => {
-			if (typeof videoPath !== "string" || !isOwnedExportPath(videoPath)) {
+			if (typeof videoPath !== "string" || !isOwnedExportPath(videoPath, event.sender.id)) {
 				return {
 					success: false,
 					error: "Video path is not an app-managed export temp",
@@ -898,8 +849,9 @@ export function registerExportHandlers() {
 
 	ipcMain.handle(
 		"export-stream-write",
-		async (_event, streamId: string, position: number, chunk: Uint8Array) => {
+		async (event, streamId: string, position: number, chunk: Uint8Array) => {
 			try {
+				assertExportStreamOwner(streamId, event.sender.id);
 				await writeToExportStream(streamId, position, chunk);
 				return { success: true };
 			} catch (error) {
@@ -910,8 +862,9 @@ export function registerExportHandlers() {
 
 	ipcMain.handle(
 		"export-stream-close",
-		async (_event, streamId: string, options?: { abort?: boolean }) => {
+		async (event, streamId: string, options?: { abort?: boolean }) => {
 			try {
+				assertExportStreamOwner(streamId, event.sender.id);
 				const result = await closeExportStream(streamId, options);
 				return {
 					success: true,
@@ -952,6 +905,7 @@ export function registerExportHandlers() {
 				const filters = isGif
 					? [{ name: "GIF Image", extensions: ["gif"] }]
 					: [{ name: "MP4 Video", extensions: ["mp4"] }];
+				const publication = saveOptions(event.sender);
 				const parentWindow = BrowserWindow.fromWebContents(event.sender);
 				const saveDialogOptions: SaveDialogOptions = {
 					title: isGif ? "Save Exported GIF" : "Save Exported Video",
@@ -972,7 +926,7 @@ export function registerExportHandlers() {
 					};
 				}
 
-				await fs.writeFile(result.filePath, Buffer.from(videoData));
+				await saveExportBuffer(videoData, result.filePath, publication);
 				const captionSidecarResult = await writeCaptionSidecarsBestEffort(
 					result.filePath,
 					sidecarPayload,
@@ -1001,7 +955,7 @@ export function registerExportHandlers() {
 	ipcMain.handle(
 		"write-exported-video-to-path",
 		async (
-			_event,
+			event,
 			videoData: ArrayBuffer,
 			outputPath: string,
 			captionSidecar?: CaptionSidecarPayload,
@@ -1019,8 +973,18 @@ export function registerExportHandlers() {
 				}
 
 				const resolvedPath = path.resolve(outputPath);
-				await fs.mkdir(path.dirname(resolvedPath), { recursive: true });
-				await fs.writeFile(resolvedPath, Buffer.from(videoData));
+				// Automated export diagnostics use this IPC for the small JSON report.
+				const smokeReport =
+					process.env.RECORDLY_SMOKE_EXPORT === "1" &&
+					process.env.RECORDLY_SMOKE_EXPORT_OUTPUT &&
+					resolvedPath ===
+						path.resolve(process.env.RECORDLY_SMOKE_EXPORT_OUTPUT + ".report.json");
+				const publication = saveOptions(event.sender);
+				await saveExportBuffer(
+					videoData,
+					resolvedPath,
+					smokeReport ? { checkActive: publication.checkActive } : publication,
+				);
 				const captionSidecarResult = await writeCaptionSidecarsBestEffort(
 					resolvedPath,
 					sidecarPayload,
@@ -1182,18 +1146,20 @@ export function registerExportHandlers() {
 			payload: {
 				tempPath: string;
 				fileName: string;
+				expected?: Parameters<typeof validateExport>[2];
 				outputPath?: string | null;
 				saveDirectory?: string | null;
 				captionSidecar?: CaptionSidecarPayload;
 			},
 		) => {
 			const tempPath = payload?.tempPath;
+			const publication = saveOptions(event.sender, payload?.expected);
 			const fileName = payload?.fileName;
 			if (typeof tempPath !== "string" || typeof fileName !== "string") {
 				return { success: false, error: "Invalid finalize-exported-video payload" };
 			}
 
-			if (!isTempPathSafe(tempPath) || !isOwnedExportPath(tempPath)) {
+			if (!isTempPathSafe(tempPath) || !isOwnedExportPath(tempPath, event.sender.id)) {
 				return {
 					success: false,
 					error: "Temp path is not an app-managed export temp",
@@ -1211,7 +1177,7 @@ export function registerExportHandlers() {
 
 			try {
 				const sidecarPayload = parseCaptionSidecarPayload(payload.captionSidecar);
-				const completeSave = async (resolvedPath: string) => {
+				const completeSave = async (resolvedPath: string, exclusive = false) => {
 					const source = path.resolve(tempPath);
 					const destination = path.resolve(resolvedPath);
 					const samePath =
@@ -1222,7 +1188,10 @@ export function registerExportHandlers() {
 						throw new Error("Select a destination other than the export temp file");
 					if (
 						!(await moveOwnedExportPath(tempPath, () =>
-							moveExportedTempFile(tempPath, resolvedPath),
+							moveExportedTempFile(tempPath, resolvedPath, {
+								...publication,
+								exclusive,
+							}),
 						))
 					) {
 						throw new Error("Export temp is no longer available to save");
@@ -1259,9 +1228,17 @@ export function registerExportHandlers() {
 						};
 					}
 					await fs.mkdir(resolvedDirectory, { recursive: true });
-					return await completeSave(
-						await resolveAvailableExportPath(resolvedDirectory, fileName),
-					);
+					for (let retry = 0; ; retry++) {
+						try {
+							return await completeSave(
+								await resolveAvailableExportPath(resolvedDirectory, fileName),
+								true,
+							);
+						} catch (error) {
+							if ((error as NodeJS.ErrnoException).code !== "EEXIST" || retry >= 8)
+								throw error;
+						}
+					}
 				}
 
 				const isGif = fileName.toLowerCase().endsWith(".gif");
@@ -1303,11 +1280,11 @@ export function registerExportHandlers() {
 		},
 	);
 
-	ipcMain.handle("discard-exported-temp", async (_event, tempPath: string) => {
+	ipcMain.handle("discard-exported-temp", async (event, tempPath: string) => {
 		if (typeof tempPath !== "string" || tempPath.length === 0) {
 			return { success: false, error: "Invalid temp path" };
 		}
-		if (!isTempPathSafe(tempPath) || !isOwnedExportPath(tempPath)) {
+		if (!isTempPathSafe(tempPath) || !isOwnedExportPath(tempPath, event.sender.id)) {
 			return {
 				success: false,
 				error: "Temp path is not an app-managed export temp",

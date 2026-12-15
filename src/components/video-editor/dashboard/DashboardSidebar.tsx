@@ -37,7 +37,7 @@ export function DashboardSidebar({
 		<>
 			<aside
 				aria-label={t("dashboard.libraryNavigation", "Library navigation")}
-				className="flex w-48 shrink-0 flex-col bg-transparent px-4 pb-5 pt-12 lg:w-56"
+				className="dashboard-sidebar custom-scrollbar flex min-h-0 w-48 shrink-0 flex-col overflow-y-auto bg-transparent px-4 pb-5 pt-12 max-sm:w-40 max-sm:px-2 lg:w-56"
 			>
 				<div className="mb-4 flex h-10 items-center gap-2.5 px-3">
 					<img
@@ -115,7 +115,7 @@ export function DashboardSidebar({
 						<Plus className="size-3.5" />
 					</Button>
 				</div>
-				<div className="min-h-0 flex-1 overflow-y-auto space-y-1">
+				<div className="dashboard-folders min-h-0 flex-1 overflow-y-auto space-y-1">
 					{folders.map((folder) => (
 						<FolderRow
 							key={folder.id}

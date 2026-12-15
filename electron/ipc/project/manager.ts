@@ -36,6 +36,7 @@ import {
 } from "../utils";
 import { getProjectBackupPath, writeProjectFileAtomically } from "./atomicSave";
 import { createUntitledProject } from "./createUntitledProject";
+import { readProjectHistory } from "./projectHistory";
 import { persistRecentMetadata } from "./recentMetadata";
 import { hasFreshProjectThumbnail } from "./thumbnailFreshness";
 
@@ -449,15 +450,30 @@ export async function openProjectWithBackupRecovery(
 	if (original.success || original.code !== "project-invalid" || !canRecover) return original;
 
 	let backup: unknown;
-	let modified: Date;
+	let modified: Date | undefined;
 	try {
 		const backupPath = selectedBackup ? filePath : getProjectBackupPath(sourcePath);
-		modified = (await fs.stat(backupPath)).mtime;
+		const info = await fs.lstat(backupPath);
+		if (!info.isFile()) throw new Error("Invalid project backup");
+		modified = info.mtime;
 		backup = parseJsonWithByteOrderMark(await fs.readFile(backupPath, "utf-8"));
 	} catch {
-		return original;
+		if (selectedBackup) return original;
 	}
-	if (!isLoadableProjectData(backup)) return original;
+	if (!selectedBackup && !isLoadableProjectData(backup)) {
+		for await (const snapshot of readProjectHistory(sourcePath)) {
+			try {
+				backup = parseJsonWithByteOrderMark(snapshot.contents);
+				if (isLoadableProjectData(backup)) {
+					modified = snapshot.modified;
+					break;
+				}
+			} catch {
+				// Check earlier generations without modifying the damaged files.
+			}
+		}
+	}
+	if (!modified || !isLoadableProjectData(backup)) return original;
 	const mediaSources = await resolveProjectMediaSources(backup);
 	if (!mediaSources.success && mediaSources.code !== "media-missing") return original;
 
@@ -602,10 +618,13 @@ export async function relinkProjectRecording(
 		realProjectPath,
 		JSON.stringify({ ...project, videoPath: replacement }, null, 2),
 		async () => {
-			const currentProject = await readMissingProjectRecording(realProjectPath);
+			const raw = await fs.readFile(realProjectPath, "utf8");
+			const currentProject = parseJsonWithByteOrderMark(raw);
 			if (JSON.stringify(currentProject) !== JSON.stringify(project)) {
 				throw new Error("The project changed while the recording was being verified");
 			}
+			await readMissingProjectRecording(realProjectPath);
+			return raw;
 		},
 	);
 	return loadProjectFromPath(projectPath);

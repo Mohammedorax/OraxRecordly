@@ -1,6 +1,7 @@
 name: Apple Silicon native verification
 
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     branches: ['codex/macos-native-qa-*']

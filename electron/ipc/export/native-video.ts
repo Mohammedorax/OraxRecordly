@@ -2100,8 +2100,20 @@ export async function getNativeExportCapabilities(): Promise<NativeExportCapabil
 }
 
 export async function resolveExperimentalNvidiaCudaExportScriptPath() {
+	// Retail builds omit the experimental compositor. Never resolve a wrapper
+	// from the current directory or environment when running an installed app.
 	if (process.platform !== "win32") {
 		return null;
+	}
+	if (app.isPackaged) {
+		const root = path.join(
+			app.getAppPath().replace(/app\.asar$/, "app.asar.unpacked"),
+			"electron",
+			"native",
+		);
+		const binary = path.join(root, "bin", "win32-x64", "recordly-nvidia-cuda-compositor.exe");
+		const script = path.join(root, "nvidia-cuda-compositor", "run-mp4-pipeline.mjs");
+		return (await pathExists(binary)) && (await pathExists(script)) ? script : null;
 	}
 
 	const candidates: string[] = [];

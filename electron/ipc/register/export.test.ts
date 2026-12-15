@@ -4,14 +4,16 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
-import { ipcMain } from "electron";
+import { app, ipcMain } from "electron";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getActiveExportActivityCount } from "../../exportPowerGuard";
+import { discardOwnedExportPath, registerOwnedExportPath } from "../export/exportStream";
 import {
 	exportNativeStaticLayoutVideo,
 	nativeStaticLayoutExportSessions,
 	nativeVideoExportSessions,
 } from "../export/native-video";
+import * as validator from "../export/validateExport";
 
 vi.mock("node:child_process", async (original) => ({
 	...(await original<typeof import("node:child_process")>()),
@@ -135,6 +137,41 @@ it("releases only the abandoned renderer's native exports on crash and close", a
 		nativeStaticLayoutExportSessions.delete("layout");
 		await cancel(first.event, first.id);
 		await cancel(second.event, second.id);
+	}
+});
+
+it("cancels pending validation for the sender before publication, without poisoning a retry", async () => {
+	const dir = await makeTempDir();
+	vi.spyOn(app, "getPath").mockReturnValue(dir);
+	const tempPath = path.join(dir, "render.mp4");
+	const outputPath = path.join(dir, "destination.mp4");
+	await fs.writeFile(tempPath, "new");
+	await fs.writeFile(outputPath, "old");
+	const sender = { id: 17, isDestroyed: () => false, isCrashed: () => false };
+	const event = { sender } as unknown as Electron.IpcMainInvokeEvent;
+	await registerOwnedExportPath(tempPath, { rendererId: sender.id });
+	registerExportHandlers();
+	const finalize = new Map(vi.mocked(ipcMain.handle).mock.calls).get("finalize-exported-video")!;
+	const cancel = new Map(vi.mocked(ipcMain.on).mock.calls).get("cancel-export-save")!;
+	const payload = { tempPath, fileName: "out.mp4", outputPath };
+	const validation = vi
+		.spyOn(validator, "validateExport")
+		.mockImplementationOnce(async (_file, _check, _expected, signal) => {
+			cancel({ sender: { id: 18 } } as unknown as Electron.IpcMainEvent);
+			expect(signal?.aborted).toBe(false);
+			cancel({ sender } as unknown as Electron.IpcMainEvent);
+			expect(signal?.aborted).toBe(true);
+		});
+	try {
+		expect((await finalize(event, payload)).success).toBe(false);
+		expect(validation).toHaveBeenCalledOnce();
+		expect(await fs.readFile(outputPath, "utf8")).toBe("old");
+		expect(await fs.readFile(tempPath, "utf8")).toBe("new");
+		validation.mockResolvedValueOnce(undefined);
+		expect((await finalize(event, payload)).success).toBe(true);
+		expect(await fs.readFile(outputPath, "utf8")).toBe("new");
+	} finally {
+		await discardOwnedExportPath(tempPath);
 	}
 });
 

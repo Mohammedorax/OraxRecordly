@@ -1,0 +1,88 @@
+import { Sprite, Texture, type VideoSource } from "pixi.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { PreviewFrameScaler } from "./previewFrameScaler";
+
+function fixture() {
+	const video = {
+		videoWidth: 3840,
+		videoHeight: 2160,
+		readyState: 4,
+		seeking: false,
+		requestVideoFrameCallback: vi.fn((_callback: () => void) => 42),
+		cancelVideoFrameCallback: vi.fn(),
+	};
+	const source = { autoUpdate: true, update: vi.fn() };
+	const sprite = new Sprite(Texture.EMPTY);
+	const drawImage = vi.fn();
+	vi.stubGlobal("document", {
+		createElement() {
+			const canvas = { getContext: () => ({ canvas, drawImage }) };
+			return canvas;
+		},
+	});
+	const scaler = new PreviewFrameScaler(
+		video as unknown as HTMLVideoElement,
+		source as unknown as VideoSource,
+		sprite,
+	);
+	return { scaler, sprite, video, source, drawImage };
+}
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+});
+
+describe("preview frame scaling", () => {
+	it("coalesces video callbacks and preserves the original geometry for overlays", () => {
+		const { scaler, sprite, video, source, drawImage } = fixture();
+		scaler.update("economy");
+		const reduced = sprite.texture;
+		expect([reduced.width, reduced.height]).toEqual([3840, 2160]);
+		expect([reduced.source.pixelWidth, reduced.source.pixelHeight]).toEqual([960, 540]);
+		expect(source.autoUpdate).toBe(false);
+		scaler.update("economy");
+		expect(drawImage).toHaveBeenCalledTimes(1);
+		video.requestVideoFrameCallback.mock.calls[0][0]();
+		scaler.update("economy");
+		expect(drawImage).toHaveBeenCalledTimes(2);
+		scaler.update("full");
+		expect(video.cancelVideoFrameCallback).toHaveBeenCalledWith(42);
+		expect(reduced.destroyed).toBe(true);
+		expect(sprite.texture).toBe(Texture.EMPTY);
+		expect(source.autoUpdate).toBe(true);
+		expect(source.update).toHaveBeenCalledTimes(1);
+		sprite.destroy();
+	});
+
+	it("suspends during a seek, redraws on seek completion and releases resources", () => {
+		const { scaler, sprite, video, drawImage } = fixture();
+		scaler.update("balanced");
+		const first = sprite.texture;
+		video.seeking = true;
+		scaler.update("performance");
+		expect(drawImage).toHaveBeenCalledTimes(1);
+		video.seeking = false;
+		scaler.invalidate();
+		scaler.update("performance");
+		expect(first.destroyed).toBe(true);
+		expect(drawImage).toHaveBeenLastCalledWith(video, 0, 0, 1280, 720);
+		scaler.dispose();
+		expect(sprite.texture.destroyed).toBe(true);
+		sprite.destroy();
+	});
+
+	it("restores direct playback on a failed canvas draw and avoids retry storms", () => {
+		const { scaler, sprite, source, drawImage } = fixture();
+		vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		drawImage.mockImplementation(() => {
+			throw new Error("lost canvas");
+		});
+		scaler.update("performance");
+		scaler.update("performance");
+		expect(drawImage).toHaveBeenCalledTimes(1);
+		expect(sprite.texture).toBe(Texture.EMPTY);
+		expect(source.autoUpdate).toBe(true);
+		sprite.destroy();
+	});
+});

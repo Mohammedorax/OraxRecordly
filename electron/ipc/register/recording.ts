@@ -54,6 +54,7 @@ import {
 	recoverBrowserCaptures,
 	storeCompleteRecording,
 } from "../recording/browserCapture";
+import { reviewInterruptedCapture } from "../recording/browserRecoveryDialog";
 import {
 	getCompanionAudioFallbackInfo,
 	getFileSizeIfPresent,
@@ -1985,7 +1986,14 @@ export function registerRecordingHandlers(
 	);
 
 	void getRecordingOutputDir()
-		.then((dir) => recoverBrowserCaptures(dir, getFfmpegBinaryPath(), validateRecordedVideo))
+		.then((dir) =>
+			recoverBrowserCaptures(
+				dir,
+				getFfmpegBinaryPath(),
+				validateRecordedVideo,
+				reviewInterruptedCapture,
+			),
+		)
 		.then((paths) => {
 			if (paths.length) console.info("Recovered interrupted recordings:", paths.length);
 		})

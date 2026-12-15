@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { BrowserWindow, dialog, ipcMain, shell, type WebContents } from "electron";
 import { getDefaultRecordingsDir } from "../../appPaths";
 import { buildMediaUrl, getMediaServerBaseUrl } from "../../mediaServer";
 import { LEGACY_PROJECT_FILE_EXTENSIONS, PROJECT_FILE_EXTENSION } from "../constants";
@@ -30,8 +30,16 @@ import {
 	saveProjectThumbnail,
 	saveRecentProjectPaths,
 } from "../project/manager";
+import { transferProjectHistory } from "../project/projectHistory";
+import {
+	editorProjectPath,
+	forgetEditorProject,
+	rememberEditorRename,
+	rememberProjectRevision,
+	revisionChanged,
+} from "../project/projectRevision";
 import { persistRecentMetadata } from "../project/recentMetadata";
-import { openProjectWithRecoveryDialog } from "../project/recoveryDialog";
+import { openProjectWithRecoveryDialog, projectDialogLanguage } from "../project/recoveryDialog";
 import {
 	promptToRelinkProjectRecording,
 	type RecordingRelinkLabels,
@@ -169,6 +177,7 @@ class ProjectSaveConflictError extends Error {}
  * the save queue, before rotating the previous file into the recovery slot.
  */
 async function verifyProjectForSave(
+	sender: WebContents,
 	filePath: string,
 	incoming: unknown,
 	mode: "existing" | "named",
@@ -192,6 +201,20 @@ async function verifyProjectForSave(
 		throw conflict;
 	}
 	if (!isLoadableProjectData(saved)) throw conflict;
+	if (mode === "existing" && revisionChanged(sender, filePath, saved)) {
+		if (!isLoadableProjectData(incoming)) throw conflict;
+		const copy = await createUntitledProject(
+			await getProjectsDir(),
+			JSON.stringify({ ...incoming, projectId: randomUUID() }, null, 2),
+			"Recovered Project",
+		);
+		const name = `\u2068${path.basename(copy)}\u2069`;
+		throw new ProjectSaveConflictError(
+			projectDialogLanguage(sender) === "ar"
+				? `تغيّر المشروع خارج هذه النافذة. حُفظت تعديلاتك في نسخة مستقلة: ${name}`
+				: `The project changed outside this editor. Your edits were kept in a separate copy: ${name}`,
+		);
+	}
 	const savedId = getProjectId(saved);
 	if (savedId) {
 		if (savedId !== getProjectId(incoming)) throw conflict;
@@ -211,7 +234,7 @@ async function verifyProjectForSave(
 }
 
 export function registerProjectHandlers() {
-	ipcMain.handle("rename-library-project", async (_, source: string, name: string) => {
+	ipcMain.handle("rename-library-project", async (event, source: string, name: string) => {
 		try {
 			const entries = await listProjectLibraryEntries();
 			const target = await renameLibraryProject(
@@ -222,6 +245,7 @@ export function registerProjectHandlers() {
 			);
 			if (currentProjectPath && normalizePath(currentProjectPath) === normalizePath(source))
 				setCurrentProjectPath(target);
+			rememberEditorRename(event.sender, source, target);
 			const warning = await persistRecentMetadata(() => rememberRecentProject(target));
 			return { success: true, path: target, warning };
 		} catch (error) {
@@ -428,7 +452,7 @@ export function registerProjectHandlers() {
 	ipcMain.handle(
 		"save-project-file",
 		async (
-			_,
+			event,
 			projectData: unknown,
 			suggestedName?: string,
 			existingProjectPath?: string,
@@ -442,6 +466,7 @@ export function registerProjectHandlers() {
 					path.extname(existingProjectPath).toLowerCase() ===
 						`.${PROJECT_FILE_EXTENSION}` &&
 					(isTrustedProjectPath(existingProjectPath) ||
+						editorProjectPath(event.sender) === path.resolve(existingProjectPath) ||
 						isPathInsideDirectory(existingProjectPath, projectsDir))
 						? path.resolve(existingProjectPath)
 						: null;
@@ -451,7 +476,8 @@ export function registerProjectHandlers() {
 						trustedExistingProjectPath,
 						JSON.stringify(preparedProject.projectData, null, 2),
 						async () => {
-							await verifyProjectForSave(
+							return verifyProjectForSave(
+								event.sender,
 								trustedExistingProjectPath,
 								projectData,
 								"existing",
@@ -459,6 +485,11 @@ export function registerProjectHandlers() {
 						},
 					);
 					setCurrentProjectPath(trustedExistingProjectPath);
+					rememberProjectRevision(
+						event.sender,
+						trustedExistingProjectPath,
+						preparedProject.projectData,
+					);
 					await updateProjectThumbnail(trustedExistingProjectPath, thumbnailDataUrl);
 					await persistRecentMetadata(() =>
 						rememberRecentProject(trustedExistingProjectPath),
@@ -506,6 +537,7 @@ export function registerProjectHandlers() {
 					JSON.stringify(preparedProject.projectData, null, 2),
 				);
 				setCurrentProjectPath(filePath);
+				rememberProjectRevision(event.sender, filePath, preparedProject.projectData);
 				await updateProjectThumbnail(filePath, thumbnailDataUrl);
 				await persistRecentMetadata(() => rememberRecentProject(filePath));
 
@@ -535,7 +567,7 @@ export function registerProjectHandlers() {
 	ipcMain.handle(
 		"save-project-file-named",
 		async (
-			_,
+			event,
 			projectData: unknown,
 			projectName: string,
 			thumbnailDataUrl?: string | null,
@@ -552,9 +584,9 @@ export function registerProjectHandlers() {
 
 				const projectsDir = await getProjectsDir();
 				const namedSaveMode = normalizeNamedProjectSaveMode(mode);
-				const activeProjectPath = isTrustedProjectPath(currentProjectPath)
-					? currentProjectPath
-					: null;
+				const activeProjectPath =
+					editorProjectPath(event.sender) ??
+					(isTrustedProjectPath(currentProjectPath) ? currentProjectPath : null);
 				const targetProjectPath = path.join(
 					projectsDir,
 					`${normalizedProjectName}.${PROJECT_FILE_EXTENSION}`,
@@ -589,40 +621,60 @@ export function registerProjectHandlers() {
 					async () => {
 						if (renamedFrom) {
 							priorContents = await verifyProjectForSave(
+								event.sender,
 								renamedFrom,
 								projectData,
 								"existing",
 							);
 						}
-						await verifyProjectForSave(
+						return verifyProjectForSave(
+							event.sender,
 							targetProjectPath,
 							isSavingToDifferentPath ? preparedProject.projectData : projectData,
 							isSavingToDifferentPath ? "named" : "existing",
 						);
 					},
+					renamedFrom
+						? {
+								source: renamedFrom,
+								finish: async () => {
+									await preserveRenamedProjectBackup(
+										renamedFrom,
+										targetProjectPath,
+									);
+									// Never remove a source that changed while the destination was being saved.
+									if (
+										(await fs.readFile(renamedFrom, "utf8")) !== priorContents
+									) {
+										throw new ProjectSaveConflictError(
+											"The original project changed during rename. Both files were kept.",
+										);
+									}
+									await fs
+										.unlink(renamedFrom)
+										.catch((unlinkError: NodeJS.ErrnoException) => {
+											if (unlinkError.code !== "ENOENT") {
+												throw unlinkError;
+											}
+										});
+									await fs
+										.rm(getProjectThumbnailPath(renamedFrom), { force: true })
+										.catch(() => undefined);
+									await fs
+										.rm(getProjectBackupPath(renamedFrom), { force: true })
+										.catch(() => undefined);
+									await transferProjectHistory(renamedFrom, targetProjectPath);
+								},
+							}
+						: undefined,
 				);
-				if (renamedFrom) {
-					await preserveRenamedProjectBackup(renamedFrom, targetProjectPath);
-					// Never remove a source that changed while the destination was being saved.
-					if ((await fs.readFile(renamedFrom, "utf8")) !== priorContents) {
-						throw new ProjectSaveConflictError(
-							"The original project changed during rename. Both files were kept.",
-						);
-					}
-					await fs.unlink(renamedFrom).catch((unlinkError: NodeJS.ErrnoException) => {
-						if (unlinkError.code !== "ENOENT") {
-							throw unlinkError;
-						}
-					});
-					await fs
-						.rm(getProjectThumbnailPath(renamedFrom), { force: true })
-						.catch(() => undefined);
-					await fs
-						.rm(getProjectBackupPath(renamedFrom), { force: true })
-						.catch(() => undefined);
-				}
 
 				setCurrentProjectPath(targetProjectPath);
+				rememberProjectRevision(
+					event.sender,
+					targetProjectPath,
+					preparedProject.projectData,
+				);
 				await updateProjectThumbnail(targetProjectPath, thumbnailDataUrl);
 				await persistRecentMetadata(async () => {
 					if (!renamedFrom) {
@@ -733,7 +785,7 @@ export function registerProjectHandlers() {
 
 	ipcMain.handle(
 		"create-project-file",
-		async (_, projectData: unknown, thumbnailDataUrl?: string | null) => {
+		async (event, projectData: unknown, thumbnailDataUrl?: string | null) => {
 			try {
 				const prepared = ensureProjectDataHasProjectId(projectData);
 				const target = await createUntitledProject(
@@ -741,6 +793,7 @@ export function registerProjectHandlers() {
 					JSON.stringify(prepared.projectData, null, 2),
 				);
 				setCurrentProjectPath(target);
+				rememberProjectRevision(event.sender, target, prepared.projectData);
 				const warning = await persistRecentMetadata(() => rememberRecentProject(target));
 				await updateProjectThumbnail(target, thumbnailDataUrl);
 				return { success: true, path: target, projectId: prepared.projectId, warning };
@@ -842,7 +895,7 @@ export function registerProjectHandlers() {
 	ipcMain.handle(
 		"set-current-video-path",
 		async (
-			_,
+			event,
 			path: string,
 			options?: { preserveProjectPath?: boolean; hideOverlayCursorByDefault?: boolean },
 		) => {
@@ -863,6 +916,7 @@ export function registerProjectHandlers() {
 			await replaceApprovedSessionLocalReadPaths([resolvedSession.videoPath]);
 
 			if (!options?.preserveProjectPath) {
+				forgetEditorProject(event.sender);
 				setCurrentProjectPath(null);
 			}
 
@@ -879,7 +933,7 @@ export function registerProjectHandlers() {
 	ipcMain.handle(
 		"set-current-recording-session",
 		async (
-			_,
+			event,
 			session: {
 				videoPath: string;
 				hideOverlayCursorByDefault?: boolean;
@@ -895,6 +949,7 @@ export function registerProjectHandlers() {
 			});
 			await rememberApprovedLocalReadPath(currentRecordingSession!.videoPath);
 			if (!options?.preserveProjectPath) {
+				forgetEditorProject(event.sender);
 				setCurrentProjectPath(null);
 			}
 			await persistRecordingSessionManifest(currentRecordingSession!);

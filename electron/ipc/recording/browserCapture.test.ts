@@ -27,6 +27,67 @@ afterEach(async () => {
 const name = "recording-123.webm";
 const bytes = (value: string) => new TextEncoder().encode(value).buffer;
 
+async function interruptedPart(dead = true) {
+	const part = path.join(
+		dir,
+		`.recordly-capture-${process.pid + 1}-00000000-0000-0000-0000-000000000000-recording-777.mp4.part`,
+	);
+	await fs.writeFile(part, "interrupted");
+	vi.spyOn(process, "kill").mockImplementation(() => {
+		throw Object.assign(new Error(), { code: dead ? "ESRCH" : "EPERM" });
+	});
+	vi.spyOn(fs, "statfs").mockResolvedValue({ bavail: 0, bsize: 4096 } as Awaited<
+		ReturnType<typeof fs.statfs>
+	>);
+	return part;
+}
+
+it("leaves another process's recording untouched when its status is uncertain", async () => {
+	const part = await interruptedPart(false);
+	const review = vi.fn();
+	await recoverBrowserCaptures(dir, "unused", vi.fn(), review);
+	expect(review).not.toHaveBeenCalled();
+	expect(await fs.readdir(dir)).toEqual([path.basename(part)]);
+});
+
+it("claims an interrupted recording exclusively even if recovery starts twice", async () => {
+	const part = await interruptedPart();
+	const review = vi.fn(async () => {
+		const other = vi.fn();
+		await recoverBrowserCaptures(dir, "unused", vi.fn(), other);
+		expect(other).not.toHaveBeenCalled();
+		return "keep" as const;
+	});
+	await recoverBrowserCaptures(dir, "unused", vi.fn(), review);
+	expect(review).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({ reason: "space", size: 11 }),
+	);
+	expect(await fs.readFile(part, "utf8")).toEqual("interrupted");
+});
+
+it("retries a copy without replacing an existing file or removing the source", async () => {
+	const part = await interruptedPart();
+	const copyTo = path.join(dir, "copy.part");
+	const existing = path.join(dir, "taken.part");
+	await fs.writeFile(existing, "original");
+	const review = vi
+		.fn()
+		.mockResolvedValueOnce({ copyTo: existing })
+		.mockResolvedValueOnce({ copyTo });
+	await recoverBrowserCaptures(dir, "unused", vi.fn(), review);
+	expect(review).toHaveBeenLastCalledWith(expect.objectContaining({ reason: "copy" }));
+	expect(await fs.readFile(existing, "utf8")).toBe("original");
+	expect(await fs.readFile(copyTo, "utf8")).toBe("interrupted");
+	expect(await fs.readFile(part, "utf8")).toBe("interrupted");
+});
+
+it("discards only the reviewed capture when explicitly requested", async () => {
+	await interruptedPart();
+	await fs.writeFile(path.join(dir, "other.mp4"), "unrelated");
+	await recoverBrowserCaptures(dir, "unused", vi.fn(), async () => "discard");
+	expect(await fs.readdir(dir)).toEqual(["other.mp4"]);
+});
+
 it("requests a stop before the remaining space is consumed by remuxing", async () => {
 	const session = await beginBrowserCapture(dir, name);
 	vi.spyOn(fs, "statfs").mockResolvedValueOnce({ bavail: 100, bsize: 4096 } as Awaited<
@@ -62,7 +123,8 @@ it("copies exclusively on drives without hard links", async () => {
 	await expect(storeCompleteRecording(dir, name, bytes("new"))).rejects.toMatchObject({
 		code: "EEXIST",
 	});
-	expect(await fs.readdir(dir)).toEqual([name]);
+	const [savedCopy] = (await fs.readdir(dir)).filter((item) => item !== name);
+	expect(await fs.readFile(path.join(dir, savedCopy), "utf8")).toBe("new");
 	expect(await fs.readFile(file, "utf8")).toBe("take");
 });
 
@@ -72,6 +134,8 @@ it("never overwrites a recording with the same timestamp", async () => {
 		code: "EEXIST",
 	});
 	expect(await fs.readFile(file, "utf8")).toBe("first");
+	const [savedCopy] = (await fs.readdir(dir)).filter((item) => item !== name);
+	expect(await fs.readFile(path.join(dir, savedCopy), "utf8")).toBe("second");
 });
 
 it("keeps writes ordered and removes only the explicitly discarded take", async () => {

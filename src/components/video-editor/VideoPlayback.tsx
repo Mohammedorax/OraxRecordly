@@ -25,6 +25,7 @@ import {
 	enablePitchPreservingPlayback,
 	getMediaSyncPlaybackRate,
 } from "@/lib/mediaTiming";
+import { usePerformancePreferences } from "@/lib/performancePreferences";
 import {
 	destroyPixiApplication,
 	destroyPixiContainer,
@@ -105,6 +106,7 @@ import {
 	type ZoomRegion,
 	type ZoomTransitionEasing,
 } from "./types";
+import { AdaptivePreview, previewResolution } from "./videoPlayback/adaptivePreview";
 import { isAnnotationActiveAtTime } from "./videoPlayback/annotationVisibility";
 import { createClipPlayback, findPreviewClipAtTimelineTime } from "./videoPlayback/clipPlayback";
 import { DEFAULT_FOCUS } from "./videoPlayback/constants";
@@ -128,6 +130,7 @@ import {
 	stepSpringValue,
 } from "./videoPlayback/motionSmoothing";
 import { updateOverlayIndicator } from "./videoPlayback/overlayUtils";
+import { PreviewFrameScaler } from "./videoPlayback/previewFrameScaler";
 import { PreviewVideoSource } from "./videoPlayback/previewVideoSource";
 import { getSceneEffectMetrics } from "./videoPlayback/sceneEffects";
 import {
@@ -516,6 +519,11 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 		ref,
 	) => {
 		const t = useScopedT("editor");
+		const { previewQuality } = usePerformancePreferences();
+		const qualityRef = useRef(previewQuality);
+		const adaptiveRef = useRef<AdaptivePreview | null>(null);
+		const scalerRef = useRef<PreviewFrameScaler | null>(null);
+		const restoreDetailRef = useRef(true);
 		const videoRef = useRef<HTMLVideoElement | null>(null);
 		const previewVideoSourceRef = useRef(new PreviewVideoSource());
 		const attachVideo = useCallback((video: HTMLVideoElement | null) => {
@@ -1113,10 +1121,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 				return;
 			}
 
-			const filterResolution = Math.max(
-				1,
-				app.renderer.resolution || window.devicePixelRatio || 1,
-			);
+			const filterResolution = app.renderer.resolution || window.devicePixelRatio || 1;
 			const stageWidth = Math.max(1, stageSizeRef.current.width || app.screen.width);
 			const stageHeight = Math.max(1, stageSizeRef.current.height || app.screen.height);
 
@@ -1125,6 +1130,25 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			cursorOverlayRef.current?.setFilterResolution(filterResolution);
 			videoEffectsContainer.filterArea = new Rectangle(0, 0, stageWidth, stageHeight);
 		}, []);
+
+		useEffect(() => {
+			qualityRef.current = previewQuality;
+			adaptiveRef.current?.resetSample();
+			startPreviewTicker();
+		}, [previewQuality, startPreviewTicker]);
+
+		useEffect(() => {
+			if (isPlaying) {
+				restoreDetailRef.current = false;
+				return;
+			}
+			adaptiveRef.current?.resetSample();
+			const timeout = window.setTimeout(() => {
+				restoreDetailRef.current = true;
+				startPreviewTicker();
+			}, 150);
+			return () => window.clearTimeout(timeout);
+		}, [isPlaying, startPreviewTicker]);
 
 		const layoutVideoContent = useCallback(() => {
 			const container = containerRef.current;
@@ -1870,6 +1894,8 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 				videoEffectsContainerRef.current = videoEffectsContainer;
 				zoomBlurFilterRef.current = new ZoomBlurFilter({ strength: 0, maxKernelSize: 13 });
 				motionBlurFilterRef.current = new MotionBlurFilter([0, 0], 5, 0);
+				motionBlurFilterRef.current.enabled = false;
+				zoomBlurFilterRef.current.enabled = false;
 				videoEffectsContainer.filters = [
 					motionBlurFilterRef.current,
 					zoomBlurFilterRef.current,
@@ -1999,6 +2025,21 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 
 			const videoSprite = new Sprite(videoTexture);
 			videoSpriteRef.current = videoSprite;
+			const scaler = new PreviewFrameScaler(video, source, videoSprite);
+			scalerRef.current = scaler;
+			const gl = "gl" in app.renderer ? app.renderer.gl : null;
+			const info = gl?.getExtension("WEBGL_debug_renderer_info");
+			const software = Boolean(
+				info &&
+					/swiftshader|llvmpipe|softpipe|basic render/i.test(
+						gl?.getParameter(info.UNMASKED_RENDERER_WEBGL),
+					),
+			);
+			adaptiveRef.current = new AdaptivePreview(
+				video.videoWidth,
+				video.videoHeight,
+				software,
+			);
 
 			const maskGraphics = new Graphics();
 			videoContainer.addChild(videoSprite);
@@ -2046,6 +2087,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			transport.seek(timelineTimeRef.current);
 			if (autoPlay) void transport.play().catch(reportPlaybackError);
 			const handleSeeked = () => {
+				scaler.invalidate();
 				isSeekingRef.current = false;
 				// A source seek at a contiguous cut must not reset the camera springs.
 				if (!preserveCameraAcrossCut || !isPlayingRef.current)
@@ -2062,6 +2104,9 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			video.addEventListener("seeking", handleSeeking);
 
 			return () => {
+				scaler.dispose();
+				scalerRef.current = null;
+				adaptiveRef.current = null;
 				video.removeEventListener("seeked", handleSeeked);
 				video.removeEventListener("seeking", handleSeeking);
 				transport.dispose();
@@ -2114,6 +2159,11 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 					motionBlurState: motionBlurStateRef.current,
 					frameTimeMs: timelineTimeRef.current * 1000,
 				});
+				// Pixi still runs full-screen filter passes for zero-strength blur.
+				const motion = motionBlurFilterRef.current;
+				const zoom = zoomBlurFilterRef.current;
+				if (motion) motion.enabled = motion.velocityX !== 0 || motion.velocityY !== 0;
+				if (zoom) zoom.enabled = zoom.strength !== 0;
 
 				state.x = appliedTransform.x;
 				state.y = appliedTransform.y;
@@ -2138,6 +2188,44 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			const ticker = () => {
 				if (suspendRenderingRef.current) {
 					return;
+				}
+				const adaptive = adaptiveRef.current;
+				if (adaptive) {
+					const mode = qualityRef.current;
+					const playing = isPlayingRef.current;
+					if (
+						mode === "auto" &&
+						playing &&
+						!document.hidden &&
+						!videoRef.current?.seeking
+					) {
+						adaptive.sample(performance.now(), 60);
+					} else {
+						adaptive.resetSample();
+					}
+					const quality =
+						mode === "auto"
+							? !playing && restoreDetailRef.current
+								? "full"
+								: adaptive.quality
+							: mode;
+					scalerRef.current?.update(quality);
+					const { width, height } = stageSizeRef.current;
+					const resolution = previewResolution(
+						width,
+						height,
+						window.devicePixelRatio || 1,
+						quality,
+					);
+					if (width && height && Math.abs(resolution - app.renderer.resolution) > 0.001) {
+						app.renderer.resize(width, height, resolution);
+						app.canvas.style.width = "100%";
+						app.canvas.style.height = "100%";
+						const mask = baseMaskRef.current;
+						mask.renderWidth = mask.width * resolution;
+						mask.renderHeight = mask.height * resolution;
+						syncPreviewMotionBlurQuality();
+					}
 				}
 
 				// A (re)started ticker owes one drawn frame: Pixi renders the stage
@@ -2288,7 +2376,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 					app.ticker.remove(ticker);
 				}
 			};
-		}, [pixiReady, stopPreviewTickerIfIdle, videoReady]);
+		}, [pixiReady, stopPreviewTickerIfIdle, syncPreviewMotionBlurQuality, videoReady]);
 
 		useEffect(() => {
 			const overlay = cursorOverlayRef.current;

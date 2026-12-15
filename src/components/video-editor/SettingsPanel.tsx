@@ -58,6 +58,7 @@ import {
 import { DeviceWallpaperSection } from "./DeviceWallpaperSection";
 import { loadEditorPreferences, saveEditorPreferences } from "./editorPreferences";
 import { KeycastKeyCaps } from "./keycast/KeycastBadge";
+import { PerformanceSettings } from "./PerformanceSettings";
 import { getDefaultBorderRadiusPercent } from "./projectPersistence";
 import { ScreenshotSettingsSection } from "./ScreenshotSettingsSection";
 import { SettingsRow } from "./SettingsRow";
@@ -2273,8 +2274,15 @@ export function SettingsPanel({
 	const effectSectionContent = (() => {
 		const settingsSectionContent = (
 			<SettingsSections
-				categories={advanced ? ["general", "motion", "advanced"] : ["general", "motion"]}
+				categories={
+					advanced
+						? ["general", "performance", "motion", "advanced"]
+						: ["general", "performance", "motion"]
+				}
 			>
+				<SettingsCategory category="performance">
+					<PerformanceSettings />
+				</SettingsCategory>
 				<SettingsCategory category="general">
 					<SettingsRow title={t("editor.theme.appearance", "Appearance")} stacked>
 						<ChoiceGroup

@@ -1,5 +1,6 @@
 import { Card } from "@heroui/react";
 import { lazy, Suspense, useEffect, useState } from "react";
+import { usePerformancePreferences } from "@/lib/performancePreferences";
 import { AppErrorBoundary } from "./components/system/AppErrorBoundary";
 import { useI18n } from "./contexts/I18nContext";
 import { APP_ICON_128_SRC } from "./lib/appAssets";
@@ -62,6 +63,13 @@ const TRANSPARENT_WINDOW_TYPES = new Set([
 ]);
 
 export default function App() {
+	const { reduceMotion, previewQuality } = usePerformancePreferences();
+	useEffect(() => {
+		document.documentElement.toggleAttribute(
+			"data-reduce-motion",
+			reduceMotion || previewQuality === "economy",
+		);
+	}, [reduceMotion, previewQuality]);
 	const [windowType] = useState(
 		() => new URLSearchParams(window.location.search).get("windowType") || "",
 	);

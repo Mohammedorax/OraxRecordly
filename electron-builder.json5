@@ -35,6 +35,9 @@
     "!electron/native/bin/win32-x64/whisper-lsp.exe",
     "!electron/native/bin/win32-x64/whisper-talk-llama.exe",
     "!electron/native/bin/win32-x64/SDL2.dll",
+    // The experimental CUDA compositor has no matching source fingerprint.
+    // The standard FFmpeg hardware encoders remain available.
+    "!electron/native/bin/**/recordly-nvidia-cuda-compositor.exe",
     "!node_modules/ffprobe-static/bin/**",
     "!electron/native/**/build/**",
     // The icon sets are compiled into dist/assets by Vite. Shipping their

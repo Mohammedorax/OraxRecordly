@@ -110,6 +110,8 @@ function extractLocalPathFromMediaServerUrl(input: string | null | undefined): s
 }
 
 export interface TimelineEditorHandle {
+	getViewRange: () => { start: number; end: number };
+	restoreViewRange: (range: { start: number; end: number }) => void;
 	addZoom: () => void;
 	suggestZooms: () => void;
 	splitClip: () => void;
@@ -379,6 +381,8 @@ const TimelineEditor = forwardRef<TimelineEditorHandle, TimelineEditorProps>(
 			resolveCaptionSpanAtMs,
 		} = useTimelineEditorRuntime({
 			ref,
+			clampedRange,
+			setRange,
 			videoDuration,
 			totalMs,
 			currentTimeMs,

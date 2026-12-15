@@ -597,7 +597,14 @@ interface Window {
 			bytesWritten?: number;
 			error?: string;
 		}>;
+		cancelExportSave: () => void;
 		finalizeExportedVideo: (payload: {
+			expected?: {
+				width: number;
+				height: number;
+				durationSec?: number;
+				requireAudio?: boolean;
+			};
 			tempPath: string;
 			fileName: string;
 			outputPath?: string | null;
@@ -1228,6 +1235,12 @@ interface Window {
 		}>;
 		/** Returns the app version from package.json */
 		getAppVersion: () => Promise<string>;
+		getPerformanceSnapshot: () => Promise<{
+			processCount: number;
+			memoryMiB: number;
+			cpuPercent: number;
+			systemGiB: number;
+		}>;
 		/** Returns the configured remote announcement feed, or null when unavailable. */
 		getAnnouncements: () => Promise<unknown | null>;
 		/** Hide the OS cursor before browser capture starts. */

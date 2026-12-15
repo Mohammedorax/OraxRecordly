@@ -1,0 +1,94 @@
+name: Validate complete desktop release
+on:
+  push:
+    branches: ['codex/recordly-1.17']
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: candidate-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - id: version
+        run: |
+          set -euo pipefail
+          node scripts/check-versions.mjs
+          tag="v$(node -p "require('./package.json').version")"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "$tag"; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+  quality:
+    uses: ./.github/workflows/quality.yml
+  electron:
+    uses: ./.github/workflows/electron-e2e.yml
+  apple:
+    uses: ./.github/workflows/macos-native-qa.yml
+  windows:
+    needs: source
+    uses: ./.github/workflows/windows-release.yml
+    with:
+      tag_name: ${{ needs.source.outputs.tag }}
+  linux:
+    needs: source
+    uses: ./.github/workflows/linux-release.yml
+    with:
+      tag_name: ${{ needs.source.outputs.tag }}
+  macos:
+    needs: source
+    uses: ./.github/workflows/macos-unsigned-release.yml
+    with:
+      tag_name: ${{ needs.source.outputs.tag }}
+  verify:
+    needs: [source, windows, linux, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: candidate-*
+          merge-multiple: true
+          path: packages
+      - run: node scripts/verify-candidate.mjs packages
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-checksums
+          path: packages/SHA256SUMS.txt
+          if-no-files-found: error
+  draft:
+    if: github.ref_type == 'tag' && github.event_name == 'push' && github.repository == 'Mohammedorax/OraxRecordly'
+    needs: [source, quality, electron, apple, verify]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: candidate-*
+          path: packages
+          merge-multiple: true
+      - uses: actions/download-artifact@v5
+        with:
+          name: verified-checksums
+          path: packages
+      - working-directory: packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes --title "OraxRecordly ${GITHUB_REF_NAME#v}" ./*

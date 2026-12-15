@@ -104,9 +104,17 @@ export function DashboardSettings({ onImportFile }: { onImportFile: () => Promis
 				{t("dashboard.settingsTitle", "Settings")}
 			</h1>
 			<SettingsSections
-				categories={["general", "motion", "recording", "files", "advanced", "about"]}
+				categories={[
+					"general",
+					"performance",
+					"motion",
+					"recording",
+					"files",
+					"advanced",
+					"about",
+				]}
 			>
-				<SettingsCategory category={["general", "motion", "advanced"]}>
+				<SettingsCategory category={["general", "performance", "motion", "advanced"]}>
 					{settingsContent}
 				</SettingsCategory>
 				<SettingsCategory category="general">

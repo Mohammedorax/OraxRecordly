@@ -77,6 +77,11 @@
 		"recoveryHint": "Could not finish saving. Free disk space, then restart the app to retry recovery. Keep the Cache folder intact.",
 		"discardFailed": "Could not remove the canceled recording. Check the recordings folder.",
 		"slowDisk": "Recording stopped early. Check disk space and write speed.",
+		"lowSpace": "Only {{size}} free. Stop soon to leave room for saving.",
+		"spaceStop": "Stopping recording to reserve enough disk space to save.",
+		"microphoneEnded": "Microphone disconnected. Screen recording continues.",
+		"systemAudioEnded": "System audio disconnected. Screen recording continues.",
+		"encoderInterrupted": "Recording was interrupted. Saving available data.",
 		"sourceUnavailableForBrowser": "Selected display is not available for browser capture on this system.",
 		"storeFailed": "Failed to store the recording.",
 		"videoTrackUnavailable": "Video track is not available."

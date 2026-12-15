@@ -132,8 +132,15 @@ export async function discardOwnedExportPath(candidate: string): Promise<boolean
 	return discarded !== null;
 }
 
-export function isOwnedExportPath(candidate: string): boolean {
-	return ownedExportPaths.has(normalizeOwnedPath(candidate));
+export function isOwnedExportPath(candidate: string, rendererId?: number): boolean {
+	const ownership = ownedExportPaths.get(normalizeOwnedPath(candidate));
+	return !!ownership && (rendererId === undefined || ownership.rendererId === rendererId);
+}
+
+export function assertExportStreamOwner(streamId: string, rendererId: number): void {
+	if (exportStreamSessions.get(streamId)?.rendererId !== rendererId) {
+		throw new Error("Export stream is unavailable");
+	}
 }
 
 /** Used by the export power guard to keep the machine awake while streaming. */

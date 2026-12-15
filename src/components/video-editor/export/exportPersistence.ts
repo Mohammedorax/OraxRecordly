@@ -2,6 +2,7 @@ import { translateForActiveLocale } from "@/contexts/I18nContext";
 
 export interface PendingExportSave {
 	fileName: string;
+	expected?: Parameters<Window["electronAPI"]["finalizeExportedVideo"]>[0]["expected"];
 	arrayBuffer?: ArrayBuffer;
 	tempFilePath?: string;
 	captionSidecar?: {
@@ -19,6 +20,7 @@ const EXPORT_BLOB_STREAM_CHUNK_BYTES = 16 * 1024 * 1024;
 export async function streamExportBlobToTempFile(
 	blob: Blob,
 	extension: string,
+	cancelled?: () => boolean,
 ): Promise<string | null> {
 	if (
 		typeof window === "undefined" ||
@@ -44,6 +46,7 @@ export async function streamExportBlobToTempFile(
 	let position = 0;
 	try {
 		while (position < blob.size) {
+			if (cancelled?.()) throw new Error("Export cancelled");
 			const chunk = blob.slice(position, position + EXPORT_BLOB_STREAM_CHUNK_BYTES);
 			const chunkBuffer = await chunk.arrayBuffer();
 			const writeResult = await window.electronAPI.writeExportStreamChunk(
@@ -90,6 +93,8 @@ export async function saveExportBlob(
 	outputPath: string | null = null,
 	captionSidecar?: PendingExportSave["captionSidecar"],
 	saveDirectory: string | null = null,
+	cancelled?: () => boolean,
+	expected?: PendingExportSave["expected"],
 ) {
 	const extension = fileName.split(".").pop()?.toLowerCase() || "bin";
 	const hasExportStreamApi =
@@ -100,20 +105,31 @@ export async function saveExportBlob(
 	let streamError: unknown = null;
 
 	try {
-		const tempFilePath = await streamExportBlobToTempFile(blob, extension);
+		const tempFilePath = await streamExportBlobToTempFile(blob, extension, cancelled);
 		if (tempFilePath) {
+			if (cancelled?.()) {
+				await window.electronAPI.discardExportedTemp(tempFilePath);
+				throw new Error("Export cancelled");
+			}
 			return {
 				saveResult: await window.electronAPI.finalizeExportedVideo({
+					expected,
 					tempPath: tempFilePath,
 					fileName,
 					outputPath,
 					saveDirectory,
 					captionSidecar,
 				}),
-				pendingSave: { fileName, tempFilePath, captionSidecar } satisfies PendingExportSave,
+				pendingSave: {
+					fileName,
+					tempFilePath,
+					captionSidecar,
+					expected,
+				} satisfies PendingExportSave,
 			};
 		}
 	} catch (error) {
+		if (cancelled?.()) throw error;
 		streamError = error;
 		console.warn("[export] Temp-file blob save failed", error);
 	}
@@ -137,6 +153,7 @@ export async function saveExportBlob(
 		hasExportStreamApi,
 	});
 	const arrayBuffer = await blob.arrayBuffer();
+	if (cancelled?.()) throw new Error("Export cancelled");
 	return {
 		saveResult: outputPath
 			? await window.electronAPI.writeExportedVideoToPath(

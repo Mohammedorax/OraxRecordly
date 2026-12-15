@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getProjectBackupPath, writeProjectFileAtomically } from "./atomicSave";
 
@@ -15,7 +15,30 @@ describe("writeProjectFileAtomically", () => {
 	});
 
 	afterEach(async () => {
+		vi.restoreAllMocks();
 		await fs.rm(tempDir, { recursive: true, force: true });
+	});
+
+	it.each([
+		"source",
+		"backup",
+	])("retains the original backup when %s changes during the copy", async (changed) => {
+		await fs.writeFile(projectPath, "valid");
+		const backup = getProjectBackupPath(projectPath);
+		await fs.writeFile(backup, "good backup");
+		const copy = fs.copyFile.bind(fs);
+		vi.spyOn(fs, "copyFile").mockImplementationOnce(async (source, destination, flags) => {
+			await copy(source, destination, flags);
+			await fs.writeFile(changed === "source" ? source : destination, "damaged");
+		});
+		await expect(
+			writeProjectFileAtomically(projectPath, "next", async () => "valid"),
+		).rejects.toThrow();
+		expect(await fs.readFile(backup, "utf8")).toBe("good backup");
+		expect(await fs.readFile(projectPath, "utf8")).toBe(
+			changed === "source" ? "damaged" : "valid",
+		);
+		await expectNoTemporaryArtifacts();
 	});
 
 	async function expectNoTemporaryArtifacts() {

@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { getProjectBackupPath } from "./atomicSave";
+import { getProjectBackupPath, queueProjectOperation } from "./atomicSave";
+import { trashProjectHistory } from "./projectHistory";
 
 type Dependencies = {
 	list: () => Promise<{ entries: Array<{ path: string }> }>;
@@ -16,30 +17,35 @@ export async function trashLibraryProjects(paths: unknown, deps: Dependencies) {
 		paths.some((p) => typeof p !== "string")
 	)
 		throw new Error("Invalid project selection");
-	const allowed = new Set((await deps.list()).entries.map((e) => path.resolve(e.path)));
 	const selected = [...new Set((paths as string[]).map((p) => path.resolve(p)))];
-	if (selected.some((p) => !allowed.has(p))) throw new Error("Project is not in the library");
 	const deleted: string[] = [];
 	const errors: string[] = [];
-	for (const projectPath of selected) {
-		try {
-			await deps.trash(projectPath);
-			deleted.push(projectPath);
-			for (const sidecar of [
-				deps.thumbnailPath(projectPath),
-				getProjectBackupPath(projectPath),
-			]) {
-				try {
-					await fs.access(sidecar);
-					await deps.trash(sidecar);
-				} catch (e) {
-					if ((e as NodeJS.ErrnoException).code !== "ENOENT")
-						errors.push(`Could not trash project sidecar: ${sidecar}`);
+	await queueProjectOperation(selected, async () => {
+		const allowed = new Set((await deps.list()).entries.map((e) => path.resolve(e.path)));
+		if (selected.some((p) => !allowed.has(p))) throw new Error("Project is not in the library");
+		for (const projectPath of selected) {
+			try {
+				await deps.trash(projectPath);
+				deleted.push(projectPath);
+				await trashProjectHistory(projectPath, deps.trash).catch(() => {
+					errors.push(`Could not trash all history for ${path.basename(projectPath)}`);
+				});
+				for (const sidecar of [
+					deps.thumbnailPath(projectPath),
+					getProjectBackupPath(projectPath),
+				]) {
+					try {
+						await fs.access(sidecar);
+						await deps.trash(sidecar);
+					} catch (e) {
+						if ((e as NodeJS.ErrnoException).code !== "ENOENT")
+							errors.push(`Could not trash project sidecar: ${sidecar}`);
+					}
 				}
+			} catch {
+				errors.push(`Could not trash ${path.basename(projectPath)}`);
 			}
-		} catch {
-			errors.push(`Could not trash ${path.basename(projectPath)}`);
 		}
-	}
+	});
 	return { deleted, errors };
 }

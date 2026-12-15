@@ -1,39 +1,14 @@
-# Builds an UNSIGNED macOS disk image, for testing on a Mac without an Apple
-# Developer account.
-#
-# Why this exists: a distributable macOS build normally needs a paid Apple
-# Developer certificate (signing) and notarization, and the full `release.yml`
-# path refuses to publish without those secrets. This workflow deliberately skips
-# both, so the app can be tried on real hardware for free. The consequences are
-# real and are spelled out in the release note it publishes:
-#
-#   * Gatekeeper blocks the first launch: the user opens it with
-#     right-click -> Open, or clears the quarantine flag once with
-#     `xattr -d com.apple.quarantine /Applications/OraxRecordly.app`
-#   * automatic updates are not trustworthy without a signature
-#
-# The app is ad-hoc signed (`codesign --sign -`) before the disk image is built:
-# Apple Silicon refuses to execute a completely unsigned bundle, so the ad-hoc
-# signature is what makes this build runnable at all.
-#
-# Run it against a release tag:
-#   gh workflow run macos-unsigned-release.yml -f tag_name=v1.13.0
-name: Build Unsigned macOS DMG
+name: Stage macos packages
 
 on:
-  workflow_dispatch:
+  workflow_call:
     inputs:
       tag_name:
-        description: Release tag to attach the unsigned disk images to (e.g. v1.13.0)
         required: true
         type: string
 
 permissions:
-  contents: write
-
-concurrency:
-  group: macos-unsigned-${{ github.event.inputs.tag_name }}
-  cancel-in-progress: false
+  contents: read
 
 jobs:
   build-unsigned-macos:
@@ -51,7 +26,7 @@ jobs:
       - name: Checkout release source
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.tag_name }}
+          ref: ${{ github.sha }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -68,7 +43,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag="${{ github.event.inputs.tag_name }}"
+          tag="${{ inputs.tag_name }}"
           version="${tag#v}"
           package_version="$(node -p "require('./package.json').version")"
           if [[ "$version" != "$package_version" ]]; then
@@ -181,34 +156,14 @@ jobs:
           NOTE
           cat release/INSTALL-macos-unsigned.txt
 
-      - name: Wait for the release to be published
-        shell: bash
-        run: |
-          set -euo pipefail
-          tag="${{ github.event.inputs.tag_name }}"
-
-          # The Windows workflow creates the release; on a freshly pushed tag this job
-          # can finish first, and uploading then fails with "release not found".
-          for attempt in $(seq 1 40); do
-            if gh release view "$tag" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-              echo "Release $tag exists; uploading."
-              exit 0
-            fi
-            echo "Attempt $attempt: release $tag is not published yet; waiting 30s."
-            sleep 30
-          done
-
-          echo "Release $tag was never published."
-          exit 1
-
-      - name: Upload the macOS artifacts to the release
-        run: |
-          set -euo pipefail
-          gh release upload "${{ github.event.inputs.tag_name }}" \
-            release/OraxRecordly-macos-arm64-unsigned.dmg \
-            release/OraxRecordly-macos-x64-unsigned.dmg \
-            release/OraxRecordly-macos-arm64-unsigned.zip \
-            release/OraxRecordly-macos-x64-unsigned.zip \
-            release/INSTALL-macos-unsigned.txt \
-            --repo "${{ github.repository }}" \
-            --clobber
+      - name: Stage verified packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: candidate-macos
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            release/*-unsigned.dmg
+            release/*-unsigned.zip
+            release/INSTALL-macos-unsigned.txt

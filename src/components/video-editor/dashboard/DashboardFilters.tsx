@@ -38,8 +38,11 @@ export function DashboardFilters({
 	const tCommon = useScopedT("common");
 	return (
 		<>
-			<div className="flex items-center gap-3 px-7 pb-7 lg:px-10">
-				<div className="flex gap-2" aria-label={t("dashboard.timeFilters", "Time filters")}>
+			<div className="flex shrink-0 flex-wrap items-center gap-1 px-3 pb-3 sm:gap-3 sm:px-7 sm:pb-7 lg:px-10">
+				<div
+					className="flex flex-wrap gap-1 sm:gap-2"
+					aria-label={t("dashboard.timeFilters", "Time filters")}
+				>
 					{[
 						["all", t("dashboard.periodAll", "All")],
 						["week", t("dashboard.periodWeek", "Last 7 days")],
@@ -120,7 +123,7 @@ export function DashboardFilters({
 				</div>
 			</div>
 			{selecting && (
-				<div className="flex items-center gap-3 px-7 pb-5 text-xs lg:px-10">
+				<div className="flex shrink-0 flex-wrap items-center gap-1 px-3 pb-3 text-xs sm:gap-3 sm:px-7 sm:pb-5 lg:px-10">
 					<Button
 						variant="ghost"
 						size="sm"

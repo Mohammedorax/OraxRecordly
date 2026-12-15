@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { checkpointProject, historyDirectory } from "./projectHistory";
 
 const pendingWrites = new Map<string, Promise<void>>();
 
@@ -36,6 +37,19 @@ export async function hasProjectBackup(projectPath: string): Promise<boolean> {
 	}
 }
 
+// Even unrecognised or inaccessible history must reserve its original name.
+// Otherwise an unrelated replacement could later recover the wrong content.
+export async function hasProjectRecovery(projectPath: string): Promise<boolean> {
+	if (await hasProjectBackup(projectPath)) return true;
+	try {
+		await fs.lstat(historyDirectory(projectPath));
+		return true;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+		throw error;
+	}
+}
+
 function getQueueKey(projectPath: string): string {
 	const resolvedPath = path.resolve(projectPath);
 	return process.platform === "win32" ? resolvedPath.toLowerCase() : resolvedPath;
@@ -45,9 +59,11 @@ function createTemporaryPath(parentDir: string, label: string): string {
 	return path.join(parentDir, `.recordly-${label}-${process.pid}-${randomUUID()}.tmp`);
 }
 
-async function getExistingFileMode(filePath: string): Promise<number | undefined> {
+async function existingFile(filePath: string) {
 	try {
-		return (await fs.stat(filePath)).mode & 0o777;
+		const stat = await fs.lstat(filePath, { bigint: true });
+		if (!stat.isFile()) throw new Error("Project must be a regular file");
+		return stat;
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") {
 			return undefined;
@@ -117,34 +133,78 @@ async function preservePreviousGeneration(
 	targetPath: string,
 	backupPath: string,
 	backupTemporaryPath: string,
+	previous: string | void,
+	checkUnchanged: () => Promise<void>,
 ): Promise<void> {
 	try {
 		await fs.copyFile(targetPath, backupTemporaryPath, fsConstants.COPYFILE_EXCL);
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-			if (await hasProjectBackup(targetPath)) throw new ProjectBackupConflictError();
+			if (await hasProjectRecovery(targetPath)) throw new ProjectBackupConflictError();
 			return;
 		}
 		throw error;
 	}
 
 	await syncExistingFile(backupTemporaryPath);
+	if (
+		typeof previous === "string" &&
+		!(await fs.readFile(backupTemporaryPath)).equals(Buffer.from(previous, "utf8"))
+	) {
+		throw new Error("Project backup differs from the verified generation");
+	}
+	await checkUnchanged();
 	await fs.rename(backupTemporaryPath, backupPath);
 }
 
-async function commitProjectFile(projectPath: string, contents: string): Promise<void> {
+async function commitProjectFile(
+	projectPath: string,
+	contents: string,
+	beforeCommit?: () => Promise<void | string>,
+): Promise<void> {
 	const targetPath = path.resolve(projectPath);
 	const parentDir = path.dirname(targetPath);
 	const backupPath = getProjectBackupPath(targetPath);
 	const temporaryPath = createTemporaryPath(parentDir, "project");
 	const backupTemporaryPath = createTemporaryPath(parentDir, "backup");
-	const existingMode = await getExistingFileMode(targetPath);
+	const original = await existingFile(targetPath);
+	const previous = await beforeCommit?.();
+	const checkUnchanged = async () => {
+		const current = await existingFile(targetPath);
+		if (
+			original?.ino !== current?.ino ||
+			original?.dev !== current?.dev ||
+			original?.ctimeNs !== current?.ctimeNs ||
+			original?.mtimeNs !== current?.mtimeNs ||
+			original?.size !== current?.size
+		) {
+			throw new Error("Project changed during save. Use Save As to keep your edits.");
+		}
+	};
 
 	try {
-		await writeSyncedTemporaryFile(temporaryPath, contents, existingMode);
-		await preservePreviousGeneration(targetPath, backupPath, backupTemporaryPath);
+		await writeSyncedTemporaryFile(
+			temporaryPath,
+			contents,
+			original ? Number(original.mode & 0o777n) : undefined,
+		);
+		await checkUnchanged();
+		await preservePreviousGeneration(
+			targetPath,
+			backupPath,
+			backupTemporaryPath,
+			previous,
+			checkUnchanged,
+		);
+		await checkUnchanged();
 		await fs.rename(temporaryPath, targetPath);
 		await syncParentDirectory(parentDir);
+		// Only checkpoint a validated project, never a corrupt file being replaced.
+		if (typeof previous === "string") {
+			await checkpointProject(targetPath, previous).catch((error) =>
+				console.warn("Project saved, but history was unavailable", error),
+			);
+		}
 	} finally {
 		await Promise.all([
 			fs.rm(temporaryPath, { force: true }).catch(() => undefined),
@@ -153,14 +213,29 @@ async function commitProjectFile(projectPath: string, contents: string): Promise
 	}
 }
 
+// Conflict recovery can run inside an existing save. Skip reserved candidates
+// before entering the queue, rather than waiting on our own parent operation.
+export async function publishNewProject(temporary: string, target: string) {
+	if (pendingWrites.has(getQueueKey(target))) return false;
+	let published = false;
+	await queueProjectOperation([target], async () => {
+		if (await hasProjectRecovery(target)) return;
+		await fs.link(temporary, target);
+		published = true;
+	});
+	return published;
+}
+
 export async function writeProjectFileAtomically(
 	projectPath: string,
 	contents: string,
-	beforeCommit?: () => Promise<void>,
+	beforeCommit?: () => Promise<void | string>,
+	rename?: { source: string; finish: () => Promise<void> },
 ): Promise<void> {
-	return queueProjectOperation([projectPath], async () => {
-		await beforeCommit?.();
-		await commitProjectFile(projectPath, contents);
+	const paths = rename ? [rename.source, projectPath] : [projectPath];
+	return queueProjectOperation(paths, async () => {
+		await commitProjectFile(projectPath, contents, beforeCommit);
+		await rename?.finish();
 	});
 }
 

@@ -492,7 +492,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	closeExportStream: (streamId: string, options?: { abort?: boolean }) => {
 		return ipcRenderer.invoke("export-stream-close", streamId, options);
 	},
+	cancelExportSave: () => ipcRenderer.send("cancel-export-save"),
 	finalizeExportedVideo: (payload: {
+		expected?: {
+			width: number;
+			height: number;
+			durationSec?: number;
+			requireAudio?: boolean;
+		};
 		tempPath: string;
 		fileName: string;
 		outputPath?: string | null;
@@ -1397,6 +1404,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 		ipcRenderer.invoke("mux-native-windows-recording", expectedDurationMs),
 	hideOsCursor: () => ipcRenderer.invoke("hide-cursor"),
 	getAppVersion: () => ipcRenderer.invoke("app:getVersion"),
+	getPerformanceSnapshot: () => ipcRenderer.invoke("app:performanceSnapshot"),
 	getAnnouncements: () => ipcRenderer.invoke("announcements:get"),
 	getRecordingPreferences: () => ipcRenderer.invoke("get-recording-preferences"),
 	getRecordingAudioLabConfig: () => ipcRenderer.invoke("get-recording-audio-lab-config"),

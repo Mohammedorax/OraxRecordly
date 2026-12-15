@@ -125,6 +125,7 @@ export function useExportDialogActions({
 		}
 		session.cancelledExportRunIdRef.current = session.exportRunIdRef.current;
 		session.exportRunIdRef.current += 1;
+		window.electronAPI?.cancelExportSave?.();
 		session.exporterRef.current?.cancel();
 		session.exporterRef.current = null;
 		toast.info(t("export.canceled", "Export canceled"));
@@ -153,6 +154,7 @@ export function useExportDialogActions({
 				? await window.electronAPI.finalizeExportedVideo({
 						tempPath: pendingSave.tempFilePath,
 						fileName: pendingSave.fileName,
+						expected: pendingSave.expected,
 						outputPath: null,
 						captionSidecar: pendingSave.captionSidecar,
 					})

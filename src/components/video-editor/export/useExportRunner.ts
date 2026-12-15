@@ -13,7 +13,7 @@ import {
 } from "@/lib/exporter/exportFallback";
 import { formatExportReport } from "@/lib/exporter/exportReport";
 import { DEFAULT_MP4_CODEC } from "@/lib/exporter/mp4Support";
-import type { ExportPipelineModel, ExportSettings } from "@/lib/exporter/types";
+import type { ExportPipelineModel, ExportProgress, ExportSettings } from "@/lib/exporter/types";
 import { buildRecordingLabelText } from "@/utils/recordingLabelUtils";
 import { getRawLibraryNameOverride } from "../dashboard/useRawLibrary";
 import { calculateMp4ExportDimensions, capMp4ShareDimensions } from "../exportDimensions";
@@ -255,6 +255,29 @@ export function useExportRunner(input: ExportRunnerInput) {
 				});
 				const smokeProgressSamples = smokeProgressSampler.samples;
 				const recordSmokeProgress = smokeProgressSampler.record;
+				// Fast encoders may emit hundreds of updates a second. Keep full telemetry
+				// but only invalidate the React tree at 10 Hz, plus phase/retry boundaries.
+				let lastUpdate = -Infinity;
+				let previous: ExportProgress | undefined;
+				const publishProgress = (progress: ExportProgress) => {
+					if (exportWasCancelled()) return;
+					recordSmokeProgress(progress);
+					reportTaskbarProgress(progress.percentage);
+					const now = performance.now();
+					if (
+						previous &&
+						now - lastUpdate < 100 &&
+						previous.phase === progress.phase &&
+						progress.percentage >= previous.percentage &&
+						!(progress.percentage >= 100 && previous.percentage < 100) &&
+						!(progress.audioProgress === 1 && previous.audioProgress !== 1) &&
+						!(progress.renderProgress === 100 && previous.renderProgress !== 100)
+					)
+						return;
+					previous = progress;
+					lastUpdate = now;
+					setExportProgress(progress);
+				};
 
 				if (settings.format === "gif" && settings.gifConfig) {
 					// GIF Export
@@ -278,12 +301,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 							previewHeight,
 							shadowIntensity: effectiveShadowIntensity,
 							recordingLabelText,
-							onProgress: (progress) => {
-								if (exportWasCancelled()) return;
-								recordSmokeProgress(progress);
-								reportTaskbarProgress(progress.percentage);
-								setExportProgress(progress);
-							},
+							onProgress: publishProgress,
 						}),
 						videoPadding: padding,
 						maxDecodeQueue: smokeExportConfig.maxDecodeQueue,
@@ -333,6 +351,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 							outputFile,
 							undefined,
 							exportSaveDirectory,
+							exportWasCancelled,
 						);
 						if (exportWasCancelled()) {
 							await discardCancelledTemp(pendingSave.tempFilePath);
@@ -525,12 +544,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 							previewHeight,
 							shadowIntensity: effectiveShadowIntensity,
 							recordingLabelText,
-							onProgress: (progress) => {
-								if (exportWasCancelled()) return;
-								recordSmokeProgress(progress);
-								reportTaskbarProgress(progress.percentage);
-								setExportProgress(progress);
-							},
+							onProgress: publishProgress,
 						}),
 						audioRegions,
 						clipRegions,
@@ -755,12 +769,25 @@ export function useExportRunner(input: ExportRunnerInput) {
 							canceled?: boolean;
 						};
 						let pendingOnCancel: PendingExportSave;
+						const durationSec = result.metrics?.effectiveDurationSec;
+						const expected = {
+							width: exportWidth,
+							height: exportHeight,
+							durationSec,
+							requireAudio: audioRegions?.some(
+								(region) =>
+									region.volume > 0 &&
+									region.endMs > 0 &&
+									region.startMs < (durationSec ?? Infinity) * 1000,
+							),
+						};
 
 						if (result.tempFilePath) {
 							// Preferred path: main process already holds the finished MP4 on
 							// disk, so we just ask it to move the temp file into place. This
 							// avoids ever allocating a multi-GiB ArrayBuffer in the renderer.
 							saveResult = await window.electronAPI.finalizeExportedVideo({
+								expected,
 								tempPath: result.tempFilePath,
 								fileName,
 								outputPath:
@@ -777,6 +804,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 								return;
 							}
 							pendingOnCancel = {
+								expected,
 								fileName,
 								tempFilePath: result.tempFilePath,
 								captionSidecar: sidecarForThisExport,
@@ -791,6 +819,8 @@ export function useExportRunner(input: ExportRunnerInput) {
 								smokeExportConfig.enabled ? smokeExportConfig.outputPath : null,
 								sidecarForThisExport,
 								smokeExportConfig.enabled ? null : exportSaveDirectory,
+								exportWasCancelled,
+								expected,
 							);
 							if (exportWasCancelled()) {
 								await discardCancelledTemp(blobSave.pendingSave.tempFilePath);

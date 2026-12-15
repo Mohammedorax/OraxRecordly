@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { totalmem } from "node:os";
 import { app, BrowserWindow, ipcMain } from "electron";
 import { createCountdownController } from "../../countdownController";
 import { hideCursor } from "../../cursorHider";
@@ -40,6 +41,20 @@ function getBrowserMicrophoneProfileFromEnv() {
 }
 
 export function registerSettingsHandlers() {
+	ipcMain.handle("app:performanceSnapshot", () => {
+		const processes = app.getAppMetrics();
+		return {
+			processCount: processes.length,
+			memoryMiB: Math.round(
+				processes.reduce((sum, item) => sum + item.memory.workingSetSize, 0) / 1024,
+			),
+			cpuPercent:
+				Math.round(
+					processes.reduce((sum, item) => sum + item.cpu.percentCPUUsage, 0) * 10,
+				) / 10,
+			systemGiB: Math.round(totalmem() / 1024 ** 3),
+		};
+	});
 	ipcMain.handle(
 		"get-window-fullscreen",
 		(event) => BrowserWindow.fromWebContents(event.sender)?.isFullScreen() ?? false,

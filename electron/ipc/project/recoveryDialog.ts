@@ -8,6 +8,7 @@ import {
 import { DEFAULT_STARTUP_LOCALE } from "../../../src/i18n/config";
 import { normalizeUiLanguage, type SupportedUiLanguage } from "../../trayMenu";
 import { openProjectWithBackupRecovery } from "./manager";
+import { rememberOpenedProject } from "./projectRevision";
 
 // An editor and a newly opened HUD can report their languages in either order.
 const languages = new WeakMap<WebContents, SupportedUiLanguage>();
@@ -20,12 +21,12 @@ export function projectDialogLanguage(sender: WebContents) {
 	return languages.get(sender) ?? DEFAULT_STARTUP_LOCALE;
 }
 
-export function openProjectWithRecoveryDialog(
+export async function openProjectWithRecoveryDialog(
 	event: IpcMainInvokeEvent,
 	filePath: string,
 	allowExplicitBackup = false,
 ) {
-	return openProjectWithBackupRecovery(
+	const result = await openProjectWithBackupRecovery(
 		filePath,
 		async (projectName, selectedBackup, modified) => {
 			const language = projectDialogLanguage(event.sender);
@@ -64,4 +65,6 @@ export function openProjectWithRecoveryDialog(
 		},
 		allowExplicitBackup,
 	);
+	rememberOpenedProject(event.sender, result);
+	return result;
 }

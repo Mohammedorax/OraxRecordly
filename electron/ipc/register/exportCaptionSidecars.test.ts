@@ -73,6 +73,22 @@ describe("exportCaptionSidecars", () => {
 		expect(writeFileSpy).toHaveBeenCalledTimes(1);
 	});
 
+	it("preserves pre-existing captions when the video name is reused", async () => {
+		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "recordly-sidecar-test-"));
+		try {
+			const captions = path.join(dir, "clip.srt");
+			await fs.writeFile(captions, "existing");
+			const result = await writeCaptionSidecarsBestEffort(path.join(dir, "clip.mp4"), {
+				format: "srt",
+				cues: [{ startMs: 0, endMs: 1000, text: "new" }],
+			});
+			expect(result.error).toContain("EEXIST");
+			expect(await fs.readFile(captions, "utf8")).toBe("existing");
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	it("writes requested caption sidecars when the filesystem succeeds", async () => {
 		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "recordly-sidecar-test-"));
 		const videoPath = path.join(tempDir, "clip.mp4");

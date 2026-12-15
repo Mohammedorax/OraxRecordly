@@ -318,6 +318,65 @@ describe("local media path policy", () => {
 		expect(state.currentVideoPath).toBe(videoPath);
 	});
 
+	it("retains the edits from another editor without overwriting its project or history", async () => {
+		const { registerProjectHandlers } = await import("../register/project");
+		const manager = await import("./manager");
+		registerProjectHandlers();
+		const handlers = new Map(handle.mock.calls.map(([name, handler]) => [name, handler]));
+		const directory = await manager.getProjectsDir();
+		const source = path.join(directory, "shared.recordly");
+		const videoPath = path.join(tempRoot, "video.mp4");
+		const project = { version: 1, projectId: "shared", videoPath, editor: { padding: 1 } };
+		await fs.writeFile(videoPath, "test");
+		await fs.writeFile(source, JSON.stringify(project));
+		const first = { sender: {} },
+			second = { sender: {} };
+		for (const owner of [first, second]) {
+			expect((await handlers.get("open-project-file-at-path")(owner, source)).success).toBe(
+				true,
+			);
+		}
+		const save = handlers.get("save-project-file");
+		const edited = { ...project, editor: { padding: 2 } };
+		expect((await save(first, edited, "demo", source)).success).toBe(true);
+		const stale = { ...project, editor: { padding: 3 } };
+		expect((await save(second, stale, "demo", source)).success).toBe(false);
+		expect(JSON.parse(await fs.readFile(source, "utf8"))).toEqual(edited);
+		expect(JSON.parse(await fs.readFile(source + ".bak", "utf8"))).toEqual(project);
+		const recovered = JSON.parse(
+			await fs.readFile(path.join(directory, "Recovered Project.recordly"), "utf8"),
+		);
+		expect(recovered.editor).toEqual(stale.editor);
+		expect(recovered.projectId).not.toBe(stale.projectId);
+		expect((await save(first, project, "demo", source)).success).toBe(true);
+	});
+
+	it("recovers a verified historical generation when both primary and backup are corrupt", async () => {
+		const manager = await import("./manager");
+		const { checkpointProject } = await import("./projectHistory");
+		const directory = await manager.getProjectsDir();
+		const source = path.join(directory, "damaged.recordly");
+		const videoPath = path.join(tempRoot, "valid.mp4");
+		const project = { version: 1, projectId: "demo", videoPath, editor: { padding: 23 } };
+		await fs.writeFile(videoPath, "test");
+		await fs.writeFile(source, "{damaged");
+		await fs.writeFile(source + ".bak", "{bad");
+		vi.spyOn(fs, "statfs").mockResolvedValueOnce({ bavail: 10_000_000, bsize: 4096 } as Awaited<
+			ReturnType<typeof fs.statfs>
+		>);
+		try {
+			await checkpointProject(source, JSON.stringify(project));
+		} finally {
+			vi.mocked(fs.statfs).mockRestore();
+		}
+		const confirm = vi.fn(async () => true);
+		const result = await manager.openProjectWithBackupRecovery(source, confirm);
+		expect(confirm).toHaveBeenCalledOnce();
+		expect(result).toMatchObject({ success: true, project: { editor: project.editor } });
+		expect(await fs.readFile(source, "utf8")).toBe("{damaged");
+		expect(await fs.readFile(source + ".bak", "utf8")).toBe("{bad");
+	});
+
 	it("recovers a corrupt primary as a new project only after confirmation", async () => {
 		const manager = await import("./manager");
 		const state = await import("../state");

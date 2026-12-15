@@ -23,6 +23,8 @@ import { useTimelineNormalization } from "./useTimelineNormalization";
 import { useTimelineSelection } from "./useTimelineSelection";
 
 interface UseTimelineEditorRuntimeParams {
+	clampedRange: ReturnType<TimelineEditorHandle["getViewRange"]>;
+	setRange: TimelineEditorHandle["restoreViewRange"];
 	ref: ForwardedRef<TimelineEditorHandle>;
 	videoDuration: number;
 	totalMs: number;
@@ -79,6 +81,8 @@ interface UseTimelineEditorRuntimeParams {
 }
 
 export function useTimelineEditorRuntime({
+	clampedRange,
+	setRange,
 	ref,
 	videoDuration,
 	totalMs,
@@ -299,6 +303,11 @@ export function useTimelineEditorRuntime({
 	useImperativeHandle(
 		ref,
 		() => ({
+			getViewRange: () => clampedRange,
+			restoreViewRange: (range) => {
+				if (range.start >= 0 && range.end > range.start && range.end <= totalMs)
+					setRange(range);
+			},
 			addZoom: handleAddZoom,
 			suggestZooms: handleSuggestZooms,
 			splitClip: handleSplitClip,
@@ -307,6 +316,9 @@ export function useTimelineEditorRuntime({
 			keyframes,
 		}),
 		[
+			clampedRange,
+			setRange,
+			totalMs,
 			handleAddAnnotation,
 			handleAddAudio,
 			handleAddZoom,

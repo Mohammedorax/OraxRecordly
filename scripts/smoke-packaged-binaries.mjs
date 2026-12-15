@@ -175,13 +175,6 @@ function getExpectedNativeHelperFiles(archTag) {
 			{ name: "whisper-cli.exe", label: "Whisper CLI runtime", executable: true },
 			{ name: "whisper-runtime.json", label: "Whisper runtime manifest" },
 		];
-		if (archTag === "win32-x64") {
-			helpers.push({
-				name: "recordly-nvidia-cuda-compositor.exe",
-				label: "NVIDIA CUDA compositor helper",
-				executable: true,
-			});
-		}
 		return helpers;
 	}
 
@@ -257,6 +250,9 @@ function verifyNativeHelpers(unpackedRoot) {
 			);
 		}
 		if (archTag === "win32-x64" && process.platform === "win32") {
+			if (existsSync(path.join(archDir, "recordly-nvidia-cuda-compositor.exe"))) {
+				fail("Unverified CUDA compositor included in the Windows package");
+			}
 			// Windows resolves the CLI's runtime DLLs when the process starts.
 			execFileSync(path.join(archDir, "whisper-cli.exe"), ["--help"], {
 				cwd: archDir,

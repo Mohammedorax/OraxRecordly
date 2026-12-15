@@ -29,6 +29,63 @@ export type EditorHistoryStack = {
 export type EditorHistoryRecordResult = "initialized" | "applied" | "recorded" | "unchanged";
 
 export const MAX_EDITOR_HISTORY_ENTRIES = 100;
+export const MAX_EDITOR_HISTORY_BYTES = 64 * 1024 * 1024;
+
+// Snapshots are immutable. Count their shared region arrays and objects on the
+// first reference only. The live state must remain available even if oversized.
+// This is a conservative payload estimate, not a V8 heap measurement.
+class HistoryBudget {
+	private readonly refs = new WeakMap<object, number>();
+	bytes = 0;
+
+	adjust(value: unknown, delta: 1 | -1): void {
+		if (!isComparableObject(value)) {
+			this.bytes += delta * (typeof value === "string" ? 16 + 2 * value.length : 8);
+			return;
+		}
+		const count = this.refs.get(value) ?? 0;
+		if (delta < 0 && count === 0) return;
+		this.refs.set(value, count + delta);
+		if (delta > 0 ? count > 0 : count > 1) return;
+		this.bytes += delta * 32;
+		if (Array.isArray(value)) {
+			this.bytes += delta * 8 * value.length;
+			for (const item of value) this.adjust(item, delta);
+		} else {
+			for (const key of Object.keys(value)) {
+				this.bytes += delta * (8 + key.length * 2);
+				this.adjust(value[key], delta);
+			}
+		}
+	}
+}
+
+const budgets = new WeakMap<EditorHistoryStack, HistoryBudget>();
+
+function getBudget(stack: EditorHistoryStack) {
+	let budget = budgets.get(stack);
+	if (!budget) {
+		budget = new HistoryBudget();
+		for (const item of [...stack.past, ...stack.future]) budget.adjust(item, 1);
+		budgets.set(stack, budget);
+	}
+	return budget;
+}
+
+function retain(
+	budget: HistoryBudget,
+	entries: EditorHistorySnapshot[],
+	snapshot: EditorHistorySnapshot,
+	maxEntries = MAX_EDITOR_HISTORY_ENTRIES,
+	maxBytes = MAX_EDITOR_HISTORY_BYTES,
+) {
+	entries.push(snapshot);
+	budget.adjust(snapshot, 1);
+	while (entries.length && (entries.length > maxEntries || budget.bytes > maxBytes)) {
+		const oldest = entries.shift();
+		if (oldest) budget.adjust(oldest, -1);
+	}
+}
 
 export function createEditorHistoryStack(): EditorHistoryStack {
 	return {
@@ -39,6 +96,7 @@ export function createEditorHistoryStack(): EditorHistoryStack {
 }
 
 export function resetEditorHistoryStack(stack: EditorHistoryStack): void {
+	budgets.delete(stack);
 	stack.past = [];
 	stack.current = null;
 	stack.future = [];
@@ -101,6 +159,7 @@ export function recordEditorHistorySnapshot(
 	options: {
 		applyingHistory?: boolean;
 		maxEntries?: number;
+		maxBytes?: number;
 	} = {},
 ): EditorHistoryRecordResult {
 	if (!stack.current) {
@@ -119,11 +178,9 @@ export function recordEditorHistorySnapshot(
 
 	// `stack.current` is immutable and stops being the live entry the moment the
 	// new snapshot replaces it, so it can be retained here without a copy.
-	stack.past.push(stack.current);
-	const maxEntries = options.maxEntries ?? MAX_EDITOR_HISTORY_ENTRIES;
-	if (stack.past.length > maxEntries) {
-		stack.past.shift();
-	}
+	const budget = getBudget(stack);
+	for (const entry of stack.future) budget.adjust(entry, -1);
+	retain(budget, stack.past, stack.current, options.maxEntries, options.maxBytes);
 
 	stack.current = snapshot;
 	stack.future = [];
@@ -139,13 +196,15 @@ export function undoEditorHistoryStack(
 	}
 
 	const current = stack.current ?? cloneEditorHistorySnapshot(fallbackCurrent);
+	const budget = getBudget(stack);
 	const previous = stack.past.pop();
 	if (!previous) {
 		return null;
 	}
 
-	stack.future.push(cloneEditorHistorySnapshot(current));
-	stack.current = cloneEditorHistorySnapshot(previous);
+	budget.adjust(previous, -1);
+	retain(budget, stack.future, current);
+	stack.current = previous;
 	return cloneEditorHistorySnapshot(previous);
 }
 
@@ -158,12 +217,14 @@ export function redoEditorHistoryStack(
 	}
 
 	const current = stack.current ?? cloneEditorHistorySnapshot(fallbackCurrent);
+	const budget = getBudget(stack);
 	const next = stack.future.pop();
 	if (!next) {
 		return null;
 	}
 
-	stack.past.push(cloneEditorHistorySnapshot(current));
-	stack.current = cloneEditorHistorySnapshot(next);
+	budget.adjust(next, -1);
+	retain(budget, stack.past, current);
+	stack.current = next;
 	return cloneEditorHistorySnapshot(next);
 }

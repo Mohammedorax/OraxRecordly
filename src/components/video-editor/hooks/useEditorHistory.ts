@@ -9,7 +9,6 @@ import {
 } from "../editorHistory";
 import { deriveNextId } from "../projectPersistence";
 import type { useTimelineState } from "../state/useTimelineState";
-import { cloneStructured } from "../videoEditorUtils";
 
 type Input = {
 	timeline: ReturnType<typeof useTimelineState>;
@@ -89,9 +88,9 @@ export function useEditorHistory({
 		],
 	);
 	const applySnapshot = useCallback(
-		(snapshot: EditorHistorySnapshot) => {
+		// The undo/redo API already returns an isolated copy.
+		(cloned: EditorHistorySnapshot) => {
 			applyingRef.current = true;
-			const cloned = cloneStructured(snapshot);
 			setZoomRegions(cloned.zoomRegions);
 			setClipRegions(cloned.clipRegions);
 			setSpeedRegions(cloned.speedRegions);

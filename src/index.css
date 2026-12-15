@@ -277,6 +277,14 @@
 	}
 }
 
+:root[data-reduce-motion] .editor-section-enter {
+	animation: none;
+}
+:root[data-reduce-motion] :is(button, [role="tab"], [role="dialog"], .dashboard-surface *) {
+	transition-duration: 0ms !important;
+	scroll-behavior: auto;
+}
+
 .dashboard-surface .folder-row > button {
 	background: transparent;
 }
@@ -313,4 +321,31 @@
 .dashboard-settings .custom-scrollbar {
 	padding-inline: 0;
 	scrollbar-gutter: auto !important;
+}
+
+/* At high display scaling let the whole rail scroll. A second scroll area
+   for folders can otherwise collapse to zero height and trap focus. */
+@media (max-height: 540px) {
+	.dashboard-sidebar {
+		padding-block: 0.75rem;
+	}
+	.dashboard-sidebar > * {
+		flex-shrink: 0;
+	}
+	.dashboard-sidebar > .dashboard-folders {
+		flex: 1 0 auto;
+		overflow: visible;
+	}
+	.dashboard-sidebar > :first-child {
+		margin-bottom: 0.5rem;
+	}
+	.dashboard-sidebar > :last-child {
+		padding-top: 0.5rem;
+	}
+	.dashboard-settings {
+		padding-block: 1rem;
+	}
+	.dashboard-settings > h1 {
+		margin-bottom: 0.75rem;
+	}
 }

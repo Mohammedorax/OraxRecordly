@@ -1,47 +1,18 @@
-# Publishes a Linux release for this fork from a version tag.
-#
-# A tag push is the whole procedure: bump `version` in package.json, commit it,
-# tag `vX.Y.Z`, push the tag. This workflow builds on ubuntu-latest and publishes
-# the three packages that between them cover the common desktop distributions:
-#
-#   OraxRecordly-linux-x64.AppImage   runs anywhere, no installation, no root
-#   OraxRecordly-linux-x64.deb        Debian, Ubuntu, Mint, Pop!_OS, Kali
-#   OraxRecordly-linux-x64.rpm        Fedora, RHEL, openSUSE
-#   latest-linux.yml                  the feed the auto-updater reads
-#
-# Why this is a separate workflow instead of a job in `release.yml`: that
-# pipeline runs on an already *published* release and, for a stable release, its
-# publish job requires the signed and notarized macOS builds. Without the Apple
-# signing secrets it can never succeed, so a Windows-and-Linux fork release could
-# not be published by it. This path therefore mirrors `windows-release.yml`:
-# small, readable, and triggered by the tag itself.
-#
-# Releases created here use the workflow's own GITHUB_TOKEN. GitHub does not start
-# new workflow runs for events caused by that token, so this does not re-trigger
-# the `release: published` workflow in `release.yml`.
-name: Publish Linux Release
+name: Stage linux packages
 
 on:
-  push:
-    tags:
-      - "v*"
-  workflow_dispatch:
+  workflow_call:
     inputs:
       tag_name:
-        description: Existing tag to rebuild and publish (e.g. v1.13.0)
         required: true
         type: string
 
 permissions:
-  contents: write
-
-concurrency:
-  group: linux-release-${{ github.event.inputs.tag_name || github.ref_name }}
-  cancel-in-progress: false
+  contents: read
 
 jobs:
   build-and-publish-linux:
-    name: Build and publish Linux packages
+    name: Build and stage Linux packages
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -51,7 +22,7 @@ jobs:
       - name: Checkout release source
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.tag_name || github.ref }}
+          ref: ${{ github.sha }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -68,7 +39,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag="${{ github.event.inputs.tag_name || github.ref_name }}"
+          tag="${{ inputs.tag_name }}"
           version="${tag#v}"
           package_version="$(node -p "require('./package.json').version")"
           if [[ "$version" != "$package_version" ]]; then
@@ -114,29 +85,6 @@ jobs:
       - name: Generate checksums
         run: npm run checksums:release -- SHA256SUMS-linux-x64.txt
 
-      - name: Wait for the release to be published
-        shell: bash
-        run: |
-          set -euo pipefail
-          tag="${{ github.event.inputs.tag_name || github.ref_name }}"
-          echo "release_tag=$tag" >> "$GITHUB_ENV"
-
-          # The Windows workflow publishes the release for this tag, and its gate
-          # runs the export suite first. Waiting for it keeps one creator for the
-          # release and means a failed export gate blocks this publish too, since
-          # both workflows build the very same commit.
-          for attempt in $(seq 1 50); do
-            if gh release view "$tag" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-              echo "Release $tag exists; publishing Linux packages."
-              exit 0
-            fi
-            echo "Attempt $attempt: release $tag is not published yet; waiting 30s."
-            sleep 30
-          done
-
-          echo "Release $tag was never published, so the Linux packages were not uploaded."
-          exit 1
-
       - name: Write the install note
         run: |
           set -euo pipefail
@@ -180,30 +128,17 @@ jobs:
           NOTE
           cat release/INSTALL-linux.txt
 
-      - name: Upload Linux packages to the release
-        shell: bash
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-
-          assets=(
+      - name: Stage verified packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: candidate-linux
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+          path: |
             release/*.AppImage
-            release/*.AppImage.blockmap
             release/*.deb
             release/*.rpm
             release/latest-linux.yml
             release/SHA256SUMS-linux-x64.txt
             release/INSTALL-linux.txt
-          )
-
-          if [ ${#assets[@]} -eq 0 ]; then
-            echo "No Linux assets were produced."
-            exit 1
-          fi
-
-          printf 'Publishing:\n'
-          printf '  %s\n' "${assets[@]}"
-
-          gh release upload "$release_tag" "${assets[@]}" \
-            --repo "${{ github.repository }}" \
-            --clobber

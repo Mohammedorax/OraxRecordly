@@ -3,6 +3,25 @@ import { describe, expect, it } from "vitest";
 import { VersionedWaveformCache } from "./waveformCache";
 
 describe("VersionedWaveformCache", () => {
+	it("observes the byte budget across hits, version changes, and oversized entries", () => {
+		const cache = new VersionedWaveformCache<Uint8Array>(24, 8, (value) => value.byteLength);
+		const add = (key: string, length: number) => {
+			cache.activate(key, key);
+			cache.setIfCurrent(key, key, new Uint8Array(length));
+		};
+		add("a", 4);
+		add("b", 4);
+		cache.get("a");
+		add("c", 4);
+		expect(cache.get("b")).toBeUndefined();
+		expect(cache.get("a")).toHaveLength(4);
+		cache.activate("c", "next");
+		cache.setIfCurrent("c", "next", new Uint8Array(3));
+		expect(cache.get("a")).toHaveLength(4);
+		add("large", 9);
+		expect(cache.get("large")).toBeUndefined();
+		expect(cache.get("a")).toHaveLength(4);
+	});
 	it("prunes superseded versions and rejects stale in-flight results", () => {
 		const cache = new VersionedWaveformCache<string>(2);
 

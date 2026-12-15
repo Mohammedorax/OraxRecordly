@@ -25,7 +25,7 @@ export function DashboardToolbar({
 	return (
 		<>
 			<header
-				className="flex h-24 shrink-0 items-center gap-5 px-7 pt-5 lg:px-10"
+				className="flex h-16 shrink-0 items-center gap-2 px-3 sm:h-24 sm:gap-5 sm:px-7 sm:pt-5 lg:px-10"
 				style={{ WebkitAppRegion: "drag" } as CSSProperties}
 			>
 				<div

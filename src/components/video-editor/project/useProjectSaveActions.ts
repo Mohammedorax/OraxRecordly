@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { toast } from "@/components/ui/toast";
 import { useScopedT } from "@/contexts/I18nContext";
 import { moveProjectFolderReferences } from "../dashboard/useProjectFolders";
@@ -6,7 +6,7 @@ import { createProjectData, type EditorProjectData } from "../projectPersistence
 import type { useProjectState } from "../state/useProjectState";
 import { cloneStructured, getErrorMessage } from "../videoEditorUtils";
 
-const PROJECT_AUTOSAVE_DELAY_MS = 750;
+import { ProjectAutosave } from "./projectAutosave";
 
 type SaveProjectOptions = {
 	silent?: boolean;
@@ -67,23 +67,20 @@ export function useProjectSaveActions({
 	const activePathRef = useRef(currentProjectPath);
 	const activeSourceRef = useRef(currentSourcePath);
 	const activePreviewSourceRef = useRef(previewSource);
+	const autosave = useMemo(() => new ProjectAutosave(), []);
 	useLayoutEffect(() => {
 		activePathRef.current = currentProjectPath;
-	}, [currentProjectPath]);
+		autosave.cancel();
+	}, [currentProjectPath, autosave]);
 	useLayoutEffect(() => {
 		activeSourceRef.current = currentSourcePath;
-	}, [currentSourcePath]);
+		autosave.cancel();
+	}, [currentSourcePath, autosave]);
 	useLayoutEffect(() => {
 		activePreviewSourceRef.current = previewSource;
 	}, [previewSource]);
-	const autosaveTimeoutRef = useRef<number | null>(null);
 	const saveQueueRef = useRef<Promise<unknown>>(Promise.resolve());
-	const clearPendingAutosave = useCallback(() => {
-		if (autosaveTimeoutRef.current !== null) {
-			window.clearTimeout(autosaveTimeoutRef.current);
-			autosaveTimeoutRef.current = null;
-		}
-	}, []);
+	const clearPendingAutosave = useCallback(() => autosave.cancel(), [autosave]);
 	const queueSave = useCallback((task: () => Promise<boolean>) => {
 		const run = saveQueueRef.current.catch(() => undefined).then(task);
 		saveQueueRef.current = run.catch(() => undefined);
@@ -228,17 +225,16 @@ export function useProjectSaveActions({
 			clearPendingAutosave();
 			return;
 		}
-		autosaveTimeoutRef.current = window.setTimeout(() => {
-			autosaveTimeoutRef.current = null;
+		autosave.schedule(() => {
 			void saveProject(false, {
 				silent: true,
 				remountPreviewAfterSave: false,
 				refreshLibraryAfterSave: false,
 				captureThumbnail: false,
 			});
-		}, PROJECT_AUTOSAVE_DELAY_MS);
-		return clearPendingAutosave;
+		});
 	}, [
+		autosave,
 		clearPendingAutosave,
 		hasUnsavedChanges,
 		saveProject,
