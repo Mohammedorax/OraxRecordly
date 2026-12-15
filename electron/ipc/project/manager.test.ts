@@ -55,7 +55,9 @@ describe("local media path policy", () => {
 		const { registerProjectHandlers } = await import("../register/project");
 		const { getProjectsDir } = await import("./manager");
 		registerProjectHandlers();
-		const save = handle.mock.calls.find(([channel]) => channel === "save-project-file-named")?.[1];
+		const save = handle.mock.calls.find(
+			([channel]) => channel === "save-project-file-named",
+		)?.[1];
 		const target = path.join(await getProjectsDir(), "demo.recordly");
 		const backup = JSON.stringify({ version: 1, videoPath: "old.mp4", editor: {} });
 		await fs.writeFile(`${target}.bak`, backup);
@@ -65,34 +67,40 @@ describe("local media path policy", () => {
 		await expect(fs.stat(target)).rejects.toMatchObject({ code: "ENOENT" });
 	});
 
-	it.each(["autosave", "rename"] as const)(
-		"refuses to overwrite or delete a replaced project during %s",
-		async (action) => {
-			const { registerProjectHandlers } = await import("../register/project");
-			const { getProjectsDir } = await import("./manager");
-			const state = await import("../state");
-			registerProjectHandlers();
-			const handlers = new Map(handle.mock.calls.map(([name, fn]) => [name, fn]));
-			const dir = await getProjectsDir();
-			const source = path.join(dir, "Original.recordly");
-			const edited = { version: 1, projectId: "first", videoPath: "same.mp4", editor: {} };
-			const replacement = JSON.stringify({ ...edited, projectId: "different" });
-			state.setCurrentProjectPath(source);
-			await fs.writeFile(source, replacement);
-			await fs.writeFile(`${source}.bak`, "previous generation");
-			const result =
-				action === "autosave"
-					? await handlers.get("save-project-file")({}, edited, "Original", source)
-					: await handlers.get("save-project-file-named")({}, edited, "Renamed", null, "rename");
-			expect(result.success).toBe(false);
-			expect(state.currentProjectPath).toBe(source);
-			expect(await fs.readFile(source, "utf8")).toBe(replacement);
-			expect(await fs.readFile(`${source}.bak`, "utf8")).toBe("previous generation");
-			await expect(fs.stat(path.join(dir, "Renamed.recordly"))).rejects.toMatchObject({
-				code: "ENOENT",
-			});
-		},
-	);
+	it.each([
+		"autosave",
+		"rename",
+	] as const)("refuses to overwrite or delete a replaced project during %s", async (action) => {
+		const { registerProjectHandlers } = await import("../register/project");
+		const { getProjectsDir } = await import("./manager");
+		const state = await import("../state");
+		registerProjectHandlers();
+		const handlers = new Map(handle.mock.calls.map(([name, fn]) => [name, fn]));
+		const dir = await getProjectsDir();
+		const source = path.join(dir, "Original.recordly");
+		const edited = { version: 1, projectId: "first", videoPath: "same.mp4", editor: {} };
+		const replacement = JSON.stringify({ ...edited, projectId: "different" });
+		state.setCurrentProjectPath(source);
+		await fs.writeFile(source, replacement);
+		await fs.writeFile(`${source}.bak`, "previous generation");
+		const result =
+			action === "autosave"
+				? await handlers.get("save-project-file")({}, edited, "Original", source)
+				: await handlers.get("save-project-file-named")(
+						{},
+						edited,
+						"Renamed",
+						null,
+						"rename",
+					);
+		expect(result.success).toBe(false);
+		expect(state.currentProjectPath).toBe(source);
+		expect(await fs.readFile(source, "utf8")).toBe(replacement);
+		expect(await fs.readFile(`${source}.bak`, "utf8")).toBe("previous generation");
+		await expect(fs.stat(path.join(dir, "Renamed.recordly"))).rejects.toMatchObject({
+			code: "ENOENT",
+		});
+	});
 
 	it("retains the recoverable backup if the open project becomes invalid before autosave", async () => {
 		const { registerProjectHandlers } = await import("../register/project");
@@ -136,7 +144,9 @@ describe("local media path policy", () => {
 		const { getProjectsDir } = await import("./manager");
 		const state = await import("../state");
 		registerProjectHandlers();
-		const save = handle.mock.calls.find(([channel]) => channel === "save-project-file-named")?.[1];
+		const save = handle.mock.calls.find(
+			([channel]) => channel === "save-project-file-named",
+		)?.[1];
 		const dir = await getProjectsDir();
 		const source = path.join(dir, "Old.recordly");
 		const target = path.join(dir, "New.recordly");
@@ -548,6 +558,19 @@ describe("local media path policy", () => {
 			if (outsideRoot) {
 				await fs.rm(outsideRoot, { recursive: true, force: true });
 			}
+		});
+
+		it("resolves the OS temp root alias without trusting links out of it", async () => {
+			const realTemp = tempPath;
+			tempPath = path.join(tempRoot, "temp-alias");
+			await fs.symlink(realTemp, tempPath, "junction");
+			await fs.writeFile(path.join(realTemp, "clip.mp4"), "video");
+			await fs.writeFile(path.join(outsideRoot, "clip.mp4"), "outside");
+			await fs.symlink(outsideRoot, path.join(realTemp, "escape"), "junction");
+			const { isAllowedLocalReadPath } = await import("./manager");
+			expect(isAllowedLocalReadPath(path.join(realTemp, "clip.mp4"))).toBe(true);
+			expect(isAllowedLocalReadPath(path.join(tempPath, "clip.mp4"))).toBe(true);
+			expect(isAllowedLocalReadPath(path.join(tempPath, "escape", "clip.mp4"))).toBe(false);
 		});
 
 		it("accepts a readable file inside an allowed root and rejects one outside", async () => {

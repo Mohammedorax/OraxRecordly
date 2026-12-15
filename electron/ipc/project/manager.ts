@@ -59,12 +59,13 @@ export function isPathInsideDirectory(candidatePath: string, directoryPath: stri
 }
 
 export function isAllowedLocalReadPath(candidatePath: string) {
+	const tempRoot = app.getPath("temp");
 	const allowedPrefixes = [
 		RECORDINGS_DIR,
 		getDefaultRecordingsDir(),
 		USER_DATA_PATH,
 		getAssetRootPath(),
-		app.getPath("temp"),
+		tempRoot,
 	];
 	const normalizedCandidatePath = normalizePath(candidatePath);
 
@@ -88,11 +89,20 @@ export function isAllowedLocalReadPath(candidatePath: string) {
 		allowedPrefixes.some((prefix) => isPathInsideDirectory(candidate, prefix)) ||
 		approvedLocalReadPaths.has(candidate);
 
-	if (!canonicalCandidatePath || canonicalCandidatePath === normalizedCandidatePath) {
+	if (!canonicalCandidatePath) {
 		return isAllowed(normalizedCandidatePath);
 	}
+	if (isAllowed(canonicalCandidatePath)) {
+		return true;
+	}
 
-	return isAllowed(canonicalCandidatePath);
+	// macOS exposes the system temp directory under /var, resolved to /private/var.
+	// Resolve only the OS-provided root, never a link inside it.
+	try {
+		return isPathInsideDirectory(canonicalCandidatePath, realpathSync(tempRoot));
+	} catch {
+		return false;
+	}
 }
 
 // Keep loopback media-server access restricted to allowlisted or explicitly
@@ -389,7 +399,9 @@ export async function listProjectLibraryEntries() {
 	};
 }
 
-export function isLoadableProjectData(projectData: unknown): projectData is Record<string, unknown> {
+export function isLoadableProjectData(
+	projectData: unknown,
+): projectData is Record<string, unknown> {
 	if (!projectData || typeof projectData !== "object" || Array.isArray(projectData)) {
 		return false;
 	}
@@ -415,7 +427,11 @@ export function isLoadableProjectData(projectData: unknown): projectData is Reco
 /** Offer recovery only for an unreadable primary or a backup selected in the open dialog. */
 export async function openProjectWithBackupRecovery(
 	filePath: string,
-	confirmRecovery: (projectName: string, selectedBackup: boolean, modified: Date) => Promise<boolean>,
+	confirmRecovery: (
+		projectName: string,
+		selectedBackup: boolean,
+		modified: Date,
+	) => Promise<boolean>,
 	allowExplicitBackup = false,
 ) {
 	const selectedBackup = allowExplicitBackup && /\.bak$/i.test(filePath);
@@ -515,7 +531,9 @@ export async function loadProjectFromPath(projectPath: string) {
 	const projectObj = project as Record<string, unknown>;
 	const editorObj = projectObj?.editor as Record<string, unknown> | undefined;
 	const audioTracks = editorObj?.audioTracks as { sourcePath?: unknown }[] | undefined;
-	const audioRegions = editorObj?.audioRegions as { audioPath?: unknown; originalAudioPath?: unknown }[] | undefined;
+	const audioRegions = editorObj?.audioRegions as
+		| { audioPath?: unknown; originalAudioPath?: unknown }[]
+		| undefined;
 	const approvedProjectPaths: Array<string | null | undefined> = [mediaSources.videoPath];
 	if (Array.isArray(audioTracks)) {
 		for (const track of audioTracks) {
