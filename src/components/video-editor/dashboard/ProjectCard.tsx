@@ -2,6 +2,7 @@ import { Dropdown } from "@heroui/react";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Check, DotsThree, FolderSimple, Plus } from "@/components/ui/icons";
+import { toast } from "@/components/ui/toast";
 import { useI18n, useScopedT } from "@/contexts/I18nContext";
 import { formatLocaleDate } from "@/utils/localeFormatUtils";
 import type { ProjectLibraryEntry } from "../ProjectBrowserDialog";
@@ -256,6 +257,40 @@ export function ProjectCard({
 									? t("dashboard.previewFile", "Preview file")
 									: t("dashboard.openProject", "Open project")}
 							</Dropdown.Item>
+							{entry.isInProjectsDirectory &&
+								!entry.rawSource &&
+								/\.recordly$/i.test(entry.path) && (
+									<Dropdown.Item
+										id="checkpoint"
+										onAction={() =>
+											void run(async () => {
+												const result =
+													await window.electronAPI.checkpointLibraryProject(
+														entry.path,
+													);
+												if (!result.success)
+													throw new Error(
+														t(
+															"dashboard.checkpointFailed",
+															"Could not copy this saved project.",
+														),
+													);
+												window.dispatchEvent(
+													new Event("recordly:checkpoint-created"),
+												);
+												toast.success(
+													t(
+														"dashboard.checkpointSaved",
+														"Saved {{name}}. Both projects use the same media.",
+														{ name: result.name ?? entry.name },
+													),
+												);
+											})
+										}
+									>
+										{t("dashboard.checkpoint", "Copy last saved version")}
+									</Dropdown.Item>
+								)}
 							<Dropdown.Item
 								id="rename"
 								onAction={() => {

@@ -42,6 +42,14 @@ test.beforeEach(async ({ page }) => {
 	await installDesktopBridge(page, "filmstrip.mp4");
 	await page.goto("/?windowType=editor");
 	await expect(clipsFor(page)).toHaveAttribute("data-end-ms", "6000", { timeout: 20000 });
+	// Duration arrives before ResizeObserver applies the initial timeline zoom.
+	// A click calculated from the placeholder width can land on the left edge.
+	await expect
+		.poll(async () => {
+			const box = await clipsFor(page).locator(".timeline-block").boundingBox();
+			return box?.width ?? 0;
+		})
+		.toBeGreaterThan(100);
 });
 
 test("left trimming keeps both gutter edges at one timestamp and can reveal footage again", async ({

@@ -51,6 +51,38 @@ describe("local media path policy", () => {
 		}
 	});
 
+	it("copies a verified local save under a fresh identity without overwriting previous checkpoints", async () => {
+		const { registerProjectHandlers } = await import("../register/project");
+		const { getProjectsDir } = await import("./manager");
+		registerProjectHandlers();
+		const copy = handle.mock.calls.find(
+			([channel]) => channel === "checkpoint-library-project",
+		)?.[1];
+		const dir = await getProjectsDir();
+		const target = path.join(dir, "demo.recordly");
+		const original = JSON.stringify({
+			version: 1,
+			projectId: "abc",
+			videoPath: "old.mp4",
+			editor: { padding: 12 },
+		});
+		await fs.writeFile(target, original);
+		const results = await Promise.all([copy({}, target), copy({}, target)]);
+		expect(new Set(results.map((r) => r.name)).size).toBe(2);
+		for (const r of results) {
+			expect(r.success).toBe(true);
+			const project = JSON.parse(
+				await fs.readFile(path.join(dir, r.name + ".recordly"), "utf8"),
+			);
+			expect(project.projectId).not.toBe("abc");
+			expect(project.editor.padding).toBe(12);
+		}
+		expect(await fs.readFile(target, "utf8")).toBe(original);
+		expect((await copy({}, path.join(dir, "..", "demo.recordly"))).success).toBe(false);
+		await fs.writeFile(target, "{");
+		expect((await copy({}, target)).success).toBe(false);
+	});
+
 	it("keeps the only backup intact when saving a different project under its name", async () => {
 		const { registerProjectHandlers } = await import("../register/project");
 		const { getProjectsDir } = await import("./manager");

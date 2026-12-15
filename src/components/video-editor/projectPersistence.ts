@@ -13,6 +13,7 @@ import { isValidMp4FrameRate } from "@/lib/exporter/types";
 import { getLocalMediaServerPath } from "@/lib/localMediaUrl";
 import { DEFAULT_WALLPAPER_PATH } from "@/lib/wallpapers";
 import { ASPECT_RATIOS, type AspectRatio, isCustomAspectRatio } from "@/utils/aspectRatioUtils";
+import { normalizeSpeechEnhancement } from "../../lib/audioEnhancement";
 import { closeClipGaps, rippleRegionAnchors, rippleRegions } from "./clipSequence";
 import { CURSOR_MOTION_PRESETS, resolveCursorMotionPresetId } from "./cursorMotionPresets";
 import {
@@ -682,6 +683,19 @@ export function normalizeProjectEditor(editor: Partial<ProjectEditorState>): Pro
 						...(sourceDurationMs ? { sourceDurationMs } : {}),
 						...(typeof region.originalAudioPath === "string" && region.originalAudioPath
 							? { originalAudioPath: region.originalAudioPath }
+							: {}),
+						...(isFiniteNumber(region.fadeInMs) && region.fadeInMs > 0
+							? { fadeInMs: Math.min(region.fadeInMs, endMs - startMs) }
+							: {}),
+						...(isFiniteNumber(region.fadeOutMs) && region.fadeOutMs > 0
+							? { fadeOutMs: Math.min(region.fadeOutMs, endMs - startMs) }
+							: {}),
+						...(region.enhancementOptions
+							? {
+									enhancementOptions: normalizeSpeechEnhancement(
+										region.enhancementOptions,
+									),
+								}
 							: {}),
 						audioPath: typeof region.audioPath === "string" ? region.audioPath : "",
 						volume: isFiniteNumber(region.volume) ? clamp(region.volume, 0, 1) : 1,

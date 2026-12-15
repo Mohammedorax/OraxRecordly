@@ -18,8 +18,8 @@ beforeEach(() => {
 });
 
 describe("background run preference", () => {
-	it("is off until the user asks for it", () => {
-		expect(loadBackgroundRunPreference()).toBe(false);
+	it("starts resident unless the user opted out", () => {
+		expect(loadBackgroundRunPreference()).toBe(true);
 	});
 
 	it("round-trips through the shared settings store", () => {
@@ -27,11 +27,11 @@ describe("background run preference", () => {
 		expect(store.get(BACKGROUND_RUN_SETTING_KEY)).toBe(true);
 		expect(loadBackgroundRunPreference()).toBe(true);
 
-		saveBackgroundRunPreference(false);
+		expect(saveBackgroundRunPreference(false)).toBe(true);
 		expect(loadBackgroundRunPreference()).toBe(false);
 	});
 
-	it("only treats an explicit true as enabled", () => {
+	it("rejects corrupt stored preferences", () => {
 		store.set(BACKGROUND_RUN_SETTING_KEY, "yes");
 		expect(loadBackgroundRunPreference()).toBe(false);
 

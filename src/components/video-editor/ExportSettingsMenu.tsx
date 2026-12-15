@@ -53,6 +53,7 @@ interface ExportSettingsMenuProps {
 	onGifSizePresetChange?: (preset: GifSizePreset) => void;
 	gifOutputDimensions: { width: number; height: number };
 	onExport?: () => void;
+	queueControls?: ReactNode;
 	className?: string;
 }
 
@@ -139,6 +140,7 @@ export function ExportSettingsMenu({
 	onGifSizePresetChange,
 	gifOutputDimensions,
 	onExport,
+	queueControls,
 	className,
 }: ExportSettingsMenuProps) {
 	const tSettings = useScopedT("settings");
@@ -386,6 +388,7 @@ export function ExportSettingsMenu({
 						))}
 					</div>
 				) : null}
+				{queueControls}
 			</Card.Content>
 			<Card.Footer className="shrink-0">
 				<Button size="lg" onClick={onExport} className="w-full">

@@ -49,6 +49,11 @@ export function useEditorGlobalInteractions({
 			if (event.defaultPrevented || event.isComposing) return;
 			const target = event.target as HTMLElement | null;
 			if (target?.closest?.("[data-recording-library]")) return;
+			if (
+				(event.key === " " || event.key === "Enter") &&
+				target?.closest?.("[data-compare-original]")
+			)
+				return;
 			const editable =
 				target instanceof HTMLInputElement ||
 				target instanceof HTMLTextAreaElement ||

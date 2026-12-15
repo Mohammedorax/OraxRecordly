@@ -23,6 +23,7 @@ import { createSmokeExportProgressSampler } from "../smokeExportProgress";
 import { buildExportRenderOptions } from "./buildExportRenderOptions";
 import { recordExportHistory } from "./exportHistory";
 import {
+	finalizeRenderedFile,
 	type PendingExportSave,
 	saveExportBlob,
 	streamExportBlobToTempFile,
@@ -84,13 +85,12 @@ export function useExportRunner(input: ExportRunnerInput) {
 				setHasPendingExportSave,
 				exporterRef,
 				pendingExportSaveRef,
-				clearPendingExportSave,
 				markExportAsSaving,
 				exportRunActiveRef,
 				exportRunIdRef,
 				cancelledExportRunIdRef,
 			} = exportSession;
-			if (exportRunActiveRef.current) return;
+			if (exportRunActiveRef.current || pendingExportSaveRef.current) return;
 			if (!videoPath) {
 				toast.error(t("export.noVideoLoaded", "No video loaded"));
 				return;
@@ -148,6 +148,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 				void Promise.resolve(window.electronAPI?.getAppVersion?.())
 					.catch(() => undefined)
 					.then((appVersion) => {
+						if (exportWasCancelled()) return;
 						setLastExportReport(
 							formatExportReport({
 								...input,
@@ -164,11 +165,13 @@ export function useExportRunner(input: ExportRunnerInput) {
 			};
 
 			setIsExporting(true);
+			setLastExportReport(null);
 			setExportProgress(null);
 			setExportError(null);
 
 			let smokeExportStartedAt: number | null = null;
 			let keepExportDialogOpen = false;
+			let savedPath: string | undefined;
 			let restoreTime: number | undefined;
 			let wasPlaying = false;
 			// The pipeline the preview is currently using. It is replaced by the
@@ -232,7 +235,6 @@ export function useExportRunner(input: ExportRunnerInput) {
 				) {
 					return;
 				}
-				clearPendingExportSave();
 				smokeExportStartedAt = smokeExportConfig.enabled ? performance.now() : null;
 				wasPlaying = inputRef.current.isPlaying;
 				if (wasPlaying) {
@@ -405,6 +407,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 									},
 								);
 							}
+							savedPath = saveResult.path;
 							setExportedFilePath(saveResult.path);
 							recordExportHistory({
 								path: saveResult.path,
@@ -601,7 +604,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 							rememberExportReport({
 								format: "mp4",
 								pipelineModel: activePipelineModel,
-								frameRate: mp4FrameRate,
+								frameRate: selectedMp4FrameRate,
 								durationSec: result.metrics?.effectiveDurationSec,
 								metrics: result.metrics,
 								retriedForBlackFrames: fellBackToLegacy,
@@ -788,7 +791,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 							// Preferred path: main process already holds the finished MP4 on
 							// disk, so we just ask it to move the temp file into place. This
 							// avoids ever allocating a multi-GiB ArrayBuffer in the renderer.
-							saveResult = await window.electronAPI.finalizeExportedVideo({
+							saveResult = await finalizeRenderedFile({
 								expected,
 								tempPath: result.tempFilePath,
 								fileName,
@@ -917,6 +920,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 									},
 								);
 							}
+							savedPath = saveResult.path;
 							setExportedFilePath(saveResult.path);
 							recordExportHistory({
 								path: saveResult.path,
@@ -1005,6 +1009,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 						}
 					}
 				}
+				return savedPath;
 			} catch (error) {
 				if (exportWasCancelled()) return;
 				console.error("Export error:", error);

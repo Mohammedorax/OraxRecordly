@@ -169,10 +169,6 @@
 		"openNativeCaptureWarning": "Open warning"
 	},
 	"keycast": {
-		"backgroundRun": {
-			"title": "Keep running in the background",
-			"description": "Closing the window leaves Recordly in the notification area, ready to record again, and a recording is never cut short by closing a window."
-		},
 		"title": "Keyboard shortcuts on screen",
 		"description": "Show the keys you press as a key-cap badge on the recording, so viewers can follow the shortcut.",
 		"position": "Position",
@@ -370,6 +366,11 @@
 			"fps20": "20 FPS - Smooth",
 			"fps25": "25 FPS - Very smooth",
 			"fps30": "30 FPS - Maximum"
+		},
+		"encoding": {
+			"fast": "Fast",
+			"balanced": "Balanced",
+			"quality": "Quality"
 		}
 	},
 	"audio": {
@@ -386,7 +387,22 @@
 		"systemLabel": "Source System",
 		"micLabel": "Source Mic",
 		"mixedLabel": "Source",
-		"deleteRegion": "Delete Audio"
+		"deleteRegion": "Delete Audio",
+		"fadeIn": "Fade in",
+		"fadeOut": "Fade out",
+		"relink": "Relink audio file",
+		"invalidReplacement": "Choose a readable audio file long enough to cover this edit.",
+		"customizeEnhancement": "Customize speech enhancement",
+		"customizationHint": "Changes are processed only when you enable enhancement or press Apply. Zero disables noise reduction and low-cut filtering.",
+		"noiseReduction": "Noise reduction",
+		"lowCut": "Low-cut filter",
+		"compression": "Voice compression",
+		"outputGain": "Output gain",
+		"applyEnhancement": "Apply enhancement settings",
+		"trimSilentEdges": "Trim silent edges",
+		"noSilentEdges": "No silent edges to trim.",
+		"silenceTrimmed": "Trimmed {{seconds}} s. Use Undo to restore.",
+		"silenceFailed": "Could not analyze the selected audio."
 	},
 	"annotation": {
 		"delete": "Delete Annotation"
@@ -450,8 +466,8 @@
 		"performance": "Performance · 720p",
 		"economy": "Economy · 540p",
 		"previewProxy": "Speed up 4K previews",
-		"previewProxyHint": "Creates a temporary 720p copy for compatible clips in Auto, 720p or 540p mode. Preparation takes time and disk space. Exports use the original.",
-		"limitBackground": "Defer thumbnails when the editor is hidden",
+		"previewProxyHint": "Creates temporary segments up to 720p or 540p for compatible 2K–8K MP4 and MOV clips (8-bit SDR H.264, HEVC or AV1). Exports use the original.",
+		"limitBackground": "Pause preview and defer thumbnails while the editor is hidden",
 		"reduceMotion": "Reduce interface motion",
 		"saveError": "Unable to save your preferences.",
 		"measureError": "Unable to read performance data.",
@@ -463,6 +479,18 @@
 		"memory": "Memory",
 		"processes": "Processes",
 		"resume": "An earlier editing session was interrupted.",
-		"restore": "Restore position"
+		"restore": "Restore position",
+		"minutes": "Stop recording after",
+		"minutesHint": "Automatically saves the take after this much recording time. Pauses do not count.",
+		"mebibytes": "Stop near file size",
+		"mebibytesHint": "Browser capture only. The last chunk may exceed this limit. Limits apply to the next recording.",
+		"minuteUnit": "min",
+		"unlimited": "Off",
+		"splitMinutes": "Split a copy every",
+		"splitMinutesHint": "After saving, create parts at keyframes in the recordings folder. Keeps the original. Includes embedded audio only and needs extra space."
+	},
+	"backgroundRun": {
+		"title": "Keep running in the background",
+		"description": "Closing the window keeps the app in the notification area. Use the tray icon to reopen it or quit."
 	}
 }

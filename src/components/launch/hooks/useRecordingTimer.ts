@@ -1,43 +1,26 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 export function useRecordingTimer(recording: boolean, paused: boolean) {
-	const [recordingStart, setRecordingStart] = useState<number | null>(null);
 	const [elapsed, setElapsed] = useState(0);
-	const [pausedAt, setPausedAt] = useState<number | null>(null);
-	const [pausedTotal, setPausedTotal] = useState(0);
-
+	const accumulated = useRef(0);
 	useEffect(() => {
-		let timer: NodeJS.Timeout | null = null;
-		if (recording) {
-			if (!recordingStart) {
-				setRecordingStart(Date.now());
-				setPausedTotal(0);
-			}
-			if (paused) {
-				if (!pausedAt) setPausedAt(Date.now());
-				if (timer) clearInterval(timer);
-			} else {
-				if (pausedAt) {
-					setPausedTotal((prev) => prev + (Date.now() - pausedAt));
-					setPausedAt(null);
-				}
-				timer = setInterval(() => {
-					if (recordingStart) {
-						setElapsed(Math.floor((Date.now() - recordingStart - pausedTotal) / 1000));
-					}
-				}, 1000);
-			}
-		} else {
-			setRecordingStart(null);
+		if (!recording) {
+			accumulated.current = 0;
 			setElapsed(0);
-			setPausedAt(null);
-			setPausedTotal(0);
-			if (timer) clearInterval(timer);
+			return;
 		}
+		if (paused) return;
+		// Wall-clock adjustments should never trigger an early automatic stop.
+		const start = performance.now();
+		const tick = () =>
+			setElapsed(Math.floor((accumulated.current + performance.now() - start) / 1000));
+		tick();
+		const timer = window.setInterval(tick, 1000);
 		return () => {
-			if (timer) clearInterval(timer);
+			window.clearInterval(timer);
+			accumulated.current += performance.now() - start;
 		};
-	}, [recording, recordingStart, paused, pausedAt, pausedTotal]);
+	}, [recording, paused]);
 
 	const formatTime = useMemo(
 		() => (seconds: number) => {

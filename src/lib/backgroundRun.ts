@@ -9,10 +9,14 @@ import { loadAppSetting, saveAppSetting } from "./appSettings";
 export const BACKGROUND_RUN_SETTING_KEY = "recordly.runInBackground";
 
 /** Whether Recordly should stay in the notification area after closing its windows. */
-export function loadBackgroundRunPreference(): boolean {
-	return loadAppSetting(BACKGROUND_RUN_SETTING_KEY) === true;
+export function backgroundRunEnabled(value: unknown): boolean {
+	return value == null || value === true;
 }
 
-export function saveBackgroundRunPreference(enabled: boolean): void {
-	saveAppSetting(BACKGROUND_RUN_SETTING_KEY, enabled === true);
+export function loadBackgroundRunPreference(): boolean {
+	return backgroundRunEnabled(loadAppSetting(BACKGROUND_RUN_SETTING_KEY));
+}
+
+export function saveBackgroundRunPreference(enabled: boolean): boolean {
+	return saveAppSetting(BACKGROUND_RUN_SETTING_KEY, enabled === true);
 }

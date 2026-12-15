@@ -1,12 +1,23 @@
 import { useCallback, useRef, useState } from "react";
-import type { ExportProgress } from "@/lib/exporter";
+import type { ExportProgress, ExportSettings } from "@/lib/exporter";
 import { resolveSavingExportProgress } from "../exportProgressState";
 import type { PendingExportSave } from "./exportPersistence";
+import { updateProjectQueue } from "./exportQueue";
 
 export type CancelableExporter = { cancel(): void };
 
-export function useExportSession() {
+export function useExportSession(projectPath: string | null = null, source: string | null = null) {
 	const [isExporting, setIsExporting] = useState(false);
+	const scope = JSON.stringify([projectPath, source]);
+	const [queues, setQueues] = useState<ReadonlyMap<string, ExportSettings[]>>(() => new Map());
+	const queue = queues.get(scope) ?? [];
+	const setQueue = useCallback(
+		(change: Parameters<typeof updateProjectQueue>[2]) => {
+			setQueues((current) => updateProjectQueue(current, scope, change));
+		},
+		[scope],
+	);
+	const runningQueue = useRef(false);
 	const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null);
 	const [exportError, setExportError] = useState<string | null>(null);
 	const [showExportDropdown, setShowExportDropdown] = useState(false);
@@ -24,12 +35,17 @@ export function useExportSession() {
 	const cancelledExportRunIdRef = useRef<number | null>(null);
 	const pendingExportSaveRef = useRef<PendingExportSave | null>(null);
 
-	const clearPendingExportSave = useCallback(() => {
+	const discardPendingExport = useCallback(() => {
+		if (exportRunActiveRef.current || !pendingExportSaveRef.current) return;
 		const pendingSave = pendingExportSaveRef.current;
 		pendingExportSaveRef.current = null;
 		setHasPendingExportSave(false);
+		setExportError(null);
+		setExportProgress(null);
 		if (pendingSave?.tempFilePath && typeof window !== "undefined") {
-			void window.electronAPI.discardExportedTemp?.(pendingSave.tempFilePath);
+			void window.electronAPI
+				.discardExportedTemp?.(pendingSave.tempFilePath)
+				?.catch(() => undefined);
 		}
 	}, []);
 
@@ -38,6 +54,9 @@ export function useExportSession() {
 	}, []);
 
 	return {
+		queue,
+		setQueue,
+		runningQueue,
 		isExporting,
 		setIsExporting,
 		exportProgress,
@@ -57,7 +76,7 @@ export function useExportSession() {
 		exportRunIdRef,
 		cancelledExportRunIdRef,
 		pendingExportSaveRef,
-		clearPendingExportSave,
+		discardPendingExport,
 		markExportAsSaving,
 	};
 }

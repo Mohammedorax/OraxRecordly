@@ -45,6 +45,15 @@ for (const [locale, dashboard, settings, performance, measure] of [
 		await proxy.press("Space");
 		await expect(proxy).not.toBeChecked();
 		await expect(option).toHaveAttribute("aria-selected", "true");
+		const limits = home.getByRole("combobox");
+		await expect(limits).toHaveCount(3);
+		for (const [index, value] of ["15", "500", "5"].entries()) {
+			const limit = limits.nth(index);
+			await expect(limit).toHaveValue("0");
+			await limit.selectOption(value);
+			await expect(limit).toHaveValue(value);
+		}
+		await expect(option).toHaveAttribute("aria-selected", "true");
 		await page.screenshot({
 			path: test.info().outputPath("quality.png"),
 			animations: "disabled",

@@ -1,5 +1,8 @@
 {
 	"recording": {
+		"nativeEngine": "Native capture",
+		"browserEngine": "Browser capture",
+		"discardedFrames": "Discarded frames: {{count}}",
 		"changeRegion": "Change the recording area",
 		"selectRegionHint": "Draw an area: only that part is recorded, however you move between windows.",
 		"selectRegion": "Record a region",
@@ -84,7 +87,15 @@
 		"encoderInterrupted": "Recording was interrupted. Saving available data.",
 		"sourceUnavailableForBrowser": "Selected display is not available for browser capture on this system.",
 		"storeFailed": "Failed to store the recording.",
-		"videoTrackUnavailable": "Video track is not available."
+		"videoTrackUnavailable": "Video track is not available.",
+		"backgroundIncomplete": "Video saved. Check the recording and audio before closing the app.",
+		"remaining": "About {{time}} left at the current write rate",
+		"limitDuration": "Recording stops at {{time}}",
+		"limitSize": "Recording stops near {{size}} MiB",
+		"microphoneLevel": "Microphone level",
+		"systemLevel": "System audio level",
+		"partsSaved": "Saved {{count}} parts in the recordings folder.",
+		"partsFailed": "The original recording is safe. Could not create separate parts."
 	},
 	"screenshot": {
 		"capture": "Take screenshot",

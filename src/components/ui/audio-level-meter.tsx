@@ -1,10 +1,18 @@
 import { Meter } from "@heroui/react";
 import { useScopedT } from "@/contexts/I18nContext";
-export function AudioLevelMeter({ level, className }: { level: number; className?: string }) {
+export function AudioLevelMeter({
+	level,
+	className,
+	label,
+}: {
+	level: number;
+	className?: string;
+	label?: string;
+}) {
 	const t = useScopedT("common");
 	return (
 		<Meter
-			aria-label={t("audioLevelMeter.label", "Microphone level")}
+			aria-label={label ?? t("audioLevelMeter.label", "Microphone level")}
 			value={Math.min(100, Math.max(0, level))}
 			minValue={0}
 			maxValue={100}

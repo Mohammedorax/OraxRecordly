@@ -136,8 +136,17 @@ export default function VideoEditor() {
 		captionSidecarCues,
 		setExportPipelineModel,
 	} = exportSettings;
-	const exportSession = useExportSession();
+	const exportSession = useExportSession(
+		project.currentProjectPath,
+		videoSourcePath ?? videoPath,
+	);
 	const { exporterRef, exportRunIdRef, pendingExportSaveRef } = exportSession;
+	useEffect(() => {
+		window.electronAPI?.setEditorExportActivity?.(
+			exportSession.isExporting,
+			exportSession.hasPendingExportSave,
+		);
+	}, [exportSession.isExporting, exportSession.hasPendingExportSave]);
 	const enableModernExportPipeline = useCallback(() => {
 		setExportPipelineModel("modern");
 	}, []);
@@ -338,6 +347,8 @@ export default function VideoEditor() {
 	});
 
 	const exportController = useEditorExportController({
+		projectKey: project.currentProjectPath,
+		revision: projectController.snapshot.currentPersistedEditorState,
 		t,
 		videoPath,
 		videoSourcePath,

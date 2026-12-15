@@ -365,6 +365,11 @@ it("cancels an active import and removes partial outputs without changing origin
 		"color=c=red:s=640x480:r=30:d=10",
 		"-c:v",
 		"libx264",
+		// The fixture only needs decodable frames. Keep its setup inexpensive on busy runners.
+		"-preset",
+		"ultrafast",
+		"-threads",
+		"2",
 		"-pix_fmt",
 		"yuv420p",
 		base,

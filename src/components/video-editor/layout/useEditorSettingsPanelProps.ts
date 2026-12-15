@@ -72,7 +72,13 @@ export function useEditorSettingsPanelProps(input: Input): ComponentProps<typeof
 		(region) => region.id === timeline.selectedAudioId,
 	);
 
-	const { changeSpeechEnhancement, isEnhancing } = useSpeechEnhancement(
+	const {
+		changeSpeechEnhancement,
+		changeEnhancementOptions,
+		relinkAudio,
+		trimSilence,
+		isEnhancing,
+	} = useSpeechEnhancement(
 		selectedAudio,
 		timeline.audioRegions,
 		input.projectKey,
@@ -131,9 +137,23 @@ export function useEditorSettingsPanelProps(input: Input): ComponentProps<typeof
 			selectedAudioNormalize:
 				selectedAudio?.normalize ?? (timeline.selectedAudioId ? false : null),
 			onAudioVolumeChange: audioCommands.handleAudioVolumeChange,
+			selectedAudioFadeInMs: selectedAudio?.fadeInMs ?? 0,
+			selectedAudioFadeOutMs: selectedAudio?.fadeOutMs ?? 0,
+			onAudioFadeChange: (edge, value) => {
+				if (!selectedAudio) return;
+				timeline.setAudioRegions((regions) =>
+					regions.map((region) =>
+						region.id === selectedAudio.id ? { ...region, [edge]: value } : region,
+					),
+				);
+			},
 			selectedAudioEnhanced: Boolean(selectedAudio?.originalAudioPath),
+			selectedAudioEnhancementOptions: selectedAudio?.enhancementOptions,
+			onAudioEnhancementOptionsChange: changeEnhancementOptions,
 			selectedAudioEnhancing: isEnhancing,
 			onAudioEnhancementChange: changeSpeechEnhancement,
+			onAudioRelink: relinkAudio,
+			onAudioTrimSilence: trimSilence,
 			onAudioNormalizeChange: audioCommands.handleAudioNormalizeChange,
 			onAudioDelete: audioCommands.handleAudioDelete,
 			shadowIntensity: appearance.shadowIntensity,
@@ -348,6 +368,7 @@ export function useEditorSettingsPanelProps(input: Input): ComponentProps<typeof
 			timeline.selectedZoomId,
 			timeline.clipRegions,
 			timeline.audioRegions,
+			timeline.setAudioRegions,
 			timeline.selectedAudioId,
 			timeline.selectedAnnotationId,
 			timeline.annotationRegions,
@@ -365,6 +386,9 @@ export function useEditorSettingsPanelProps(input: Input): ComponentProps<typeof
 			audioCommands.handleAudioVolumeChange,
 			audioCommands.handleAudioNormalizeChange,
 			changeSpeechEnhancement,
+			changeEnhancementOptions,
+			relinkAudio,
+			trimSilence,
 			isEnhancing,
 			audioCommands.handleAudioDelete,
 			captionCommands.handleClearAutoCaptions,

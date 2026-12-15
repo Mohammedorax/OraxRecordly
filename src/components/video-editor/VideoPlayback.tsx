@@ -131,8 +131,9 @@ import {
 } from "./videoPlayback/motionSmoothing";
 import { updateOverlayIndicator } from "./videoPlayback/overlayUtils";
 import { PreviewFrameScaler } from "./videoPlayback/previewFrameScaler";
-import { attachPreviewProxy } from "./videoPlayback/previewProxy";
+import { attachPreviewProxy, type PreviewStatus } from "./videoPlayback/previewProxy";
 import { PreviewVideoSource } from "./videoPlayback/previewVideoSource";
+import { previewWindowStart } from "./videoPlayback/proxyPlan";
 import { getSceneEffectMetrics } from "./videoPlayback/sceneEffects";
 import {
 	resolvePreviewMotionMode,
@@ -525,7 +526,10 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 		ref,
 	) => {
 		const t = useScopedT("editor");
-		const { previewQuality, previewProxy } = usePerformancePreferences();
+		const { previewQuality, previewProxy, limitBackground } = usePerformancePreferences();
+		const [proxyStatus, setProxyStatus] = useState<PreviewStatus | null>(null);
+		const [deferPreview, setDeferPreview] = useState(() => document.hidden);
+		const proxyQuality = previewQuality === "economy" ? 540 : 720;
 		// Explicit 1080p and native selections take priority over a 720p proxy.
 		const allowProxy =
 			allowPreviewProxy &&
@@ -761,11 +765,29 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			const app = appRef.current;
 			if (!app?.ticker) return;
 			previewTickerRestartPendingRef.current = true;
-			if (suspendRenderingRef.current) return;
+			if (suspendRenderingRef.current || document.hidden) return;
 			if (!app.ticker.started) {
 				app.ticker.start();
 			}
 		}, []);
+
+		useEffect(() => {
+			const onVisibility = () => {
+				if (document.hidden) {
+					appRef.current?.ticker?.stop();
+					if (limitBackground && !suspendRenderingRef.current) {
+						if (clipPlaybackRef.current?.isPlaying) clipPlaybackRef.current.pause();
+						bgVideoRef.current?.pause();
+					}
+				} else {
+					startPreviewTicker();
+				}
+				setDeferPreview(limitBackground && document.hidden);
+			};
+			onVisibility();
+			document.addEventListener("visibilitychange", onVisibility);
+			return () => document.removeEventListener("visibilitychange", onVisibility);
+		}, [limitBackground, startPreviewTicker]);
 
 		/**
 		 * Stop the 60fps WebGL render loop once a frame has been committed and
@@ -2158,13 +2180,38 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			};
 		}, [autoPlay, onPlayStateChange, onTimeUpdate, pixiReady, startPreviewTicker, videoReady]);
 
+		const proxyStart = previewWindowStart(currentTime);
 		// biome-ignore lint/correctness/useExhaustiveDependencies: Mirror the transport lifetime above without restarting it when the preference changes.
 		useEffect(() => {
 			const video = videoRef.current;
 			const transport = clipPlaybackRef.current;
-			if (allowProxy && videoReady && pixiReady && video && transport) {
-				return attachPreviewProxy(video, videoPath, transport);
-			}
+			setProxyStatus(null);
+			if (
+				!allowProxy ||
+				!videoReady ||
+				!pixiReady ||
+				!video ||
+				!transport ||
+				deferPreview ||
+				suspendRendering
+			)
+				return;
+			let release: (() => void) | void;
+			// Ignore intermediate scrub positions rather than spawning a transcoder for each one.
+			const timer = setTimeout(() => {
+				release = attachPreviewProxy(
+					video,
+					videoPath,
+					transport,
+					proxyStart,
+					proxyQuality,
+					setProxyStatus,
+				);
+			}, 350);
+			return () => {
+				clearTimeout(timer);
+				release?.();
+			};
 		}, [
 			autoPlay,
 			onPlayStateChange,
@@ -2174,7 +2221,17 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			videoReady,
 			videoPath,
 			allowProxy,
+			proxyStart,
+			proxyQuality,
+			deferPreview,
+			suspendRendering,
 		]);
+
+		useEffect(() => {
+			if (!proxyStatus || proxyStatus === "preparing") return;
+			const timer = setTimeout(() => setProxyStatus(null), 4000);
+			return () => clearTimeout(timer);
+		}, [proxyStatus]);
 
 		useEffect(() => {
 			if (!pixiReady || !videoReady) return;
@@ -2660,6 +2717,18 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 					clipPath: "none",
 				}}
 			>
+				{proxyStatus && !suspendRendering && (
+					<div
+						role="status"
+						className="pointer-events-none absolute start-2 top-2 z-50 max-w-[90%] rounded-md bg-black/80 px-2 py-1 text-xs text-white"
+					>
+						{proxyStatus === "preparing"
+							? t("previewProxyPreparing", "Preparing preview…")
+							: proxyStatus === "active"
+								? t("previewProxyActive", "Preview ready")
+								: t("previewProxyFallback", "Using original video")}
+					</div>
+				)}
 				{/* Background layer */}
 				{resolvedWallpaperKind === "video" && resolvedWallpaper ? (
 					<video

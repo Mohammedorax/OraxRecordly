@@ -1,5 +1,6 @@
 import { Button, Separator, Tooltip } from "@heroui/react";
 import { useEffect, useState } from "react";
+import { AudioLevelMeter } from "@/components/ui/audio-level-meter";
 import {
 	House,
 	MicrophoneIcon,
@@ -10,17 +11,44 @@ import {
 	XIcon,
 } from "@/components/ui/icons";
 import { useScopedT } from "@/contexts/I18nContext";
+import { useAudioLevelMeter } from "@/hooks/useAudioLevelMeter";
 import styles from "./LaunchWindow.module.css";
 import { ScreenshotButton } from "./ScreenshotButton";
 
 /** Half period of the recording dot's pulse, as in the previous 1.2s CSS blink. */
 const REC_DOT_BLINK_INTERVAL_MS = 500;
 
+function LiveLevel({
+	track,
+	paused,
+	label,
+}: {
+	track: MediaStreamTrack;
+	paused: boolean;
+	label: string;
+}) {
+	const [hidden, setHidden] = useState(() => document.hidden);
+	useEffect(() => {
+		const sync = () => setHidden(document.hidden);
+		document.addEventListener("visibilitychange", sync);
+		return () => document.removeEventListener("visibilitychange", sync);
+	}, []);
+	const { level } = useAudioLevelMeter({ track, enabled: !paused && !hidden });
+	return (
+		<div title={label}>
+			<AudioLevelMeter label={label} level={level} className="w-full" />
+		</div>
+	);
+}
+
 interface RecordingControlsProps {
 	onHome: () => void;
 	paused: boolean;
 	microphoneEnabled: boolean;
 	elapsed: number;
+	recordingHint?: string;
+	microphoneMeterTrack?: MediaStreamTrack | null;
+	systemMeterTrack?: MediaStreamTrack | null;
 	onPauseResume: () => void;
 	onStopRecording: () => void;
 	onHideHud: () => void;
@@ -34,6 +62,9 @@ export function RecordingControls({
 	paused,
 	microphoneEnabled,
 	elapsed,
+	recordingHint,
+	microphoneMeterTrack,
+	systemMeterTrack,
 	onPauseResume,
 	onStopRecording,
 	onHideHud,
@@ -71,6 +102,8 @@ export function RecordingControls({
 			<div
 				className="flex items-center gap-3 px-2"
 				role="status"
+				title={recordingHint || undefined}
+				aria-description={recordingHint || undefined}
 				aria-label={paused ? t("recording.paused") : t("recording.rec")}
 			>
 				<span
@@ -103,6 +136,24 @@ export function RecordingControls({
 				</Button>
 				<Tooltip.Content>{t("recording.micToggleDisabledTip")}</Tooltip.Content>
 			</Tooltip>
+			{(microphoneMeterTrack || systemMeterTrack) && (
+				<div className="flex w-12 shrink-0 flex-col gap-1">
+					{microphoneMeterTrack && (
+						<LiveLevel
+							paused={paused}
+							track={microphoneMeterTrack}
+							label={t("recording.microphoneLevel", "Microphone level")}
+						/>
+					)}
+					{systemMeterTrack && (
+						<LiveLevel
+							paused={paused}
+							track={systemMeterTrack}
+							label={t("recording.systemLevel", "System audio level")}
+						/>
+					)}
+				</div>
+			)}
 			<Separator orientation="vertical" className="mx-1 h-5 self-center" />
 			<Tooltip>
 				<Button

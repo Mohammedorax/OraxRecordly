@@ -75,6 +75,27 @@ describe("clip timeline playback", () => {
 		advance(1);
 		expect(onTime).toHaveBeenLastCalledWith(2.801, 3.501);
 	});
+	it("reuses timeline order during playback and rebuilds after a refresh", async () => {
+		const clips = [
+			{ id: "second", startMs: 1000, endMs: 2000, sourceStartMs: 5000, speed: 1 },
+			{ id: "first", startMs: 0, endMs: 1000, sourceStartMs: 0, speed: 1 },
+		];
+		const { video, playback } = setup(clips);
+		const reductions = vi.spyOn(clips, "reduce");
+		await playback.play();
+		for (let frame = 1; frame <= 20; frame++) {
+			video.currentTime = frame / 60;
+			advance(16);
+		}
+		expect(reductions).toHaveBeenCalledTimes(1);
+		clips[0].startMs = 0;
+		clips[1].startMs = 1000;
+		clips[1].endMs = 2000;
+		playback.refresh();
+		expect(video.currentTime).toBeCloseTo(5 + 20 / 60);
+		expect(reductions).toHaveBeenCalledTimes(2);
+	});
+
 	it("cannot simulate playback after the final clip is deleted", async () => {
 		const { video, playback, onTime } = setup([]);
 		await playback.play();
@@ -105,6 +126,36 @@ describe("clip timeline playback", () => {
 		expect(proxy.pause).toHaveBeenCalled();
 		expect(video.currentTime).toBeCloseTo(7.5);
 		expect(playback.activeVideo).toBe(video);
+	});
+
+	it("maps a temporary window to source time and never treats its end as a clip end", async () => {
+		const { video, playback, onTime } = setup([
+			{ id: "long", startMs: 0, endMs: 300000, sourceStartMs: 0, speed: 1 },
+		]);
+		const proxy = setup().video;
+		Object.assign(video, { duration: 300 });
+		Object.assign(proxy, { duration: 120 });
+		playback.setProxy(proxy, 120, 120);
+		playback.seek(122);
+		await playback.play();
+		expect(proxy.currentTime).toBeCloseTo(2);
+		proxy.currentTime = 5;
+		advance(3000);
+		expect(onTime).toHaveBeenLastCalledWith(125, 125);
+		playback.pause();
+		expect(video.currentTime).toBeCloseTo(125);
+		await playback.play();
+		playback.seek(20);
+		expect(playback.activeVideo).toBe(video);
+		expect(video.currentTime).toBeCloseTo(20);
+		playback.seek(239);
+		expect(playback.activeVideo).toBe(proxy);
+		Object.assign(proxy, { ended: true, currentTime: 120 });
+		advance(1000);
+		expect(playback.isPlaying).toBe(true);
+		expect(playback.activeVideo).toBe(video);
+		expect(video.currentTime).toBeCloseTo(240);
+		expect(onTime).toHaveBeenLastCalledWith(240, 240);
 	});
 
 	it("does not surface a failed proxy as a source error or restart playback from zero", async () => {

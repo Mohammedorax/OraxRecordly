@@ -226,8 +226,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	listAssetDirectory: (relativeDir: string) => {
 		return ipcRenderer.invoke("list-asset-directory", relativeDir);
 	},
-	createPreviewProxy: (sourcePath: string) =>
-		ipcRenderer.invoke("create-preview-proxy", sourcePath),
+	createPreviewProxy: (sourcePath: string, startSeconds?: number, quality?: 540 | 720) =>
+		ipcRenderer.invoke("create-preview-proxy", sourcePath, startSeconds, quality),
 	releasePreviewProxy: (sourcePath: string) =>
 		ipcRenderer.invoke("release-preview-proxy", sourcePath),
 	readLocalFile: (filePath: string) => {
@@ -855,6 +855,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	openBrowserCapture: (name: string) => ipcRenderer.invoke("browser-capture-open", name),
 	appendBrowserCapture: (id: string, data: ArrayBuffer) =>
 		ipcRenderer.invoke("browser-capture-append", id, data),
+	abandonBrowserCapture: (id: string) => ipcRenderer.invoke("browser-capture-abandon", id),
 	closeBrowserCapture: (id: string, discard: boolean) =>
 		ipcRenderer.invoke("browser-capture-close", id, discard),
 	storeRecordedVideo: (videoData: ArrayBuffer, fileName: string) => {
@@ -892,6 +893,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	getRecordedVideoPath: () => {
 		return ipcRenderer.invoke("get-recorded-video-path");
 	},
+	setRecordingFinalizing: (finalizing: boolean, success = true) => {
+		ipcRenderer.send("set-recording-finalizing", finalizing, success);
+	},
+	splitSavedRecording: (file: string, minutes: number) =>
+		ipcRenderer.invoke("split-saved-recording", file, minutes),
 	setRecordingState: (recording: boolean) => {
 		return ipcRenderer.invoke("set-recording-state", recording);
 	},
@@ -1012,7 +1018,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	openVideoFilePicker: (options?: { includeProjects?: boolean }) => {
 		return ipcRenderer.invoke("open-video-file-picker", options);
 	},
-	enhanceSpeechAudio: (input: string) => ipcRenderer.invoke("enhance-speech-audio", input),
+	detectSilentEdges: (input: string, offsetMs: number, durationMs: number) =>
+		ipcRenderer.invoke("detect-silent-edges", input, offsetMs, durationMs),
+	enhanceSpeechAudio: (
+		input: string,
+		options?: import("../src/lib/audioEnhancement").SpeechEnhancementOptions,
+	) => ipcRenderer.invoke("enhance-speech-audio", input, options),
 	openAudioFilePicker: () => {
 		return ipcRenderer.invoke("open-audio-file-picker");
 	},
@@ -1099,6 +1110,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	finishRecordingImport: (keepPath: string, commit?: boolean) =>
 		ipcRenderer.invoke("finish-recording-import", keepPath, commit),
 	cancelRecordingImport: () => ipcRenderer.invoke("cancel-recording-import"),
+	checkpointLibraryProject: (file: string) =>
+		ipcRenderer.invoke("checkpoint-library-project", file),
 	getProjectPreview: (projectPath: string) =>
 		ipcRenderer.invoke("get-project-preview", projectPath),
 	listRecordings: (includeSources?: boolean) =>
@@ -1385,6 +1398,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
 		return ipcRenderer.invoke("set-ui-language", language) as Promise<{
 			success: boolean;
 		}>;
+	},
+	setEditorExportActivity: (running: boolean, pending: boolean) => {
+		ipcRenderer.send("editor-export-activity", running, pending);
 	},
 	setHasUnsavedChanges: (hasChanges: boolean) => {
 		ipcRenderer.send("set-has-unsaved-changes", hasChanges);

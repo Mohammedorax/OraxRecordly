@@ -4,6 +4,8 @@ import { useScopedT } from "@/contexts/I18nContext";
 import type { ExportFormat, ExportSettings } from "@/lib/exporter";
 import { resolveExportStartSettings } from "../exportStartSettings";
 import type { VideoPlaybackRef } from "../VideoPlayback";
+import { recordExportHistory } from "./exportHistory";
+import { addExportVariant, type ExportAction, runExportVariants } from "./exportQueue";
 import type { useExportSession } from "./useExportSession";
 import type { useExportSettings } from "./useExportSettings";
 
@@ -11,6 +13,7 @@ type ExportSession = ReturnType<typeof useExportSession>;
 type ExportSettingsState = ReturnType<typeof useExportSettings>;
 
 type UseExportDialogActionsInput = {
+	revision?: RefObject<object | null>;
 	videoPath: string | null;
 	videoPlaybackRef: RefObject<VideoPlaybackRef | null>;
 	hasCaptionsForSidecar: boolean;
@@ -24,6 +27,7 @@ type UseExportDialogActionsInput = {
 };
 
 export function useExportDialogActions({
+	revision,
 	videoPath,
 	videoPlaybackRef,
 	hasCaptionsForSidecar,
@@ -35,23 +39,24 @@ export function useExportDialogActions({
 	const t = useScopedT("editor");
 
 	const handleOpenExportDropdown = useCallback(() => {
-		if (!videoPath) {
-			toast.error(t("export.noVideoLoaded", "No video loaded"));
-			return;
-		}
 		if (session.exportRunActiveRef.current) {
 			session.setShowExportDropdown(true);
 			return;
 		}
 
-		if (session.hasPendingExportSave) {
+		if (session.pendingExportSaveRef.current) {
 			session.setShowExportDropdown(true);
-			session.setExportError(
-				t(
-					"export.saveCanceledPendingSave",
-					"Save dialog canceled. Click Save Again to save without re-rendering.",
-				),
-			);
+			if (!session.exportError)
+				session.setExportError(
+					t(
+						"exportQueue.pending",
+						"The rendered file is ready. Save it again without re-rendering.",
+					),
+				);
+			return;
+		}
+		if (!videoPath) {
+			toast.error(t("export.noVideoLoaded", "No video loaded"));
 			return;
 		}
 		session.setShowExportDropdown(true);
@@ -96,18 +101,83 @@ export function useExportDialogActions({
 		[videoPath, videoPlaybackRef, hasCaptionsForSidecar, settings, t],
 	);
 
-	const handleStartExportFromDropdown = useCallback(() => {
-		if (session.exportRunActiveRef.current) return;
-		const resolvedSettings = resolveCurrentSettings();
-		if (!resolvedSettings) return;
-		session.setExportError(null);
-		session.setExportedFilePath(undefined);
-		session.setShowExportDropdown(true);
-		void handleExport(resolvedSettings, { destination: "download" });
-	}, [resolveCurrentSettings, session, handleExport]);
+	const handleStartExportFromDropdown = useCallback(
+		(action?: ExportAction) => {
+			if (
+				session.exportRunActiveRef.current ||
+				session.runningQueue.current ||
+				session.pendingExportSaveRef.current
+			)
+				return;
+			const resolvedSettings = resolveCurrentSettings();
+			if (!resolvedSettings) return;
+			if (action === "add") {
+				if (
+					session.queue.some(
+						(job) => JSON.stringify(job) === JSON.stringify(resolvedSettings),
+					)
+				) {
+					toast.info(
+						t("exportQueue.duplicate", "These settings are already in the queue."),
+					);
+					return;
+				}
+				session.setQueue((jobs) => addExportVariant(jobs, resolvedSettings));
+				return;
+			}
+			session.setExportError(null);
+			session.setExportedFilePath(undefined);
+			session.setShowExportDropdown(true);
+			if (action === "run") {
+				const start = revision?.current;
+				if (!start || !session.queue.length) return;
+				session.runningQueue.current = true;
+				void runExportVariants(
+					session.queue,
+					async (job) => {
+						session.setShowExportDropdown(true);
+						session.setExportedFilePath(undefined);
+						const saved = await handleExport(job, { destination: "download" });
+						return saved
+							? "saved"
+							: session.pendingExportSaveRef.current
+								? "pending"
+								: "stopped";
+					},
+					() => revision?.current === start,
+					(done) => {
+						session.setQueue((jobs) => jobs.filter((job) => job !== done));
+					},
+				)
+					.then((result) => {
+						if (result === "changed")
+							toast.info(
+								t(
+									"exportQueue.changed",
+									"Queue paused because the project changed.",
+								),
+							);
+					})
+					.catch(() => {
+						session.setExportError(t("export.exportFailed", "Export failed"));
+						session.setShowExportDropdown(true);
+					})
+					.finally(() => {
+						session.runningQueue.current = false;
+					});
+				return;
+			}
+			void handleExport(resolvedSettings, { destination: "download" });
+		},
+		[resolveCurrentSettings, session, handleExport, revision, t],
+	);
 
 	const prepareExportForShare = useCallback(async () => {
-		if (session.exportRunActiveRef.current) return undefined;
+		if (session.exportRunActiveRef.current || session.runningQueue.current) return undefined;
+		if (session.pendingExportSaveRef.current) {
+			session.setShowExportDropdown(true);
+			return undefined;
+		}
 		const resolvedSettings = resolveCurrentSettings("mp4");
 		if (!resolvedSettings) return undefined;
 		session.setExportError(null);
@@ -129,7 +199,6 @@ export function useExportDialogActions({
 		session.exporterRef.current?.cancel();
 		session.exporterRef.current = null;
 		toast.info(t("export.canceled", "Export canceled"));
-		session.clearPendingExportSave();
 		session.setShowExportDropdown(false);
 		session.setExportProgress(null);
 		session.setExportError(null);
@@ -138,10 +207,11 @@ export function useExportDialogActions({
 
 	const handleExportDropdownClose = useCallback(() => {
 		if (session.exportRunActiveRef.current) return;
-		session.clearPendingExportSave();
 		session.setShowExportDropdown(false);
 		session.setExportProgress(null);
-		session.setExportError(null);
+		// Dismissal is reversible. Only Save Again or an explicit discard
+		// releases an already-rendered file during the editor session.
+		if (!session.pendingExportSaveRef.current) session.setExportError(null);
 	}, [session]);
 
 	const handleRetrySaveExport = useCallback(async () => {
@@ -189,6 +259,11 @@ export function useExportDialogActions({
 			return;
 		}
 		if (saveResult.success && saveResult.path) {
+			recordExportHistory({
+				path: saveResult.path,
+				name: pendingSave.fileName,
+				format: pendingSave.fileName.toLowerCase().endsWith(".gif") ? "gif" : "mp4",
+			});
 			session.pendingExportSaveRef.current = null;
 			session.setHasPendingExportSave(false);
 			session.setExportError(null);

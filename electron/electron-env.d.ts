@@ -337,6 +337,7 @@ interface Window {
 		}>;
 		openBrowserCapture: (name: string) => Promise<string>;
 		appendBrowserCapture: (id: string, data: ArrayBuffer) => Promise<boolean>;
+		abandonBrowserCapture: (id: string) => Promise<void>;
 		closeBrowserCapture: (
 			id: string,
 			discard: boolean,
@@ -391,6 +392,8 @@ interface Window {
 		}>;
 		createPreviewProxy: (
 			sourcePath: string,
+			startSeconds?: number,
+			quality?: 540 | 720,
 		) => Promise<{ success: boolean; path?: string; error?: string }>;
 		releasePreviewProxy: (sourcePath: string) => Promise<void>;
 		readLocalFile: (
@@ -659,6 +662,11 @@ interface Window {
 			startDelayMsByPath?: Record<string, number>;
 			error?: string;
 		}>;
+		setRecordingFinalizing: (finalizing: boolean, success?: boolean) => void;
+		splitSavedRecording: (
+			file: string,
+			minutes: number,
+		) => Promise<{ success: boolean; count?: number }>;
 		setRecordingState: (recording: boolean) => Promise<void>;
 		getCursorTelemetry: (videoPath?: string) => Promise<{
 			success: boolean;
@@ -772,8 +780,14 @@ interface Window {
 			canceled?: boolean;
 			error?: string;
 		}>;
+		detectSilentEdges: (
+			input: string,
+			offsetMs: number,
+			durationMs: number,
+		) => Promise<{ from: number; to: number }>;
 		enhanceSpeechAudio: (
 			input: string,
+			options?: import("../src/lib/audioEnhancement").SpeechEnhancementOptions,
 		) => Promise<{ success: boolean; path?: string; storageFull?: boolean }>;
 		openAudioFilePicker: () => Promise<{ success: boolean; path?: string; canceled?: boolean }>;
 		openWhisperExecutablePicker: () => Promise<{
@@ -851,6 +865,9 @@ interface Window {
 			commit?: boolean,
 		) => Promise<{ success: boolean; error?: string }>;
 		cancelRecordingImport: () => Promise<{ success: boolean }>;
+		checkpointLibraryProject: (
+			file: string,
+		) => Promise<{ success: boolean; name?: string; error?: string }>;
 		getProjectPreview: (
 			projectPath: string,
 		) => Promise<
@@ -1228,6 +1245,7 @@ interface Window {
 		 * notification-area menu is labelled in that language too.
 		 */
 		setUiLanguage: (language: string) => Promise<{ success: boolean }>;
+		setEditorExportActivity: (running: boolean, pending: boolean) => void;
 		setHasUnsavedChanges: (hasChanges: boolean) => void;
 		onRequestSaveBeforeClose: (callback: () => Promise<boolean>) => () => void;
 		isNativeWindowsCaptureAvailable: () => Promise<{ available: boolean }>;

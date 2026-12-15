@@ -134,6 +134,8 @@ export default defineConfig(({ mode }) => ({
 			output: {
 				manualChunks: {
 					"react-vendor": ["react", "react-dom"],
+					// Keep timeline drag and resize dependencies cacheable across editor builds.
+					"editor-interactions": ["dnd-timeline", "react-rnd"],
 					"video-processing": ["mediabunny", "mp4box", "@fix-webm-duration/fix"],
 					// Export-only encode pipeline: gif.js plus the web-demuxer wasm
 					// loader. Neither is needed to open the editor, so keep them out

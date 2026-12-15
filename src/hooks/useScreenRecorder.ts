@@ -5,6 +5,7 @@ import { useScopedT } from "@/contexts/I18nContext";
 import { formatBytesForMessage } from "@/lib/diskSpace";
 import { checkCaptureDiskSpace } from "@/lib/diskSpaceGuard";
 import { getEffectiveRecordingDurationMs } from "@/lib/mediaTiming";
+import { loadRecordingLimits } from "@/lib/recordingLimits";
 import { createBrowserRecordingWriter } from "./browserRecordingWriter";
 import { monitorCaptureSpace } from "./captureSpaceMonitor";
 import {
@@ -131,6 +132,12 @@ type UseScreenRecorderReturn = {
 	finalizing: boolean;
 	countdownActive: boolean;
 	toggleRecording: () => void;
+	stopRecording: () => void;
+	microphoneMeterTrack: MediaStreamTrack | null;
+	systemMeterTrack: MediaStreamTrack | null;
+	getCapturedBytes: () => number | null;
+	getAvailableCaptureBytes: () => number | null;
+	getCaptureDrops: () => number | null;
 	pauseRecording: () => void;
 	resumeRecording: () => void;
 	cancelRecording: () => void;
@@ -307,7 +314,15 @@ export async function stopAndDiscardNativeCapture({
 	}
 
 	try {
-		await deleteRecordingFile(stoppedResult.path);
+		const deletion = await deleteRecordingFile(stoppedResult.path);
+		if (
+			deletion &&
+			typeof deletion === "object" &&
+			"success" in deletion &&
+			deletion.success === false
+		) {
+			throw new Error("Could not delete the cancelled capture");
+		}
 		return {
 			stopSucceeded: true,
 			deleteSucceeded: true,
@@ -387,7 +402,16 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 	const [recording, setRecording] = useState(false);
 	const [paused, setPaused] = useState(false);
 	const [starting, setStarting] = useState(false);
-	const [finalizing, setFinalizing] = useState(false);
+	const [finalizing, setFinalizingState] = useState(false);
+	const finalizingRef = useRef(false);
+	// Notify main synchronously, before cursor capture stops. An early quit
+	// could otherwise strand the last chunks or interrupt a native audio mux.
+	const setFinalizing = useCallback((active: boolean, success = true) => {
+		if (finalizingRef.current === active) return;
+		finalizingRef.current = active;
+		setFinalizingState(active);
+		window.electronAPI?.setRecordingFinalizing?.(active, success);
+	}, []);
 	const [countdownActive, setCountdownActive] = useState(false);
 	const [isMacOS, setIsMacOS] = useState(false);
 	const [microphoneEnabled, setMicrophoneEnabled] = useState(false);
@@ -423,6 +447,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 	const mediaRecorder = useRef<MediaRecorder | null>(null);
 	const removeBrowserVideoEndedListener = useRef<(() => void) | null>(null);
 	const capturedBytes = useRef(0);
+	const availableCaptureBytes = useRef<number | null>(null);
 	const stream = useRef<MediaStream | null>(null);
 	const screenStream = useRef<MediaStream | null>(null);
 	const microphoneStream = useRef<MediaStream | null>(null);
@@ -461,10 +486,13 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 	const requestedBrowserMicrophoneProfile = useRef<string | null>(null);
 	const hideEditorOverlayCursorByDefault = useRef(false);
 
-	const notifyRecordingFinalizationFailure = useCallback(async (message: string) => {
-		setFinalizing(false);
-		toast.error(message, { duration: 10000 });
-	}, []);
+	const notifyRecordingFinalizationFailure = useCallback(
+		async (message: string) => {
+			setFinalizing(false, false);
+			toast.error(message, { duration: 10000 });
+		},
+		[setFinalizing],
+	);
 
 	const logNativeCaptureDiagnostics = useCallback(async (context: string) => {
 		if (typeof window.electronAPI?.getLastNativeCaptureDiagnostics !== "function") {
@@ -749,7 +777,14 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 				fetchWindowIcons: false,
 			});
 
-			const exactMatch = liveSources.find((candidate) => candidate.id === source.id);
+			const displayId = String(source.display_id ?? "").trim();
+			const exactMatch = liveSources.find(
+				(candidate) =>
+					candidate.id === source.id &&
+					(!displayId ||
+						!candidate.display_id ||
+						String(candidate.display_id) === displayId),
+			);
 			if (exactMatch) {
 				return {
 					...source,
@@ -759,11 +794,15 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 				};
 			}
 
-			const displayMatch = liveSources.find(
-				(candidate) =>
-					String(candidate.display_id ?? "") === String(source.display_id ?? ""),
-			);
-			if (displayMatch) {
+			// Missing IDs are common after a display disconnect. Never treat
+			// two empty display IDs as proof that this is the chosen screen.
+			const matches = displayId
+				? liveSources.filter(
+						(candidate) => String(candidate.display_id ?? "") === displayId,
+					)
+				: [];
+			if (matches.length === 1) {
+				const displayMatch = matches[0];
 				return {
 					...source,
 					id: displayMatch.id,
@@ -771,6 +810,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 					display_id: displayMatch.display_id ?? source.display_id,
 				};
 			}
+			return null;
 		} catch (error) {
 			console.warn("Failed to resolve browser capture source:", error);
 		}
@@ -778,6 +818,35 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 		return source;
 	}, []);
 
+	const splitMinutes = useRef(0);
+	const saveRecordingParts = useCallback(
+		async (file: string) => {
+			if (!splitMinutes.current) return;
+			try {
+				const result = await window.electronAPI.splitSavedRecording(
+					file,
+					splitMinutes.current,
+				);
+				if (!result.success) throw new Error("Could not create segments");
+				if (result.count)
+					toast.success(
+						t(
+							"recording.partsSaved",
+							"Saved {{count}} parts in the recordings folder.",
+							{ count: result.count },
+						),
+					);
+			} catch {
+				toast.warning(
+					t(
+						"recording.partsFailed",
+						"The original recording is safe. Could not create separate parts.",
+					),
+				);
+			}
+		},
+		[t],
+	);
 	const finalizeRecordingSession = useCallback(async (videoPath: string) => {
 		const start = performance.now();
 		console.log("[PERF:RENDERER] Finalize Session & Switch to Editor: STARTED");
@@ -795,10 +864,10 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 				});
 			} catch (fallbackError) {
 				console.error("Failed to persist fallback video path:", fallbackError);
+				throw fallbackError;
 			}
 		}
 
-		setFinalizing(false);
 		await window.electronAPI.switchToEditor();
 		console.log(
 			`[PERF:RENDERER] Finalize Session & Switch to Editor: COMPLETED in ${(performance.now() - start).toFixed(2)}ms`,
@@ -961,6 +1030,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 						{ id: MICROPHONE_SIDECAR_ERROR_TOAST_ID, duration: 10000 },
 					);
 				}
+				return result.success;
 			} catch (error) {
 				console.warn("Failed to store microphone sidecar:", error);
 				toast.error(
@@ -971,6 +1041,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 					),
 					{ id: MICROPHONE_SIDECAR_ERROR_TOAST_ID, duration: 10000 },
 				);
+				return false;
 			} finally {
 				micFallbackStartDelayMs.current = null;
 				micFallbackTrackSettings.current = null;
@@ -999,8 +1070,14 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 
 			const resolvedMicFallbackBlobPromise =
 				micFallbackBlobPromise ?? stopMicFallbackRecorder();
-			await storeMicrophoneSidecar(resolvedMicFallbackBlobPromise, result.path, startDelayMs);
+			const audioSaved = await storeMicrophoneSidecar(
+				resolvedMicFallbackBlobPromise,
+				result.path,
+				startDelayMs,
+			);
 			await finalizeRecordingSession(result.path);
+			if (audioSaved !== false) await saveRecordingParts(result.path);
+			setFinalizing(false, audioSaved !== false);
 
 			if (typeof window.electronAPI?.hudOverlayClose === "function") {
 				window.electronAPI.hudOverlayClose();
@@ -1008,7 +1085,13 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 
 			return result.path;
 		},
-		[finalizeRecordingSession, stopMicFallbackRecorder, storeMicrophoneSidecar],
+		[
+			finalizeRecordingSession,
+			saveRecordingParts,
+			setFinalizing,
+			stopMicFallbackRecorder,
+			storeMicrophoneSidecar,
+		],
 	);
 
 	const prepareRecordingStart = useCallback(async () => {
@@ -1111,7 +1194,8 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 		const pendingPath = pendingNativeCleanupPath.current;
 		if (pendingPath) {
 			try {
-				await window.electronAPI.deleteRecordingFile(pendingPath);
+				const deletion = await window.electronAPI.deleteRecordingFile(pendingPath);
+				if (!deletion.success) throw new Error(deletion.error);
 				pendingNativeCleanupPath.current = null;
 			} catch (error) {
 				console.warn("Failed to delete pending native capture file:", error);
@@ -1151,22 +1235,60 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			return false;
 		}
 
-		return true;
+		return pendingNativeCleanupPath.current === null;
 	}, []);
 
+	const cancelNativeCapture = useCallback(async () => {
+		if (finalizingRef.current) return;
+		setFinalizing(true);
+		setRecording(false);
+		let success = false;
+		try {
+			const [capture, microphone] = await Promise.allSettled([
+				discardActiveNativeCapture(),
+				stopMicFallbackRecorder(),
+			]);
+			cleanupCapturedMedia();
+			// A failed stop may leave the native recorder running. Keep the tray
+			// indicator and stop control available until the user can retry it.
+			if (nativeScreenRecording.current) setRecording(true);
+			else await window.electronAPI.setRecordingState(false);
+			success =
+				capture.status === "fulfilled" &&
+				capture.value &&
+				microphone.status === "fulfilled";
+		} catch (error) {
+			console.warn("Could not finish cancelling recording", error);
+		} finally {
+			setFinalizing(false, success);
+			if (!success)
+				toast.error(
+					t(
+						"recording.discardFailed",
+						"Could not remove the canceled recording. Check the recordings folder.",
+					),
+				);
+		}
+	}, [
+		cleanupCapturedMedia,
+		discardActiveNativeCapture,
+		setFinalizing,
+		stopMicFallbackRecorder,
+		t,
+	]);
+
+	// Locale changes must not restart the lifecycle effect and tear down a take.
+	const cancelNativeRef = useRef(cancelNativeCapture);
+	useEffect(() => {
+		cancelNativeRef.current = cancelNativeCapture;
+	}, [cancelNativeCapture]);
+
 	const stopRecording = useRef(() => {
+		if (finalizingRef.current) return;
 		recordingStartGeneration.current += 1;
 		setPaused(false);
 		if (nativeScreenRecording.current && nativeWarmStartActive.current) {
-			setRecording(false);
-			void (async () => {
-				await discardActiveNativeCapture();
-				cleanupCapturedMedia();
-				await Promise.allSettled([
-					stopMicFallbackRecorder(),
-					window.electronAPI?.setRecordingState(false),
-				]);
-			})();
+			void cancelNativeRef.current();
 			return;
 		}
 		if (nativeScreenRecording.current) {
@@ -1253,11 +1375,19 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 				const finalPath = result.path;
 
 				// 1. Finalize the session and switch to editor immediately (Optimistic UI)
-				await finalizeRecordingSession(finalPath);
+				let editorOpened = false;
+				try {
+					await finalizeRecordingSession(finalPath);
+					editorOpened = true;
+				} catch (error) {
+					// Do not skip persistent sidecars just because the editor failed to open.
+					console.error("Could not open saved recording:", error);
+				}
 
 				// 2. Perform background finalization (muxing, sidecars)
 				// We don't await this to keep the UI responsive
 				void (async () => {
+					let complete = false;
 					try {
 						// Microphone sidecars and Windows muxing are independent. Run them
 						// concurrently so the editor can keep playing the main video.
@@ -1297,6 +1427,13 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 							videoPath: finalPath,
 							hideOverlayCursorByDefault: hideEditorOverlayCursorByDefault.current,
 						});
+						complete =
+							editorOpened &&
+							microphoneResult.status === "fulfilled" &&
+							microphoneResult.value !== false &&
+							muxResult.status === "fulfilled" &&
+							(!isNativeWindows || muxResult.value?.success === true);
+						if (complete) await saveRecordingParts(finalPath);
 
 						console.log(
 							`[PERF:RENDERER] Background Stop Sequence: COMPLETED in ${(performance.now() - stopStart).toFixed(2)}ms`,
@@ -1304,9 +1441,17 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 					} catch (bgError) {
 						console.error("Error in background finalization:", bgError);
 					} finally {
+						setFinalizing(false, complete);
+						if (!complete)
+							toast.error(
+								t(
+									"recording.backgroundIncomplete",
+									"Video saved. Check the recording and audio before closing the app.",
+								),
+							);
 						// After all background tasks are done (mic sidecars, muxing),
 						// we can safely close the HUD window to release hardware and resources.
-						if (typeof window.electronAPI?.hudOverlayClose === "function") {
+						if (complete && typeof window.electronAPI?.hudOverlayClose === "function") {
 							console.log(
 								"[useScreenRecorder] All background tasks finished, closing HUD",
 							);
@@ -1374,6 +1519,10 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 					{ id: "recording-space", duration: 10000 },
 				);
 				stopRecording.current();
+			},
+			(bytes) => {
+				if (generation === recordingStartGeneration.current)
+					availableCaptureBytes.current = bytes;
 			},
 		);
 	}, [recording, paused, finalizing, t]);
@@ -1481,6 +1630,8 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 
 		const removeRecordingInterruptedListener = window.electronAPI?.onRecordingInterrupted?.(
 			(state) => {
+				if (finalizingRef.current) return;
+				setFinalizing(true);
 				void (async () => {
 					recordingStartGeneration.current += 1;
 					setRecording(false);
@@ -1488,7 +1639,9 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 					nativeWindowsRecording.current = false;
 					nativeWarmStartActive.current = false;
 					cleanupCapturedMedia();
-					await window.electronAPI.setRecordingState(false);
+					await window.electronAPI.setRecordingState(false).catch((error) => {
+						console.warn("Could not reset interrupted recording state", error);
+					});
 
 					if (state.reason !== "window-unavailable") {
 						try {
@@ -1504,6 +1657,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 						}
 					}
 
+					setFinalizing(false, false);
 					if (state.reason === "window-unavailable" && !hasPromptedForReselect.current) {
 						hasPromptedForReselect.current = true;
 						alert(state.message);
@@ -1524,7 +1678,8 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 
 			if (nativeScreenRecording.current) {
 				if (nativeWarmStartActive.current) {
-					void discardActiveNativeCapture();
+					void cancelNativeRef.current();
+					return;
 				} else if (!nativeStopRequestInFlight.current) {
 					nativeStopRequestInFlight.current = true;
 					void window.electronAPI
@@ -1554,14 +1709,25 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 
 			cleanupCapturedMedia();
 		};
-	}, [cleanupCapturedMedia, discardActiveNativeCapture, recoverNativeRecordingSession]);
+	}, [
+		cleanupCapturedMedia,
+		discardActiveNativeCapture,
+		recoverNativeRecordingSession,
+		setFinalizing,
+	]);
 
 	const startRecording = async () => {
-		if (startInFlight.current || nativeStopRequestInFlight.current || mediaRecorder.current) {
+		if (
+			finalizingRef.current ||
+			startInFlight.current ||
+			nativeStopRequestInFlight.current ||
+			mediaRecorder.current
+		) {
 			return;
 		}
 		const startGeneration = recordingStartGeneration.current + 1;
 		recordingStartGeneration.current = startGeneration;
+		splitMinutes.current = loadRecordingLimits().splitMinutes;
 		const startWasCancelled = () => recordingStartGeneration.current !== startGeneration;
 
 		let hudSourceSelectionActive = false;
@@ -1590,6 +1756,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			// front loses nothing.
 			const diskSpace = await checkCaptureDiskSpace();
 			if (startWasCancelled()) return;
+			availableCaptureBytes.current = diskSpace.availableBytes ?? null;
 			if (diskSpace.verdict === "insufficient" && diskSpace.availableBytes !== null) {
 				const message = t(
 					"recording.notEnoughSpace",
@@ -1639,8 +1806,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 					nativeScreenRecording.current = true;
 					nativeWindowsRecording.current = useNativeWindowsCapture;
 					nativeWarmStartActive.current = shouldWarmStartNativeCapture;
-					await discardActiveNativeCapture();
-					cleanupCapturedMedia();
+					await cancelNativeCapture();
 					return;
 				}
 				if (!nativeResult.success) {
@@ -1705,10 +1871,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 								countdownResult.cancelled ||
 								startWasCancelled()
 							) {
-								if (!startWasCancelled()) {
-									await discardActiveNativeCapture();
-								}
-								cleanupCapturedMedia();
+								if (!startWasCancelled()) await cancelNativeCapture();
 								return;
 							}
 						} finally {
@@ -1876,7 +2039,8 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			if (startWasCancelled()) return;
 
 			if (
-				browserCaptureSource?.id?.startsWith("screen:fallback:") ||
+				!browserCaptureSource?.id ||
+				browserCaptureSource.id.startsWith("screen:fallback:") ||
 				browserCaptureSource?.id?.startsWith("window:fallback:")
 			) {
 				throw new Error(
@@ -2227,6 +2391,8 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 						// Launch the editor immediately (Optimistic UI), then close the HUD
 						// window to release hardware and resources.
 						await finalizeRecordingSession(finalVideoPath);
+						await saveRecordingParts(finalVideoPath);
+						setFinalizing(false);
 
 						if (typeof window.electronAPI?.hudOverlayClose === "function") {
 							console.log(
@@ -2336,7 +2502,8 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			}
 			setRecording(false);
 			if (nativeScreenRecording.current) {
-				await discardActiveNativeCapture();
+				await cancelNativeCapture();
+				return;
 			}
 			try {
 				await window.electronAPI?.setRecordingState(false);
@@ -2436,17 +2603,14 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 	}, [markRecordingResumed, paused, recording, resumeMicFallbackRecorder]);
 
 	const cancelRecording = useCallback(() => {
+		if (finalizingRef.current) return;
 		recordingStartGeneration.current += 1;
-		if (!recording) return;
+		if (!recording && !nativeScreenRecording.current) return;
 		setPaused(false);
 		markRecordingResumed(Date.now());
 
 		if (nativeScreenRecording.current) {
-			setRecording(false);
-			window.electronAPI?.setRecordingState(false);
-			void (async () => {
-				await Promise.allSettled([discardActiveNativeCapture(), stopMicFallbackRecorder()]);
-			})();
+			void cancelNativeCapture();
 			return;
 		}
 
@@ -2461,6 +2625,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 				setFinalizing(true);
 				void discard
 					.catch((error) => {
+						setFinalizing(false, false);
 						console.warn("Could not discard canceled recording", error);
 						toast.error(
 							t(
@@ -2482,11 +2647,11 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			});
 		}
 	}, [
+		cancelNativeCapture,
 		cleanupCapturedMedia,
-		discardActiveNativeCapture,
 		markRecordingResumed,
 		recording,
-		stopMicFallbackRecorder,
+		setFinalizing,
 		t,
 	]);
 
@@ -2503,8 +2668,48 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 		startRecording();
 	};
 
+	const requestStop = useCallback(() => {
+		if (mediaRecorder.current || nativeScreenRecording.current) stopRecording.current();
+	}, []);
+	const getCapturedBytes = useCallback(
+		() => (mediaRecorder.current ? capturedBytes.current : null),
+		[],
+	);
+	const getCaptureDrops = useCallback(() => {
+		// Query the existing track only. A cloned stream or second decoder
+		// would compete with the recorder on exactly the devices that struggle.
+		const track = screenStream.current?.getVideoTracks()[0] as
+			| (MediaStreamTrack & { stats?: { discardedFrames?: number } })
+			| undefined;
+		const count = track?.stats?.discardedFrames;
+		return typeof count === "number" && Number.isSafeInteger(count) && count >= 0
+			? count
+			: null;
+	}, []);
+	const getAvailableCaptureBytes = useCallback(
+		() =>
+			mediaRecorder.current || nativeScreenRecording.current
+				? availableCaptureBytes.current
+				: null,
+		[],
+	);
+
 	return {
 		recording,
+		stopRecording: requestStop,
+		microphoneMeterTrack:
+			recording && microphoneEnabled
+				? (microphoneStream.current?.getAudioTracks()[0] ??
+					micFallbackRecorder.current?.stream?.getAudioTracks()[0] ??
+					null)
+				: null,
+		systemMeterTrack:
+			recording && systemAudioEnabled
+				? (screenStream.current?.getAudioTracks()[0] ?? null)
+				: null,
+		getCapturedBytes,
+		getCaptureDrops,
+		getAvailableCaptureBytes,
 		paused,
 		finalizing,
 		countdownActive,

@@ -7,8 +7,10 @@ import { publishNewProject } from "./atomicSave";
 export async function createUntitledProject(
 	directory: string,
 	contents: string,
-	name: "Untitled Project" | "Recovered Project" = "Untitled Project",
+	name: "Untitled Project" | "Recovered Project" | `Checkpoint - ${string}` = "Untitled Project",
 ) {
+	if (name !== path.basename(name) || /[\\/:\0]/.test(name))
+		throw new Error("Invalid project name");
 	await fs.mkdir(directory, { recursive: true });
 	const temporary = path.join(directory, `.recordly-new-${randomUUID()}.tmp`);
 	try {

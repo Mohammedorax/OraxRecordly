@@ -10,6 +10,7 @@ import {
 	formatEstimatedExportSize,
 } from "@/lib/exporter/exportSizeEstimate";
 import { ExportSettingsMenu } from "../ExportSettingsMenu";
+import { type ExportAction, MAX_EXPORT_VARIANTS } from "../export/exportQueue";
 import type { useExportDimensions } from "../export/useExportDimensions";
 import type { useExportSession } from "../export/useExportSession";
 import type { useExportSettings } from "../export/useExportSettings";
@@ -31,7 +32,7 @@ type Props = {
 	handleExportDropdownClose: () => void;
 	handleCancelExport: () => void;
 	handleRetrySaveExport: () => void;
-	handleStartExportFromDropdown: () => void;
+	handleStartExportFromDropdown: (action?: ExportAction) => void;
 	revealExportedFile: () => void;
 	exportMessage: string | null;
 };
@@ -87,6 +88,9 @@ export function EditorExportMenu(props: Props) {
 		setShowExportDropdown,
 		exportedFilePath,
 		hasPendingExportSave,
+		queue,
+		setQueue,
+		runningQueue,
 		lastExportReport,
 	} = exportSession;
 	const { gifOutputDimensions, mp4OutputDimensions } = exportDimensions;
@@ -106,6 +110,10 @@ export function EditorExportMenu(props: Props) {
 
 	// Shown next to the "ask where to save" switch so the destination is obvious.
 	const [exportDirectoryPath, setExportDirectoryPath] = useState<string | null>(null);
+	const [confirmDiscard, setConfirmDiscard] = useState(false);
+	useEffect(() => {
+		if (!showExportDropdown || !hasPendingExportSave) setConfirmDiscard(false);
+	}, [showExportDropdown, hasPendingExportSave]);
 	const estimatedSizeLabel = useMemo(() => {
 		if (exportFormat !== "mp4" || effectiveDurationSec <= 0) {
 			return null;
@@ -215,10 +223,16 @@ export function EditorExportMenu(props: Props) {
 										{t("editor.exportStatus.exporting", "Exporting")}
 									</p>
 									<p className="text-xs text-muted-foreground">
-										{t(
-											"editor.exportStatus.renderingFile",
-											"Rendering your file.",
-										)}
+										{runningQueue.current
+											? t(
+													"editor.exportQueue.remaining",
+													"Queue · {{count}} left",
+													{ count: queue.length },
+												)
+											: t(
+													"editor.exportStatus.renderingFile",
+													"Rendering your file.",
+												)}
 									</p>
 									{isLightningExportInProgress && exportMessage ? (
 										<p className="mt-1 text-[11px] leading-relaxed text-muted-foreground/70">
@@ -292,7 +306,7 @@ export function EditorExportMenu(props: Props) {
 							) : null}
 						</Card>
 					) : exportError ? (
-						<Card className="rounded-none bg-transparent p-5 text-foreground shadow-none">
+						<Card className="max-h-[80vh] overflow-y-auto rounded-none bg-transparent p-5 text-foreground shadow-none">
 							<p className="text-sm font-semibold text-foreground">
 								{t("editor.exportStatus.issue", "Export issue")}
 							</p>
@@ -345,7 +359,10 @@ export function EditorExportMenu(props: Props) {
 								{hasPendingExportSave ? (
 									<Button
 										type="button"
-										onClick={handleRetrySaveExport}
+										onClick={() => {
+											setConfirmDiscard(false);
+											handleRetrySaveExport();
+										}}
 										className="h-8 flex-1 text-xs"
 									>
 										{t("editor.actions.saveAgain", "Save Again")}
@@ -360,6 +377,41 @@ export function EditorExportMenu(props: Props) {
 									{t("common.actions.close", "Close")}
 								</Button>
 							</div>
+							{hasPendingExportSave && (
+								<div className="mt-3 space-y-2">
+									<p className="text-xs text-muted-foreground" role="status">
+										{confirmDiscard
+											? t(
+													"editor.exportQueue.discardWarning",
+													"Discarding this file requires rendering it again.",
+												)
+											: t(
+													"editor.exportQueue.keep",
+													"Close this panel and reopen Export to save again before leaving the editor.",
+												)}
+									</p>
+									<Button
+										type="button"
+										variant="outline"
+										className="h-8 w-full text-xs text-danger"
+										onClick={() => {
+											if (!confirmDiscard) return setConfirmDiscard(true);
+											exportSession.discardPendingExport();
+											setConfirmDiscard(false);
+										}}
+									>
+										{confirmDiscard
+											? t(
+													"editor.exportQueue.confirmDiscard",
+													"Confirm discard",
+												)
+											: t(
+													"editor.exportQueue.discard",
+													"Discard unsaved export",
+												)}
+									</Button>
+								</div>
+							)}
 						</Card>
 					) : exportedFilePath ? (
 						<Card className="rounded-none bg-transparent p-5 text-foreground shadow-none">
@@ -449,7 +501,76 @@ export function EditorExportMenu(props: Props) {
 							estimatedSizeLabel={estimatedSizeLabel}
 							mp4OutputDimensions={mp4OutputDimensions}
 							gifOutputDimensions={gifOutputDimensions}
-							onExport={handleStartExportFromDropdown}
+							queueControls={
+								<section className="space-y-2 border-t border-divider pt-3">
+									<div className="flex items-center justify-between gap-2">
+										<span className="text-xs font-medium">
+											{t("editor.exportQueue.title", "Export queue")} (
+											{queue.length}/{MAX_EXPORT_VARIANTS})
+										</span>
+										<Button
+											size="sm"
+											variant="outline"
+											type="button"
+											disabled={queue.length >= MAX_EXPORT_VARIANTS}
+											onClick={() => handleStartExportFromDropdown("add")}
+										>
+											{t("editor.exportQueue.add", "Add settings")}
+										</Button>
+									</div>
+									{queue.length > 0 && (
+										<>
+											<p className="text-xs text-muted-foreground">
+												{t(
+													"editor.exportQueue.hint",
+													"Exports this project with each saved setting. Editing pauses the queue after the current file.",
+												)}
+											</p>
+											{queue.map((job, index) => (
+												<div
+													key={JSON.stringify(job)}
+													className="flex items-center justify-between gap-1 text-xs"
+												>
+													<span>
+														{index + 1}.{" "}
+														{job.format === "mp4"
+															? `MP4 · ${t(`settings.export.quality.${{ medium: "low", good: "medium", high: "high", source: "original" }[job.quality ?? "good"]}`)} · ${job.mp4FrameRate} fps · ${t(`settings.export.encoding.${job.encodingMode}`)}`
+															: `GIF · ${job.gifConfig?.width}×${job.gifConfig?.height} · ${job.gifConfig?.frameRate} fps`}
+													</span>
+													<Button
+														type="button"
+														size="sm"
+														variant="ghost"
+														aria-label={t(
+															"editor.exportQueue.remove",
+															"Remove item {{number}}",
+															{ number: index + 1 },
+														)}
+														onClick={() =>
+															setQueue((items) =>
+																items.filter(
+																	(item) => item !== job,
+																),
+															)
+														}
+													>
+														×
+													</Button>
+												</div>
+											))}
+											<Button
+												type="button"
+												className="w-full"
+												variant="outline"
+												onClick={() => handleStartExportFromDropdown("run")}
+											>
+												{t("editor.exportQueue.run", "Run queue")}
+											</Button>
+										</>
+									)}
+								</section>
+							}
+							onExport={() => handleStartExportFromDropdown()}
 							className="max-h-[min(80vh,640px)] rounded-none bg-transparent p-5 shadow-none"
 						/>
 					)}

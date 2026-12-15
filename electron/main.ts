@@ -15,10 +15,11 @@ import {
 	systemPreferences,
 	Tray,
 } from "electron";
-import { BACKGROUND_RUN_SETTING_KEY } from "../src/lib/backgroundRun";
+import { BACKGROUND_RUN_SETTING_KEY, backgroundRunEnabled } from "../src/lib/backgroundRun";
 import { pinUserDataPath } from "./appPaths";
 import { readAppSetting } from "./appSettingsStore";
 import { readStartupPreferences, shouldStartMinimizedOnLaunch } from "./autoLaunch";
+import { setCaptureAwake } from "./captureAwake";
 import { showCursor } from "./cursorHider";
 import { getGpuSwitches } from "./gpuSwitches";
 import { recoverAbandonedExportTemps } from "./ipc/export/exportTempJournal";
@@ -255,6 +256,8 @@ let trayContextMenu: Menu | null = null;
 let selectedSourceName = "";
 /** True between `set-recording-state(true)` and `(false)`; guards the quit path. */
 let isRecordingActive = false;
+let isRecordingFinalizing = false;
+let closeHudAfterSave = false;
 /** Set by "stop recording and quit" so the quit happens once the file is finished. */
 let quitAfterStoppingRecording = false;
 /** The app language, reported by the renderer; used for the tray menu labels. */
@@ -297,6 +300,10 @@ function closeEditorWindowToHud(window: BrowserWindow | null) {
 		return;
 	}
 
+	if (enterStandby()) {
+		closeEditorWindowBypassingUnsavedPrompt(window);
+		return;
+	}
 	// The HUD renderer normally remains hidden while the editor is open so
 	// recording finalization can continue. Restore that HUD before destroying
 	// the editor, keeping Recordly in its ready-to-record state on the taskbar.
@@ -392,7 +399,22 @@ function showHudOverlayFromTray() {
 	return true;
 }
 
+const editorExports = new WeakMap<BrowserWindow, { running: boolean; pending: boolean }>();
+ipcMain.on("editor-export-activity", (event, running: boolean, pending: boolean) => {
+	const editor = getExistingEditorWindow();
+	if (
+		!editor ||
+		editor.webContents !== event.sender ||
+		typeof running !== "boolean" ||
+		typeof pending !== "boolean"
+	)
+		return;
+	editorExports.set(editor, { running, pending });
+	editor.webContents.setBackgroundThrottling(!running);
+});
+
 ipcMain.on("set-has-unsaved-changes", (_event, hasChanges: boolean) => {
+	if (getExistingEditorWindow()?.webContents !== _event.sender) return;
 	editorHasUnsavedChanges = hasChanges;
 });
 
@@ -462,9 +484,13 @@ function createWindow() {
 	createdHudWindow.webContents.on("render-process-gone", (_event, details) => {
 		console.error("[hud-window] render-process-gone", details);
 
-		if (isRecordingActive) {
+		if (isRecordingActive || isRecordingFinalizing) {
 			console.warn("[hud-window] stopping the active recording after the renderer died");
 			isRecordingActive = false;
+			isRecordingFinalizing = false;
+			quitAfterStoppingRecording = false;
+			closeHudAfterSave = false;
+			syncCaptureAwake();
 			killWindowsCaptureProcess();
 			destroyRecordingTrayIfUnused();
 		}
@@ -627,6 +653,8 @@ function focusOrCreateMainWindow() {
 		// window gets focus (creation path works). Only for HUD, not editor.
 		if (
 			process.platform === "linux" &&
+			!isRecordingActive &&
+			!isRecordingFinalizing &&
 			!mainWindow.isFocused() &&
 			!isEditorWindow(mainWindow)
 		) {
@@ -780,8 +808,20 @@ function setupApplicationMenu() {
 		{
 			label: "View",
 			submenu: [
-				{ role: "reload" },
-				{ role: "forceReload" },
+				// Reload bypasses the close/save handlers. Keep the shortcuts out
+				// of packaged builds and never reload a busy development session.
+				...(VITE_DEV_SERVER_URL && !app.isPackaged
+					? [false, true].map((force) => ({
+							label: force ? "Force Reload" : "Reload",
+							accelerator: force ? "CmdOrCtrl+Shift+R" : "CmdOrCtrl+R",
+							click: () => {
+								if (isRecordingActive || isRecordingFinalizing) return;
+								const contents = BrowserWindow.getFocusedWindow()?.webContents;
+								if (force) contents?.reloadIgnoringCache();
+								else contents?.reload();
+							},
+						}))
+					: []),
 				{ role: "toggleDevTools" },
 				{ type: "separator" },
 				{ role: "resetZoom" },
@@ -828,7 +868,9 @@ function isPrimaryTrayClick(event: unknown) {
 }
 
 function createTray() {
-	tray = new Tray(getDefaultTrayIcon());
+	const icon = getDefaultTrayIcon();
+	if (icon.isEmpty()) throw new Error("Missing notification area icon");
+	tray = new Tray(icon);
 	tray.on("click", (event) => {
 		if (process.platform === "win32" && !isPrimaryTrayClick(event)) {
 			return;
@@ -874,7 +916,79 @@ function shouldUseTray() {
  * any extra plumbing.
  */
 function isBackgroundRunEnabled() {
-	return readAppSetting(BACKGROUND_RUN_SETTING_KEY) === true;
+	return backgroundRunEnabled(readAppSetting(BACKGROUND_RUN_SETTING_KEY));
+}
+
+function ensureTray() {
+	try {
+		if (!tray || tray.isDestroyed()) createTray();
+		updateTrayMenu(isRecordingActive);
+		return true;
+	} catch (error) {
+		console.warn("[tray] Cannot provide a restore control", error);
+		if (tray && !tray.isDestroyed()) tray.destroy();
+		tray = null;
+		trayContextMenu = null;
+		return false;
+	}
+}
+
+function enterStandby() {
+	if (IS_SMOKE_EXPORT || isAppQuitting || !isBackgroundRunEnabled() || !ensureTray()) {
+		return false;
+	}
+	stopStartupVisibilityWatchdog();
+	const hud = getHudOverlayWindow();
+	if (hud) {
+		if (isRecordingActive || isRecordingFinalizing) hud.hide();
+		else hud.close();
+	}
+	return true;
+}
+
+function syncCaptureAwake() {
+	const busy = isRecordingActive || isRecordingFinalizing;
+	setCaptureAwake(busy);
+	const hud = getHudOverlayWindow();
+	if (hud && !hud.webContents.isDestroyed()) hud.webContents.setBackgroundThrottling(!busy);
+}
+
+function stopFromTray() {
+	const hud = getHudOverlayWindow();
+	if (hud && !hud.webContents.isDestroyed() && !isRecordingFinalizing) {
+		hud.webContents.send("stop-recording-from-tray");
+	}
+}
+
+// Register on all HUD instances, including the opaque replacement created by
+// the compositor watchdog. Never destroy the renderer that owns a live take.
+app.on("browser-window-created", (_event, window) => {
+	window.on("close", (event) => {
+		if (window !== getHudOverlayWindow() || isAppQuitting) return;
+		stopStartupVisibilityWatchdog();
+		if (isRecordingActive || isRecordingFinalizing) {
+			event.preventDefault();
+			if (isRecordingFinalizing) closeHudAfterSave = true;
+			if (ensureTray()) window.hide();
+		}
+	});
+});
+
+function finishCaptureTransition() {
+	syncCaptureAwake();
+	if (isRecordingActive || isRecordingFinalizing) return;
+	destroyRecordingTrayIfUnused();
+	if (quitAfterStoppingRecording) {
+		quitAfterStoppingRecording = false;
+		app.quit();
+		return;
+	}
+	if (closeHudAfterSave) {
+		closeHudAfterSave = false;
+		getHudOverlayWindow()?.close();
+	} else {
+		restoreWindowSafely(mainWindow);
+	}
 }
 
 /**
@@ -890,15 +1004,15 @@ function shouldShowRecordingTray() {
 	return process.platform === "linux" || process.platform === "win32";
 }
 
-/** Removes the recording-only Windows tray entry once it is no longer needed. */
+/** Reset the menu on all platforms and remove temporary recording-only icons. */
 function destroyRecordingTrayIfUnused() {
-	if (process.platform !== "win32" || !tray) {
+	if (!tray) {
 		return;
 	}
 
 	// A resident app keeps its entry: it is the only way back in after the windows
 	// are closed, so only the recording menu is taken down here.
-	if (isBackgroundRunEnabled()) {
+	if (shouldUseTray() || isBackgroundRunEnabled()) {
 		updateTrayMenu(false);
 		return;
 	}
@@ -920,17 +1034,9 @@ function hideMainWindowForRecording() {
 	window.hide();
 }
 
-/**
- * "Start minimized" is only safe where the app keeps an affordance the user can
- * use to bring the UI back. On Windows and macOS Recordly has no permanent tray
- * entry (see {@link shouldUseTray}; Windows only gains one while recording),
- * which leaves a minimized launch with no way back: the process runs, no window
- * is visible, and nothing on screen hints that Recordly is alive. That dead end
- * is worse than ignoring the preference, so where there is no tray the launch
- * stays visible.
- */
+/** Never start hidden unless tray creation actually succeeded. */
 function canStartMinimizedWithoutStrandingTheUser(startMinimizedRequested: boolean) {
-	if (!startMinimizedRequested || shouldUseTray()) {
+	if (!startMinimizedRequested || (tray && !tray.isDestroyed())) {
 		return startMinimizedRequested;
 	}
 
@@ -1084,9 +1190,8 @@ function updateTrayMenu(recording: boolean = false) {
 	const trayToolTip = recording ? labels.recordingTooltip(selectedSourceName) : labels.tooltip;
 	const reveal = () => {
 		revealAfterStartMinimized();
-		if (!showHudOverlayFromTray()) {
-			focusOrCreateMainWindow();
-		}
+		if (isRecordingActive && showHudOverlayFromTray()) return;
+		focusOrCreateMainWindow();
 	};
 	const menuTemplate = buildTrayMenuTemplate({
 		language: uiLanguage,
@@ -1095,21 +1200,8 @@ function updateTrayMenu(recording: boolean = false) {
 		actions: {
 			open: reveal,
 			showControls: reveal,
-			stopRecording: () => {
-				if (mainWindow && !mainWindow.isDestroyed()) {
-					mainWindow.webContents.send("stop-recording-from-tray");
-				}
-			},
-			stopAndQuit: () => {
-				// Finish the take before leaving: quitting mid-recording used to end the
-				// process with an unfinished file and no way to recover it.
-				quitAfterStoppingRecording = true;
-				if (mainWindow && !mainWindow.isDestroyed()) {
-					mainWindow.webContents.send("stop-recording-from-tray");
-				} else {
-					app.quit();
-				}
-			},
+			stopRecording: stopFromTray,
+			stopAndQuit: () => app.quit(),
 			quit: () => {
 				app.quit();
 			},
@@ -1178,9 +1270,76 @@ function createEditorWindowWrapper() {
 		editorHasUnsavedChanges = false;
 	});
 
+	let savePending = false;
+	const finishClose = () => {
+		if (isAppQuitting) {
+			editorHasUnsavedChanges = false;
+			// An asynchronous save cancelled the original quit request.
+			setImmediate(() => app.quit());
+		} else if (process.platform === "win32" || isBackgroundRunEnabled()) {
+			closeEditorWindowToHud(editorWindow);
+		} else {
+			closeEditorWindowBypassingUnsavedPrompt(editorWindow);
+		}
+	};
+	const onSaveDone = (event: Electron.IpcMainEvent, saved: boolean) => {
+		if (editorWindow.isDestroyed() || event.sender !== editorWindow.webContents) return;
+		ipcMain.off("save-before-close-done", onSaveDone);
+		savePending = false;
+		if (saved === true) finishClose();
+		else isAppQuitting = false;
+	};
+	const cancelPendingSave = () => {
+		if (!savePending) return;
+		ipcMain.off("save-before-close-done", onSaveDone);
+		savePending = false;
+		isAppQuitting = false;
+	};
+	editorWindow.once("closed", cancelPendingSave);
+	editorWindow.webContents.on("render-process-gone", cancelPendingSave);
 	editorWindow.on("close", (event) => {
+		if (savePending) {
+			event.preventDefault();
+			return;
+		}
+		const activity = editorExports.get(editorWindow);
+		if (!IS_SMOKE_EXPORT && !isForceClosing && (activity?.running || activity?.pending)) {
+			// Closing a live renderer discards the only copy of a pending render.
+			// Keep it reachable through the tray until the user explicitly quits.
+			if (!isAppQuitting && isBackgroundRunEnabled() && ensureTray()) {
+				event.preventDefault();
+				editorWindow.hide();
+				return;
+			}
+			if (!editorWindow.isVisible()) editorWindow.show();
+			const ar = uiLanguage === "ar";
+			const leave = dialog.showMessageBoxSync(editorWindow, {
+				type: "warning",
+				defaultId: 0,
+				cancelId: 0,
+				buttons: ar
+					? ["العودة للمحرّر", "تجاهل التصدير والإغلاق"]
+					: ["Return to editor", "Discard export and close"],
+				message: activity.pending
+					? ar
+						? "يوجد تصدير جاهز لم يُحفظ بعد."
+						: "A finished export has not been saved."
+					: ar
+						? "سيؤدي الإغلاق إلى إيقاف التصدير الجاري."
+						: "Closing now stops the active export.",
+			});
+			if (leave !== 1) {
+				event.preventDefault();
+				isAppQuitting = false;
+				return;
+			}
+		}
 		if (isForceClosing || !editorHasUnsavedChanges) {
-			if (process.platform === "win32" && !isForceClosing && !isAppQuitting) {
+			if (
+				(process.platform === "win32" || isBackgroundRunEnabled()) &&
+				!isForceClosing &&
+				!isAppQuitting
+			) {
 				event.preventDefault();
 				closeEditorWindowToHud(editorWindow);
 			}
@@ -1191,34 +1350,26 @@ function createEditorWindowWrapper() {
 
 		const choice = dialog.showMessageBoxSync(editorWindow, {
 			type: "warning",
-			buttons: ["Save & Close", "Discard & Close", "Cancel"],
+			buttons:
+				uiLanguage === "ar"
+					? ["حفظ وإغلاق", "تجاهل وإغلاق", "إلغاء"]
+					: ["Save & Close", "Discard & Close", "Cancel"],
 			defaultId: 0,
 			cancelId: 2,
-			title: "Unsaved Changes",
-			message: "You have unsaved changes.",
-			detail: "Do you want to save your project before closing?",
+			title: uiLanguage === "ar" ? "تغييرات غير محفوظة" : "Unsaved Changes",
+			message: uiLanguage === "ar" ? "لديك تغييرات غير محفوظة." : "You have unsaved changes.",
+			detail:
+				uiLanguage === "ar"
+					? "هل تريد حفظ المشروع قبل الإغلاق؟"
+					: "Do you want to save your project before closing?",
 		});
 
 		if (choice === 0) {
+			savePending = true;
+			ipcMain.on("save-before-close-done", onSaveDone);
 			editorWindow.webContents.send("request-save-before-close");
-			ipcMain.once("save-before-close-done", (_event, saved: boolean) => {
-				if (!saved) {
-					isAppQuitting = false;
-					return;
-				}
-
-				if (process.platform === "win32" && !isAppQuitting) {
-					closeEditorWindowToHud(editorWindow);
-				} else {
-					closeEditorWindowBypassingUnsavedPrompt(editorWindow);
-				}
-			});
 		} else if (choice === 1) {
-			if (process.platform === "win32" && !isAppQuitting) {
-				closeEditorWindowToHud(editorWindow);
-			} else {
-				closeEditorWindowBypassingUnsavedPrompt(editorWindow);
-			}
+			finishClose();
 		} else {
 			isAppQuitting = false;
 		}
@@ -1237,8 +1388,21 @@ function createSourceSelectorWindowWrapper() {
 
 // On macOS, applications and their menu bar stay active until the user quits
 // explicitly with Cmd + Q.
-app.on("before-quit", () => {
+app.on("before-quit", (event) => {
+	if (!IS_SMOKE_EXPORT && (isRecordingActive || isRecordingFinalizing)) {
+		event.preventDefault();
+		if (!quitAfterStoppingRecording) {
+			quitAfterStoppingRecording = true;
+			stopFromTray();
+		}
+		return;
+	}
 	isAppQuitting = true;
+});
+
+// Only release shortcuts and hardware after the editor accepted the close.
+app.once("will-quit", () => {
+	setCaptureAwake(false);
 	unregisterScreenshotGlobalShortcut();
 	void clearRecordingTrashUndo().catch((error) =>
 		console.warn("Could not clear recording undo cache", error),
@@ -1258,7 +1422,10 @@ app.on("will-quit", (event) => {
 	const finish = () => {
 		if (exportShutdownComplete) return;
 		exportShutdownComplete = true;
-		app.quit();
+		// With no streams the cleanup promise settles in the will-quit
+		// microtask checkpoint. Electron still considers itself quitting at
+		// that point and ignores a nested quit, leaving a headless process.
+		setImmediate(() => app.quit());
 	};
 	// A native mux or slow temp volume can outlive normal cleanup. Its journal
 	// lets the next launch retry without making this quit wait indefinitely.
@@ -1287,11 +1454,7 @@ app.on("window-all-closed", () => {
 	// The user asked the app to keep running in the notification area: closing the
 	// windows leaves it in standby instead of ending the process. The tray entry is
 	// created here because it is now the only way back into the app.
-	if (isBackgroundRunEnabled() && !IS_SMOKE_EXPORT) {
-		if (!tray) {
-			createTray();
-		}
-		updateTrayMenu();
+	if (!isAppQuitting && isBackgroundRunEnabled() && !IS_SMOKE_EXPORT && ensureTray()) {
 		return;
 	}
 
@@ -1377,22 +1540,17 @@ app.whenReady().then(async () => {
 		}
 	}
 
-	ipcMain.on("hud-overlay-close", () => {
-		const hud = getHudOverlayWindow();
-		if (hud) {
-			console.log("[main] Closing HUD window via hud-overlay-close");
-			hud.close();
+	ipcMain.on("hud-overlay-close", (event) => {
+		if (isHudWebContents(event.sender)) getHudOverlayWindow()?.close();
+	});
+	ipcMain.on("set-recording-finalizing", (event, finalizing: boolean, success = true) => {
+		if (!isHudWebContents(event.sender) || typeof finalizing !== "boolean") return;
+		isRecordingFinalizing = finalizing;
+		if (!finalizing && !success) {
+			quitAfterStoppingRecording = false;
+			closeHudAfterSave = false;
 		}
-
-		// If this was the last window (or we are in a state where we should quit), do it.
-		// We use a small delay to allow window.close() to propagate.
-		setTimeout(() => {
-			const windows = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed());
-			if (windows.length === 0) {
-				console.log("[main] No windows left, quitting app");
-				app.quit();
-			}
-		}, 100);
+		finishCaptureTransition();
 	});
 	if (process.platform === "darwin" && app.dock) {
 		await app.dock.show();
@@ -1400,9 +1558,8 @@ app.whenReady().then(async () => {
 	syncDockIcon();
 	// A resident app needs its notification-area entry from the start, otherwise
 	// closing the first window would leave it running with no way back.
-	if (shouldUseTray() || isBackgroundRunEnabled()) {
-		createTray();
-		updateTrayMenu();
+	if (!IS_SMOKE_EXPORT && (shouldUseTray() || isBackgroundRunEnabled())) {
+		ensureTray();
 	}
 	setupApplicationMenu();
 	await Promise.all([
@@ -1429,6 +1586,7 @@ app.whenReady().then(async () => {
 			selectedSourceName = sourceName;
 			setHudOverlayRecordingActive(recording);
 			isRecordingActive = recording;
+			syncCaptureAwake();
 			// The tray is permanent while the app is set to stay resident, and during a
 			// recording it is the only way back to the controls.
 			if (
@@ -1436,24 +1594,15 @@ app.whenReady().then(async () => {
 				shouldUseTray() ||
 				(recording && shouldShowRecordingTray())
 			) {
-				if (!tray) createTray();
-				updateTrayMenu(recording);
+				ensureTray();
 			}
 			if (recording) {
 				reassertHudOverlayMouseState();
-				if (process.platform === "win32") {
+				if (process.platform === "win32" && tray) {
 					hideMainWindowForRecording();
 				}
 			}
-			if (!recording) {
-				destroyRecordingTrayIfUnused();
-				restoreWindowSafely(mainWindow);
-				if (quitAfterStoppingRecording) {
-					// The take is finished and saved; leave as the user asked.
-					quitAfterStoppingRecording = false;
-					app.quit();
-				}
-			}
+			if (!recording) finishCaptureTransition();
 		},
 	);
 

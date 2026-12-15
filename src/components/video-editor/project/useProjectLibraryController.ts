@@ -92,6 +92,12 @@ export function useProjectLibraryController({
 		}
 	}, []);
 
+	useEffect(() => {
+		const refresh = () => void refreshProjectLibrary();
+		window.addEventListener("recordly:checkpoint-created", refresh);
+		return () => window.removeEventListener("recordly:checkpoint-created", refresh);
+	}, [refreshProjectLibrary]);
+
 	const captureProjectThumbnail = useCallback(async () => {
 		const previewHandle = videoPlaybackRef.current;
 		// The original is intentionally parked during proxy playback. Refreshing

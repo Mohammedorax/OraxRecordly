@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { type RefObject, useLayoutEffect, useRef } from "react";
 import type { useI18n } from "@/contexts/I18nContext";
 import type { useVideoEditorAudio } from "../audio/useVideoEditorAudio";
 import type { getSmokeExportConfig } from "../smokeExportConfig";
@@ -16,6 +16,8 @@ import { useExportStatusViewModel } from "./useExportStatusViewModel";
 import { useSmokeExportAutomation } from "./useSmokeExportAutomation";
 
 type Input = {
+	projectKey: string | null;
+	revision: unknown;
 	t: ReturnType<typeof useI18n>["t"];
 	videoPath: string | null;
 	videoSourcePath: string | null;
@@ -45,6 +47,17 @@ type Input = {
 };
 
 export function useEditorExportController(input: Input) {
+	const revision = useRef<object | null>(null);
+	useLayoutEffect(() => {
+		revision.current = {
+			project: input.projectKey,
+			source: input.videoPath,
+			state: input.revision,
+		};
+		return () => {
+			revision.current = null;
+		};
+	}, [input.projectKey, input.videoPath, input.revision]);
 	const runner = useExportRunner({
 		videoPath: input.videoPath,
 		videoPlaybackRef: input.videoPlaybackRef,
@@ -66,6 +79,7 @@ export function useEditorExportController(input: Input) {
 		remountPreview: input.remountPreview,
 	});
 	const dialogActions = useExportDialogActions({
+		revision,
 		videoPath: input.videoPath,
 		videoPlaybackRef: input.videoPlaybackRef,
 		hasCaptionsForSidecar: input.hasCaptionsForSidecar,

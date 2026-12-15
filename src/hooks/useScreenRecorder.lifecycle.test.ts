@@ -50,7 +50,7 @@ class TestRecorder {
 	onstop: (() => Promise<void>) | null = null;
 	onerror: ((event: Event) => void) | null = null;
 
-	constructor() {
+	constructor(readonly stream: TestStream) {
 		if (TestRecorder.failure === "construct") throw new Error("Unsupported encoder");
 		TestRecorder.instances.push(this);
 	}
@@ -109,6 +109,8 @@ function setup({ native = false, systemAudio = false } = {}) {
 			.mockResolvedValue({ success: true, microphoneFallbackRequired: true }),
 		finishRecordingStartup: vi.fn().mockResolvedValue(undefined),
 		setRecordingState: vi.fn().mockResolvedValue(undefined),
+		setRecordingFinalizing: vi.fn(),
+		hudOverlayClose: vi.fn(),
 		setCountdownDelay: vi.fn().mockResolvedValue(undefined),
 		setRecordingPreferences: vi.fn().mockResolvedValue(undefined),
 		storeRecordedVideo: vi.fn().mockResolvedValue({ success: true, path: "recording.mp4" }),
@@ -144,6 +146,121 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("screen recorder lifecycle", () => {
+	it("holds the quit guard through both native deletion and the final microphone event", async () => {
+		const { api } = setup({ native: true });
+		let deleted!: () => void;
+		const deleteRecordingFile = vi.fn(
+			() =>
+				new Promise((resolve) => {
+					deleted = () => resolve({ success: true });
+				}),
+		);
+		Object.assign(api, {
+			stopNativeScreenRecording: async () => ({ success: true, path: "take.mp4" }),
+			deleteRecordingFile,
+		});
+		await startRecording(api, true);
+		renderRecorder().cancelRecording();
+		await vi.waitFor(() => expect(deleteRecordingFile).toHaveBeenCalledOnce());
+		expect(api.setRecordingFinalizing.mock.calls).toEqual([[true, true]]);
+		expect(api.setRecordingState.mock.calls).toEqual([[true]]);
+		deleted();
+		await Promise.resolve();
+		expect(renderRecorder().finalizing).toBe(true);
+		await TestRecorder.instances[0].finish();
+		await vi.waitFor(() =>
+			expect(api.setRecordingFinalizing).toHaveBeenLastCalledWith(false, true),
+		);
+		expect(api.setRecordingState).toHaveBeenLastCalledWith(false);
+		expect(api.switchToEditor).not.toHaveBeenCalled();
+	});
+
+	it("reports a failed warm-start deletion and cancels a pending quit", async () => {
+		const { api } = setup({ native: true });
+		const deleteRecordingFile = vi.fn().mockResolvedValue({ success: false, error: "locked" });
+		Object.assign(api, {
+			pauseNativeScreenRecording: async () => ({ success: true }),
+			startCountdown: async () => ({ success: false, cancelled: true }),
+			stopNativeScreenRecording: async () => ({ success: true, path: "warm.mp4" }),
+			deleteRecordingFile,
+		});
+		renderRecorder().setCountdownDelay(3);
+		await renderRecorder().toggleRecording();
+		await vi.waitFor(() => expect(api.finishRecordingStartup).toHaveBeenCalledOnce());
+		expect(deleteRecordingFile).toHaveBeenCalledWith("warm.mp4");
+		expect(api.setRecordingFinalizing.mock.calls).toEqual([
+			[true, true],
+			[false, false],
+		]);
+		expect(notifications.error).toHaveBeenCalledOnce();
+		expect(renderRecorder().recording).toBe(false);
+	});
+
+	it("does not match a missing screen to an unrelated display with an empty display ID", async () => {
+		const { api } = setup();
+		api.getSources = async () => [{ id: "screen:456:0", name: "Other screen" }];
+		vi.stubGlobal("alert", vi.fn());
+		renderRecorder().setCountdownDelay(0);
+		await renderRecorder().toggleRecording();
+		await vi.waitFor(() => expect(api.finishRecordingStartup).toHaveBeenCalledOnce());
+		expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+		expect(TestRecorder.instances).toHaveLength(0);
+		expect(alert).toHaveBeenCalledOnce();
+	});
+
+	it("lets a timed stop finish exactly once and guards the HUD until persistence completes", async () => {
+		const { api } = setup();
+		const idle = renderRecorder();
+		idle.stopRecording();
+		expect(idle.getCapturedBytes()).toBeNull();
+		expect(TestRecorder.instances).toHaveLength(0);
+		await startRecording(api);
+		const recorder = TestRecorder.instances[0];
+		recorder.ondataavailable?.({ data: new Blob(["abc"]) });
+		expect(idle.getCapturedBytes()).toBe(3);
+		const active = renderRecorder();
+		let finish!: () => void;
+		api.switchToEditor.mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					finish = resolve;
+				}),
+		);
+		active.stopRecording();
+		active.stopRecording();
+		active.cancelRecording();
+		const saving = recorder.finish("last");
+		await vi.waitFor(() => expect(api.switchToEditor).toHaveBeenCalledOnce());
+		expect(api.setRecordingFinalizing.mock.calls).toEqual([[true, true]]);
+		expect(api.setRecordingFinalizing.mock.invocationCallOrder[0]).toBeLessThan(
+			api.setRecordingState.mock.invocationCallOrder.at(-1)!,
+		);
+		expect(renderRecorder().finalizing).toBe(true);
+		expect(api.hudOverlayClose).not.toHaveBeenCalled();
+		expect(new TextDecoder().decode(api.storeRecordedVideo.mock.calls[0][0])).toBe("abclast");
+		finish();
+		await saving;
+		expect(api.setRecordingFinalizing.mock.calls).toEqual([
+			[true, true],
+			[false, true],
+		]);
+		expect(api.setRecordingFinalizing.mock.invocationCallOrder[1]).toBeLessThan(
+			api.hudOverlayClose.mock.invocationCallOrder[0],
+		);
+		expect(renderRecorder().finalizing).toBe(false);
+	});
+
+	it("cancels a pending quit when saving fails instead of opening a previous project", async () => {
+		const { api } = setup();
+		api.setCurrentVideoPath.mockRejectedValue(new Error("disk full"));
+		await startRecording(api);
+		await TestRecorder.instances[0].finish("saved");
+		expect(api.setRecordingFinalizing).toHaveBeenLastCalledWith(false, false);
+		expect(api.hudOverlayClose).not.toHaveBeenCalled();
+		expect(api.switchToEditor).not.toHaveBeenCalled();
+		expect(renderRecorder().finalizing).toBe(false);
+	});
+
 	it("warns once on disconnected system audio and continues recording video", async () => {
 		const { api, audioTrack } = setup({ systemAudio: true });
 		renderRecorder().setSystemAudioEnabled(true);

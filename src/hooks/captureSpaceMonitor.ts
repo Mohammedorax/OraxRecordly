@@ -7,6 +7,7 @@ export function monitorCaptureSpace(
 	bytesRecorded: () => number | null,
 	onWarning: (availableBytes: number) => void,
 	onStop: () => void,
+	onSample?: (availableBytes: number | null) => void,
 ) {
 	let alive = true;
 	let warned = false;
@@ -16,6 +17,7 @@ export function monitorCaptureSpace(
 	async function sample() {
 		const { availableBytes } = await checkCaptureDiskSpace();
 		if (!alive) return;
+		onSample?.(Number.isFinite(availableBytes) ? availableBytes : null);
 		const now = Date.now();
 		const bytes = bytesRecorded();
 		const rate =

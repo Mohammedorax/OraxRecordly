@@ -3,30 +3,44 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import { buildSpeechEnhancementFilter } from "../../../src/lib/audioEnhancement";
 import { rememberApprovedLocalReadPath, resolveApprovedLocalMediaPath } from "../project/manager";
 import { getRecordingsDir } from "../utils";
 import { getFfmpegBinaryPath } from "./binary";
 
 const execFileAsync = promisify(execFile);
-// afftdn has 25 ms of latency at 48 kHz. Flush its tail and remove that
-// latency so both the duration and the position of each edit stay intact.
-export const SPEECH_FILTER = [
-	"aresample=48000",
-	"highpass=f=65",
-	"apad=pad_len=1200",
-	"afftdn=nr=10:nf=-50:tn=1",
-	"atrim=start_sample=1200",
-	"asetpts=PTS-STARTPTS",
-	"agate=threshold=0.012:ratio=1.5:range=0.4:attack=8:release=160",
-	"acompressor=threshold=0.18:ratio=2:attack=12:release=120:makeup=1.25",
-	"alimiter=limit=0.95:level=0:latency=1",
-].join(",");
+export const SPEECH_FILTER = buildSpeechEnhancementFilter();
 
 let queue: Promise<void> = Promise.resolve();
 const pending = new Map<string, Promise<string>>();
 
-async function renderSpeechCopy(source: string, output: string) {
-	await fs.mkdir(path.dirname(output), { recursive: true });
+// A timed-out or crashed export can leave its uniquely named partial file behind.
+const MAX_RENDER_TIME_MS = 2 * 60 * 60 * 1000;
+const PARTIAL_RETENTION_MS = 24 * 60 * 60 * 1000;
+let lastSweep = 0;
+
+async function removeStaleSpeechPartials(directory: string) {
+	const now = Date.now();
+	if (now - lastSweep < 60 * 60 * 1000) return;
+	lastSweep = now;
+	try {
+		for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+			if (!entry.isFile() || !/^[a-f0-9-]{36}\.part\.flac$/i.test(entry.name)) continue;
+			const partial = path.join(directory, entry.name);
+			const stat = await fs.lstat(partial).catch(() => null);
+			if (stat?.isFile() && now - stat.mtimeMs > PARTIAL_RETENTION_MS) {
+				await fs.rm(partial, { force: true }).catch(() => undefined);
+			}
+		}
+	} catch (error) {
+		console.warn("Could not sweep partial speech enhancement files:", error);
+	}
+}
+
+async function renderSpeechCopy(source: string, output: string, filter: string) {
+	const directory = path.dirname(output);
+	await fs.mkdir(directory, { recursive: true });
+	await removeStaleSpeechPartials(directory);
 	const temporary = path.join(path.dirname(output), `${randomUUID()}.part.flac`);
 	try {
 		const cached = await fs.stat(output).catch(() => null);
@@ -49,7 +63,7 @@ async function renderSpeechCopy(source: string, output: string) {
 					"-filter_threads",
 					"1",
 					"-af",
-					SPEECH_FILTER,
+					filter,
 					"-c:a",
 					"flac",
 					"-compression_level",
@@ -58,7 +72,7 @@ async function renderSpeechCopy(source: string, output: string) {
 					"1",
 					temporary,
 				],
-				{ windowsHide: true, timeout: 2 * 60 * 60 * 1000 },
+				{ windowsHide: true, timeout: MAX_RENDER_TIME_MS },
 			);
 			await fs.rename(temporary, output);
 		}
@@ -82,18 +96,19 @@ export function isSpeechStorageFull(error: unknown): boolean {
 	);
 }
 
-export async function enhanceSpeechAudio(input: string): Promise<string> {
+export async function enhanceSpeechAudio(input: string, options?: unknown): Promise<string> {
 	const source = await resolveApprovedLocalMediaPath(input);
 	if (!source) throw new Error("Audio source is unavailable");
+	const filter = buildSpeechEnhancementFilter(options);
 	const stat = await fs.stat(source);
 	const key = createHash("sha256")
-		.update(JSON.stringify([source, stat.size, stat.mtimeMs, SPEECH_FILTER]))
+		.update(JSON.stringify([source, stat.size, stat.mtimeMs, filter]))
 		.digest("hex");
 	const output = path.join(await getRecordingsDir(), "enhanced-audio", `${key}.flac`);
 	const existing = pending.get(output);
 	if (existing) return existing;
 	const job = queue
-		.then(() => renderSpeechCopy(source, output))
+		.then(() => renderSpeechCopy(source, output, filter))
 		.finally(() => pending.delete(output));
 	queue = job.then(
 		() => undefined,

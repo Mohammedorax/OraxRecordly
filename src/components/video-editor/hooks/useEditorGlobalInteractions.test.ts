@@ -64,6 +64,13 @@ function setup(binding = DEFAULT_SHORTCUTS.playPause) {
 }
 
 describe("editor playback shortcut", () => {
+	it("leaves Space on the comparison button to its hold gesture", () => {
+		const { send, startPlayback } = setup();
+		const target = { closest: (selector: string) => selector === "[data-compare-original]" };
+		expect(send("keydown", { target }).preventDefault).not.toHaveBeenCalled();
+		expect(send("keyup", { target }).preventDefault).not.toHaveBeenCalled();
+		expect(startPlayback).not.toHaveBeenCalled();
+	});
 	it("consumes keydown and keyup and toggles once per physical press", () => {
 		const { send, playback, startPlayback } = setup();
 		const down = send();

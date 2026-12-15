@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 export interface AudioLevelMeterOptions {
 	enabled: boolean;
 	deviceId?: string;
+	track?: MediaStreamTrack | null;
 	smoothingFactor?: number;
 }
 
@@ -11,13 +12,13 @@ export function useAudioLevelMeter(options: AudioLevelMeterOptions) {
 	const audioContextRef = useRef<AudioContext | null>(null);
 	const analyserRef = useRef<AnalyserNode | null>(null);
 	const streamRef = useRef<MediaStream | null>(null);
-	const animationFrameRef = useRef<number | null>(null);
+	const timerRef = useRef<number | null>(null);
 
 	useEffect(() => {
 		const cleanup = () => {
-			if (animationFrameRef.current) {
-				cancelAnimationFrame(animationFrameRef.current);
-				animationFrameRef.current = null;
+			if (timerRef.current !== null) {
+				window.clearTimeout(timerRef.current);
+				timerRef.current = null;
 			}
 			if (streamRef.current) {
 				streamRef.current.getTracks().forEach((track) => track.stop());
@@ -30,7 +31,7 @@ export function useAudioLevelMeter(options: AudioLevelMeterOptions) {
 			analyserRef.current = null;
 		};
 
-		if (!options.enabled) {
+		if (!options.enabled || options.track === null) {
 			cleanup();
 			setLevel(0);
 			return cleanup;
@@ -45,25 +46,23 @@ export function useAudioLevelMeter(options: AudioLevelMeterOptions) {
 					video: false,
 				};
 
-				const stream = await navigator.mediaDevices.getUserMedia(constraints);
+				const track = options.track;
+				const stream = track
+					? new MediaStream([track])
+					: await navigator.mediaDevices.getUserMedia(constraints);
 				if (!mounted) {
-					stream.getTracks().forEach((track) => track.stop());
+					if (!track) stream.getTracks().forEach((ownedTrack) => ownedTrack.stop());
 					return;
 				}
 
-				streamRef.current = stream;
+				if (!track) streamRef.current = stream;
 
 				const audioContext = new AudioContext();
+				audioContextRef.current = audioContext;
 				if (audioContext.state === "suspended") {
 					await audioContext.resume();
 				}
-				if (!mounted) {
-					// The cleanup ran while `resume()` was pending, so it could not see
-					// this context yet; close it here instead of leaking an AudioContext.
-					audioContext.close().catch(() => undefined);
-					return;
-				}
-				audioContextRef.current = audioContext;
+				if (!mounted) return;
 
 				const analyser = audioContext.createAnalyser();
 				analyser.fftSize = 256;
@@ -77,6 +76,11 @@ export function useAudioLevelMeter(options: AudioLevelMeterOptions) {
 
 				const updateLevel = () => {
 					if (!mounted || !analyserRef.current) return;
+					if (track?.readyState === "ended") {
+						cleanup();
+						setLevel(0);
+						return;
+					}
 
 					analyser.getByteFrequencyData(dataArray);
 
@@ -87,14 +91,15 @@ export function useAudioLevelMeter(options: AudioLevelMeterOptions) {
 
 					const rms = Math.sqrt(sum / dataArray.length);
 					const normalizedLevel = Math.min(100, (rms / 255) * 100 * 2);
-					setLevel(normalizedLevel);
-					animationFrameRef.current = requestAnimationFrame(updateLevel);
+					setLevel(Math.round(normalizedLevel));
+					timerRef.current = window.setTimeout(updateLevel, 125);
 				};
 
 				updateLevel();
 			} catch (error) {
-				console.error("Error starting audio level monitoring:", error);
 				if (mounted) {
+					cleanup();
+					console.error("Error starting audio level monitoring:", error);
 					setLevel(0);
 				}
 			}
@@ -106,7 +111,7 @@ export function useAudioLevelMeter(options: AudioLevelMeterOptions) {
 			mounted = false;
 			cleanup();
 		};
-	}, [options.deviceId, options.enabled, options.smoothingFactor]);
+	}, [options.deviceId, options.enabled, options.smoothingFactor, options.track]);
 
 	return { level };
 }

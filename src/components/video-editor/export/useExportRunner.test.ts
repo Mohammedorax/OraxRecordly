@@ -9,7 +9,7 @@ vi.mock("react", async (importOriginal) => ({
 	...(await importOriginal<typeof import("react")>()),
 	useCallback: (callback: unknown) => callback,
 	useRef: (current: unknown) => ({ current }),
-	useState: (initial: unknown) => [initial, vi.fn()],
+	useState: (initial: unknown) => [typeof initial === "function" ? initial() : initial, vi.fn()],
 }));
 vi.mock("@/contexts/I18nContext", () => ({
 	useI18n: () => ({ locale: "en" }),
@@ -103,6 +103,21 @@ function createRunner(getAvailableDiskSpace = vi.fn(), smokeOutputPath: string |
 afterEach(() => vi.unstubAllGlobals());
 
 describe("editor export lifecycle", () => {
+	it("keeps a completed render on IPC rejection and blocks new renders until it is handled", async () => {
+		const { handleExport, exportSession, finalizeExportedVideo } = createRunner();
+		finalizeExportedVideo.mockRejectedValueOnce(new Error("Storage disconnected"));
+		await handleExport(gifSettings);
+		expect(exportSession.pendingExportSaveRef.current?.tempFilePath).toBe("share.gif");
+		expect(exportSession.setExportError).toHaveBeenCalledWith("Storage disconnected");
+		await handleExport(gifSettings);
+		expect(finalizeExportedVideo).toHaveBeenCalledOnce();
+	});
+	it("reports the actual saved path to the queue only after a successful save", async () => {
+		const { handleExport, finalizeExportedVideo } = createRunner();
+		finalizeExportedVideo.mockResolvedValueOnce({ success: true, path: "D:/movie.gif" });
+		vi.stubGlobal("document", { hasFocus: () => true });
+		await expect(handleExport(gifSettings)).resolves.toBe("D:/movie.gif");
+	});
 	it("saves GIFs to the configured directory and retains the render for retry on failure", async () => {
 		const { exportSession, handleExport, finalizeExportedVideo } = createRunner();
 		window.electronAPI.getExportDirectory = vi.fn().mockResolvedValue({
@@ -189,6 +204,59 @@ describe("editor export lifecycle", () => {
 		await expect(handleExport({ format: "mp4" }, { destination: "share" })).resolves.toBe(
 			"legacy.mp4",
 		);
+	});
+
+	it("retains a completed export across dismissal, project changes and a new queue attempt", async () => {
+		const { exportSession, handleExport, finalizeExportedVideo, discardExportedTemp } =
+			createRunner();
+		finalizeExportedVideo.mockResolvedValueOnce({ success: false, canceled: true });
+		await handleExport(gifSettings);
+		const pending = exportSession.pendingExportSaveRef.current;
+		expect(pending?.tempFilePath).toBe("share.gif");
+		const reopen = (videoPath: string | null) =>
+			useExportDialogActions({
+				videoPath,
+				videoPlaybackRef: { current: null },
+				hasCaptionsForSidecar: false,
+				settings: {} as Parameters<typeof useExportDialogActions>[0]["settings"],
+				session: exportSession,
+				handleExport,
+				showExportSuccessToast: vi.fn(),
+			});
+		reopen("recording.mp4").handleExportDropdownClose();
+		expect(exportSession.setShowExportDropdown).toHaveBeenLastCalledWith(false);
+		reopen(null).handleOpenExportDropdown();
+		expect(exportSession.setShowExportDropdown).toHaveBeenLastCalledWith(true);
+		const changed = reopen("changed.mp4");
+		changed.handleStartExportFromDropdown("run");
+		await changed.prepareExportForShare();
+		await handleExport(gifSettings);
+		expect(exportSession.pendingExportSaveRef.current).toBe(pending);
+		expect(discardExportedTemp).not.toHaveBeenCalled();
+		expect(finalizeExportedVideo).toHaveBeenCalledOnce();
+		finalizeExportedVideo.mockResolvedValueOnce({ success: true, path: "saved.gif" });
+		await changed.handleRetrySaveExport();
+		expect(finalizeExportedVideo).toHaveBeenLastCalledWith(
+			expect.objectContaining({ tempPath: "share.gif" }),
+		);
+		expect(exportSession.pendingExportSaveRef.current).toBeNull();
+		expect(discardExportedTemp).not.toHaveBeenCalled();
+	});
+
+	it("discards once on an explicit request and never during a save", () => {
+		const { exportSession, discardExportedTemp } = createRunner();
+		exportSession.pendingExportSaveRef.current = {
+			fileName: "test.mp4",
+			tempFilePath: "test.temp",
+		};
+		exportSession.exportRunActiveRef.current = true;
+		exportSession.discardPendingExport();
+		expect(discardExportedTemp).not.toHaveBeenCalled();
+		exportSession.exportRunActiveRef.current = false;
+		exportSession.discardPendingExport();
+		exportSession.discardPendingExport();
+		expect(discardExportedTemp).toHaveBeenCalledExactlyOnceWith("test.temp");
+		expect(exportSession.pendingExportSaveRef.current).toBeNull();
 	});
 
 	it("serializes Save Again and protects its pending file until the dialog settles", async () => {

@@ -1,4 +1,6 @@
 {
+	"compareOriginal": "Hold to view the original frame without edits or blur",
+	"originalFrame": "Original frame",
 	"cloud": {
 		"done": "Done",
 		"addingVideo": "Adding video…",
@@ -356,6 +358,9 @@
 		"whisperModelSelected": "Whisper model selected"
 	},
 	"dashboard": {
+		"checkpoint": "Copy last saved version",
+		"checkpointFailed": "Could not copy this saved project.",
+		"checkpointSaved": "Saved {{name}}. Both projects use the same media.",
 		"loadMore": "Show more",
 		"aboutDescription": "Version, licence, attribution and third-party notices.",
 		"aboutOpen": "View",
@@ -531,5 +536,23 @@
 	},
 	"wallpaper": {
 		"backgroundVideo": "Background video"
+	},
+	"previewProxyPreparing": "Preparing temporary preview…",
+	"previewProxyFallback": "Temporary preview unavailable. Playing the original.",
+	"previewProxyActive": "Temporary preview active",
+	"exportQueue": {
+		"title": "Export queue",
+		"add": "Add settings",
+		"remaining": "Queue · {{count}} left",
+		"discard": "Discard unsaved export",
+		"hint": "Each project keeps its own queue during this editor session. Editing pauses the queue after the current file. Reopen the project and run its queue to continue.",
+		"run": "Run queue",
+		"remove": "Remove item {{number}}",
+		"duplicate": "These settings are already in the queue.",
+		"changed": "Queue paused because the project changed.",
+		"pending": "The rendered file is ready. Save it again without re-rendering.",
+		"discardWarning": "Discarding this file requires rendering it again.",
+		"keep": "Close this panel and reopen Export to save again before leaving the editor.",
+		"confirmDiscard": "Confirm discard"
 	}
 }

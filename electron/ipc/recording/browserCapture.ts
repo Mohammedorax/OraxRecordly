@@ -155,6 +155,18 @@ async function materialize(part: string, name: string, ffmpeg: string, validate:
 		);
 		await validate(temporary);
 		await syncFile(temporary);
+		// A long remux may race with a restored/replaced recovery file. Do
+		// not publish a stale prefix under the final name and block a retry.
+		const latest = await fs.lstat(part);
+		if (
+			!latest.isFile() ||
+			latest.dev !== source.dev ||
+			latest.ino !== source.ino ||
+			latest.size !== source.size ||
+			latest.mtimeMs !== source.mtimeMs
+		) {
+			throw new Error("Recording changed during finalization");
+		}
 		await publish(temporary, target);
 		const current = await fs.lstat(part).catch(() => null);
 		if (
@@ -181,6 +193,7 @@ export async function beginBrowserCapture(directory: string, name: string) {
 	const handle = await fs.open(part, "wx", 0o600);
 	let writes = Promise.resolve();
 	let closed = false;
+	let readyToSave = false;
 	let lastSync = 0;
 	let bytesWritten = 0;
 	let lastBytes = 0;
@@ -192,11 +205,19 @@ export async function beginBrowserCapture(directory: string, name: string) {
 			writes = writes.then(async () => {
 				await handle.writeFile(Buffer.from(chunk));
 				bytesWritten += chunk.byteLength;
-				if (Date.now() - lastSync >= 2000) {
+				// Bound unsynced data even during high-bitrate bursts or a clock
+				// adjustment. Avoid waiting two seconds to notice a full volume.
+				const elapsed = Date.now() - lastSync;
+				if (
+					!lastSync ||
+					elapsed < 0 ||
+					elapsed >= 2000 ||
+					bytesWritten - lastBytes >= 32 * 1024 ** 2
+				) {
 					await handle.datasync();
 					const now = Date.now();
 					const rate = lastSync
-						? ((bytesWritten - lastBytes) * 1000) / Math.max(1, now - lastSync)
+						? ((bytesWritten - lastBytes) * 1000) / Math.max(1000, now - lastSync)
 						: 0;
 					lastSync = now;
 					lastBytes = bytesWritten;
@@ -230,9 +251,14 @@ export async function beginBrowserCapture(directory: string, name: string) {
 			}
 			if (discard) {
 				await fs.unlink(marked ? discarded : part);
+			} else {
+				readyToSave = true;
 			}
 		},
-		save: (ffmpeg: string, validate: Validate) => materialize(part, name, ffmpeg, validate),
+		async save(ffmpeg: string, validate: Validate) {
+			if (!readyToSave) throw new Error("Recording is not finalized");
+			return materialize(part, name, ffmpeg, validate);
+		},
 	};
 }
 

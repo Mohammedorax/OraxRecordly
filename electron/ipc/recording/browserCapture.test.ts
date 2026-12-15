@@ -138,6 +138,29 @@ it("never overwrites a recording with the same timestamp", async () => {
 	expect(await fs.readFile(path.join(dir, savedCopy), "utf8")).toBe("second");
 });
 
+it("never publishes a capture before close finishes or after it was discarded", async () => {
+	const session = await beginBrowserCapture(dir, name);
+	await session.append(bytes("data"));
+	const validate = vi.fn();
+	await expect(session.save("unused", validate)).rejects.toThrow("not finalized");
+	await session.close(true);
+	await expect(session.save("unused", validate)).rejects.toThrow("not finalized");
+	expect(validate).not.toHaveBeenCalled();
+});
+
+it("checks the disk again on a burst even if the normal sync interval has not elapsed", async () => {
+	const session = await beginBrowserCapture(dir, name);
+	const disk = vi.spyOn(fs, "statfs");
+	vi.spyOn(Date, "now").mockReturnValue(1234567);
+	await session.append(bytes("data"));
+	disk.mockResolvedValue({ bavail: 1, bsize: 4096 } as Awaited<ReturnType<typeof fs.statfs>>);
+	const chunk = new ArrayBuffer(4 * 1024 ** 2);
+	for (let i = 0; i < 7; i++) await session.append(chunk);
+	await expect(session.append(chunk)).resolves.toBe(true);
+	expect(disk).toHaveBeenCalledTimes(2);
+	await session.close(true);
+}, 15000);
+
 it("keeps writes ordered and removes only the explicitly discarded take", async () => {
 	const session = await beginBrowserCapture(dir, name);
 	await Promise.all([session.append(bytes("one")), session.append(bytes("two"))]);
@@ -149,6 +172,19 @@ it("keeps writes ordered and removes only the explicitly discarded take", async 
 });
 
 describe.skipIf(!ffmpeg || !existsSync(ffmpeg))("browser recording on disk", () => {
+	it("keeps a changed source for retry without publishing a stale remux", async () => {
+		const session = await beginBrowserCapture(dir, "recording-132.mp4");
+		await session.append(
+			Uint8Array.from(await fs.readFile("tests/ui/fixtures/filmstrip.mp4")).buffer,
+		);
+		await session.close(false);
+		const [part] = await fs.readdir(dir);
+		await expect(
+			session.save(ffmpeg!, async () => fs.appendFile(path.join(dir, part), "changed")),
+		).rejects.toThrow("changed during finalization");
+		expect(await fs.readdir(dir)).toEqual([part]);
+	}, 15000);
+
 	it.each(["webm", "mp4"])("finalizes a streamed %s with audio and duration", async (format) => {
 		const data = execFileSync(
 			ffmpeg!,

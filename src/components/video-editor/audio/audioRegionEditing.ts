@@ -27,11 +27,13 @@ export function splitAudioRegion(region: AudioRegion, at: number, rightId: strin
 	const splitMs = Math.round(at);
 	if (!Number.isFinite(splitMs) || splitMs <= region.startMs || splitMs >= region.endMs)
 		return [region];
+	const { fadeInMs, fadeOutMs, ...shared } = region;
 	return [
-		{ ...region, endMs: splitMs },
+		{ ...shared, endMs: splitMs, ...(fadeInMs !== undefined ? { fadeInMs } : {}) },
 		{
-			...region,
+			...shared,
 			id: rightId,
+			...(fadeOutMs !== undefined ? { fadeOutMs } : {}),
 			startMs: splitMs,
 			sourceStartMs: (region.sourceStartMs ?? 0) + splitMs - region.startMs,
 		},

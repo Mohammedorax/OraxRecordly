@@ -1,7 +1,6 @@
 import { enablePitchPreservingPlayback } from "@/lib/mediaTiming";
 import {
 	type ClipRegion,
-	findClipAtTimelineTime,
 	getClipSourceStartMs,
 	getTimelineDurationMs,
 	sortClipRegions,
@@ -12,9 +11,13 @@ export function findPreviewClipAtTimelineTime(
 	timeMs: number,
 	clips: ClipRegion[],
 ): ClipRegion | null {
-	const active = findClipAtTimelineTime(timeMs, clips);
+	return findSortedClip(timeMs, sortClipRegions(clips));
+}
+
+function findSortedClip(timeMs: number, clips: ClipRegion[]) {
+	const active = clips.find((clip) => timeMs >= clip.startMs && timeMs < clip.endMs);
 	if (active) return active;
-	const last = sortClipRegions(clips)[clips.length - 1];
+	const last = clips[clips.length - 1];
 	return last && Math.abs(timeMs - last.endMs) < 1e-7 ? last : null;
 }
 
@@ -38,6 +41,8 @@ export function createClipPlayback({
 }) {
 	let video = original;
 	let proxy: HTMLVideoElement | null = null;
+	let proxyStart = 0;
+	let proxyEnd = 0;
 	// One element owns both sound and the timeline clock. The original remains
 	// attached to the editor for source metadata, thumbnails and export.
 	const selectVideo = (next: HTMLVideoElement) => {
@@ -57,7 +62,20 @@ export function createClipPlayback({
 	let lastTick = 0;
 	let activeClip: ClipRegion | null = null;
 	let playRequest = 0;
-	const duration = () => getTimelineDurationMs(getClips(), 0);
+	// React replaces the region array on edits. Avoid sorting the entire
+	// timeline several times per frame during uninterrupted playback.
+	let regions: ClipRegion[] | undefined;
+	let sorted: ClipRegion[] = [];
+	let durationMs = 0;
+	const duration = () => {
+		const current = getClips();
+		if (current !== regions) {
+			regions = current;
+			sorted = sortClipRegions(current);
+			durationMs = getTimelineDurationMs(current, 0);
+		}
+		return durationMs;
+	};
 
 	const pause = () => {
 		playRequest++;
@@ -71,10 +89,11 @@ export function createClipPlayback({
 		}
 		onPlaying(false);
 	};
-	const setProxy = (next: HTMLVideoElement | null) => {
+	const setProxy = (next: HTMLVideoElement | null, start = 0, duration = next?.duration ?? 0) => {
 		proxy = next;
-		if (!playing || video === (proxy ?? original)) return;
-		selectVideo(proxy ?? original);
+		proxyStart = start;
+		proxyEnd = start + duration;
+		if (!playing || (!next && video === original)) return;
 		sync(true);
 	};
 	const playSource = () => {
@@ -91,17 +110,34 @@ export function createClipPlayback({
 		});
 	};
 	const sync = (seek = false) => {
-		const clips = getClips();
+		duration();
+		let clip = findSortedClip(timeMs, sorted);
 		// Empty timeline space is skipped during playback. Clip positions and
 		// paused seeks stay intact so editing a gap never moves source footage.
-		if (playing && !findPreviewClipAtTimelineTime(timeMs, clips)) {
-			const next = sortClipRegions(clips).find((clip) => clip.startMs > timeMs);
-			if (next) timeMs = next.startMs;
+		if (playing && !clip) {
+			const next = sorted.find(
+				(region) => region.startMs > timeMs && region.endMs > region.startMs,
+			);
+			if (next) {
+				timeMs = next.startMs;
+				clip = next;
+			}
 		}
-		const clip = findPreviewClipAtTimelineTime(timeMs, clips);
 		const sourceMs = clip
 			? getClipSourceStartMs(clip) + (timeMs - clip.startMs) * clip.speed
 			: null;
+		const nextVideo =
+			playing &&
+			proxy &&
+			sourceMs !== null &&
+			sourceMs >= proxyStart * 1000 &&
+			sourceMs < proxyEnd * 1000 - 1e-7
+				? proxy
+				: original;
+		if (video !== nextVideo) {
+			selectVideo(nextVideo);
+			seek = true;
+		}
 		if (clip && sourceMs !== null) {
 			try {
 				// Do not repeatedly reconfigure the media pipeline on every tick.
@@ -125,7 +161,7 @@ export function createClipPlayback({
 						Number.isFinite(video.duration)
 							? Math.max(0, video.duration - 0.000001)
 							: Infinity,
-						targetMs / 1000,
+						targetMs / 1000 - (video === original ? 0 : proxyStart),
 					),
 				);
 				// Assigning currentTime even to its current value starts another
@@ -150,17 +186,26 @@ export function createClipPlayback({
 		// With no clips loaded, elapsed real time is the fallback clock.
 		if (!activeClip) timeMs += now - lastTick;
 		else if (!video.seeking) {
-			timeMs = video.ended
-				? activeClip.endMs
-				: Math.min(
-						activeClip.endMs,
-						Math.max(
-							activeClip.startMs,
-							activeClip.startMs +
-								(video.currentTime * 1000 - getClipSourceStartMs(activeClip)) /
-									activeClip.speed,
-						),
-					);
+			// Reaching the end of a temporary window is not the end of a clip.
+			// Continue on the original until the next window is ready.
+			const sourceSeconds =
+				video === original
+					? video.currentTime
+					: video.ended
+						? proxyEnd
+						: Math.min(proxyEnd, proxyStart + video.currentTime);
+			timeMs =
+				video.ended && video === original
+					? activeClip.endMs
+					: Math.min(
+							activeClip.endMs,
+							Math.max(
+								activeClip.startMs,
+								activeClip.startMs +
+									(sourceSeconds * 1000 - getClipSourceStartMs(activeClip)) /
+										activeClip.speed,
+							),
+						);
 		}
 		timeMs = Math.min(duration(), timeMs);
 		lastTick = now;
@@ -181,7 +226,6 @@ export function createClipPlayback({
 			if (playing || getClips().length === 0) return;
 			if (timeMs >= duration()) timeMs = 0;
 			playing = true;
-			if (proxy) selectVideo(proxy);
 			onPlaying(true);
 			lastTick = performance.now();
 			sync(true);
@@ -194,6 +238,7 @@ export function createClipPlayback({
 			sync(true);
 		},
 		refresh: () => {
+			regions = undefined;
 			timeMs = Math.min(timeMs, duration());
 			sync(true);
 		},

@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
 	ArrowClockwiseIcon,
 	CaretUpIcon,
@@ -14,6 +14,12 @@ import {
 } from "@/components/ui/icons";
 import { Separator } from "@/components/ui/separator";
 import { isRegionRecordingSupported } from "@/lib/capture/regionRecordingSupport";
+import {
+	estimateCaptureSeconds,
+	type Limits,
+	loadRecordingLimits,
+	reachedLimit,
+} from "@/lib/recordingLimits";
 import { useScopedT } from "../../contexts/I18nContext";
 import { useMicrophoneDevices } from "../../hooks/useMicrophoneDevices";
 import { useScreenRecorder } from "../../hooks/useScreenRecorder";
@@ -54,6 +60,12 @@ function LaunchWindowContent() {
 		finalizing,
 		countdownActive,
 		toggleRecording,
+		stopRecording,
+		microphoneMeterTrack,
+		systemMeterTrack,
+		getCapturedBytes,
+		getCaptureDrops,
+		getAvailableCaptureBytes,
 		pauseRecording,
 		resumeRecording,
 		cancelRecording,
@@ -75,6 +87,68 @@ function LaunchWindowContent() {
 	} = useScreenRecorder();
 
 	const { elapsed, formatTime } = useRecordingTimer(recording, paused);
+	const activeLimits = useRef<Limits | null>(null);
+	const [recordingHint, setRecordingHint] = useState("");
+	const limitTriggered = useRef(false);
+	useEffect(() => {
+		if (!recording) {
+			activeLimits.current = null;
+			limitTriggered.current = false;
+			setRecordingHint("");
+			return;
+		}
+		// The editor and HUD run in different windows. Read the persisted
+		// preferences once per take, never change a running session's limits.
+		activeLimits.current ??= loadRecordingLimits();
+		if (paused || finalizing || limitTriggered.current) return;
+		const limits = activeLimits.current;
+		const bytes = getCapturedBytes();
+		if (elapsed % 5 === 0) {
+			const remaining = estimateCaptureSeconds(elapsed, bytes, getAvailableCaptureBytes());
+			const drops = getCaptureDrops();
+			setRecordingHint(
+				[
+					bytes === null
+						? t("recording.nativeEngine", "Native capture")
+						: t("recording.browserEngine", "Browser capture"),
+					drops !== null &&
+						t("recording.discardedFrames", "Discarded frames: {{count}}", {
+							count: drops,
+						}),
+					limits.minutes &&
+						t("recording.limitDuration", "Recording stops at {{time}}", {
+							time: formatTime(limits.minutes * 60),
+						}),
+					limits.mebibytes &&
+						bytes !== null &&
+						t("recording.limitSize", "Recording stops near {{size}} MiB", {
+							size: limits.mebibytes,
+						}),
+					remaining !== null &&
+						t("recording.remaining", "About {{time}} left at the current write rate", {
+							time: formatTime(remaining),
+						}),
+				]
+					.filter(Boolean)
+					.join(" · "),
+			);
+		}
+		if (reachedLimit(limits, elapsed, bytes)) {
+			limitTriggered.current = true;
+			stopRecording();
+		}
+	}, [
+		elapsed,
+		recording,
+		paused,
+		finalizing,
+		stopRecording,
+		getCapturedBytes,
+		getCaptureDrops,
+		getAvailableCaptureBytes,
+		t,
+		formatTime,
+	]);
 	const hudContentRef = useRef<HTMLDivElement>(null);
 	const hudBarRef = useRef<HTMLDivElement>(null);
 
@@ -164,6 +238,9 @@ function LaunchWindowContent() {
 			paused={paused}
 			microphoneEnabled={microphoneEnabled}
 			elapsed={elapsed}
+			recordingHint={recordingHint}
+			microphoneMeterTrack={microphoneMeterTrack}
+			systemMeterTrack={systemMeterTrack}
 			onPauseResume={paused ? resumeRecording : pauseRecording}
 			onStopRecording={toggleRecording}
 			onHideHud={() => window.electronAPI?.hudOverlayHide?.()}

@@ -36,7 +36,7 @@ function fixture() {
 	const setProxy = vi.fn();
 	const transport = { setProxy } as unknown as Parameters<typeof attachPreviewProxy>[2];
 	const attach = () => attachPreviewProxy(original, url, transport);
-	return { attach, original, proxy, api, setProxy };
+	return { attach, original, proxy, api, setProxy, transport };
 }
 
 afterEach(() => {
@@ -44,14 +44,29 @@ afterEach(() => {
 });
 
 describe("temporary preview lifecycle", () => {
+	it("uses the playhead window and economy tier for a long clip", async () => {
+		const { original, proxy, api, transport, setProxy } = fixture();
+		Object.assign(original, { duration: 3607, videoWidth: 2560, videoHeight: 1440 });
+		Object.assign(proxy, { duration: 7, videoWidth: 960, videoHeight: 540 });
+		const status = vi.fn();
+		const release = attachPreviewProxy(original, url, transport, 3600, 540, status);
+		expect(status).toHaveBeenLastCalledWith("preparing");
+		await vi.waitFor(() => expect(original.after).toHaveBeenCalledWith(proxy));
+		expect(api.createPreviewProxy).toHaveBeenCalledWith("/tmp/real recording.mp4", 3600, 540);
+		proxy.dispatchEvent(new Event("loadeddata"));
+		expect(setProxy).toHaveBeenCalledWith(proxy, 3600, 7);
+		expect(status).toHaveBeenLastCalledWith("active");
+		release?.();
+		expect(api.releasePreviewProxy).toHaveBeenCalledOnce();
+	});
 	it("keeps the original URL and cleans up only once after a decoder error", async () => {
 		const { attach, original, proxy, api, setProxy } = fixture();
 		const release = attach();
 		await vi.waitFor(() => expect(original.after).toHaveBeenCalledWith(proxy));
-		expect(api.createPreviewProxy).toHaveBeenCalledWith("/tmp/real recording.mp4");
+		expect(api.createPreviewProxy).toHaveBeenCalledWith("/tmp/real recording.mp4", 0, 720);
 		expect(setProxy).not.toHaveBeenCalled();
 		proxy.dispatchEvent(new Event("loadeddata"));
-		expect(setProxy).toHaveBeenLastCalledWith(proxy);
+		expect(setProxy).toHaveBeenLastCalledWith(proxy, 0, 12);
 		proxy.dispatchEvent(new Event("error"));
 		expect(setProxy).toHaveBeenLastCalledWith(null);
 		release?.();

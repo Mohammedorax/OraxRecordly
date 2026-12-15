@@ -10,6 +10,7 @@ import {
 	getProjectBackupPath,
 	ProjectBackupConflictError,
 	preserveRenamedProjectBackup,
+	queueProjectOperation,
 	writeProjectFileAtomically,
 } from "../project/atomicSave";
 import { createUntitledProject } from "../project/createUntitledProject";
@@ -292,6 +293,33 @@ export function registerProjectHandlers() {
 	ipcMain.handle("get-recording-thumbnail", async (_, file: string) => {
 		try {
 			return { success: true, value: await getRecordingThumbnail(file) };
+		} catch (error) {
+			return { success: false, error: String(error) };
+		}
+	});
+	ipcMain.handle("checkpoint-library-project", async (_, file: string) => {
+		try {
+			if (typeof file !== "string") throw new Error("Invalid project");
+			const directory = await getProjectsDir();
+			const source = path.resolve(file);
+			if (
+				path.dirname(source) !== path.resolve(directory) ||
+				!source.toLowerCase().endsWith(`.${PROJECT_FILE_EXTENSION}`)
+			) {
+				throw new Error("Only local projects can be checkpointed");
+			}
+			let contents = "";
+			await queueProjectOperation([source], async () => {
+				if (!(await fs.lstat(source)).isFile()) throw new Error("Not a regular project");
+				const project = parseJsonWithByteOrderMark(await fs.readFile(source, "utf8"));
+				if (!isLoadableProjectData(project)) throw new Error("Invalid project");
+				contents = JSON.stringify({ ...project, projectId: randomUUID() }, null, 2);
+			});
+			// Give the copy an independent identity without rebinding autosave or
+			// changing the original path. No source media is duplicated.
+			const name = path.parse(source).name.slice(0, 80);
+			const target = await createUntitledProject(directory, contents, `Checkpoint - ${name}`);
+			return { success: true, name: path.parse(target).name };
 		} catch (error) {
 			return { success: false, error: String(error) };
 		}

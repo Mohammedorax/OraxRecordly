@@ -1,3 +1,4 @@
+import { getAudioFadeDurations, getAudioFadeGain } from "@/components/video-editor/audio/audioFade";
 import { SOURCE_AUDIO_NORMALIZE_GAIN } from "@/components/video-editor/audio/audioTypes";
 import type {
 	AudioRegion,
@@ -475,7 +476,25 @@ export class OfflineAudioProcessor extends AudioMediaProcessor {
 
 		const gainNode = ctx.createGain();
 		const normalizeGain = region.normalize ? SOURCE_AUDIO_NORMALIZE_GAIN : 1;
-		gainNode.gain.value = Math.max(0, Math.min(1, region.volume * normalizeGain));
+		const volume = Math.max(0, Math.min(1, region.volume * normalizeGain));
+		const lengthMs = outputEndMs - outputStartMs;
+		const { fadeIn, fadeOut } = getAudioFadeDurations(region, lengthMs);
+		const elapsedStartMs = (chunkOutputStartSec + localStartSec) * 1000 - outputStartMs;
+		const elapsedEndMs = elapsedStartMs + duration * 1000;
+		const gainAt = (elapsedMs: number) =>
+			volume * getAudioFadeGain(elapsedMs, lengthMs, fadeIn, fadeOut);
+		gainNode.gain.value = gainAt(elapsedStartMs);
+		if (fadeIn || fadeOut) {
+			gainNode.gain.setValueAtTime(gainAt(elapsedStartMs), localStartSec);
+			for (const point of [fadeIn, lengthMs - fadeOut, elapsedEndMs]) {
+				if (point > elapsedStartMs && point <= elapsedEndMs) {
+					gainNode.gain.linearRampToValueAtTime(
+						gainAt(point),
+						localStartSec + (point - elapsedStartMs) / 1000,
+					);
+				}
+			}
+		}
 		gainNode.connect(ctx.destination);
 
 		const source = ctx.createBufferSource();

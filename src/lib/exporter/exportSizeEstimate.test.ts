@@ -2,6 +2,20 @@ import { describe, expect, it } from "vitest";
 import { estimateMp4ExportSizeBytes, formatEstimatedExportSize } from "./exportSizeEstimate";
 
 describe("export size estimate", () => {
+	it("includes a single mixed audio stream without charging silent files twice", () => {
+		const options = {
+			width: 1280,
+			height: 720,
+			frameRate: 30,
+			quality: "good",
+			encodingMode: "balanced",
+			durationSec: 60,
+		} as const;
+		expect(
+			estimateMp4ExportSizeBytes(options) -
+				estimateMp4ExportSizeBytes({ ...options, audioBitrate: 0 }),
+		).toBe(979200);
+	});
 	it("scales linearly with duration at a fixed bitrate", () => {
 		const options = {
 			width: 1920,

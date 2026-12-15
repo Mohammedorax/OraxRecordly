@@ -17,6 +17,18 @@ export interface PendingExportSave {
 
 const EXPORT_BLOB_STREAM_CHUNK_BYTES = 16 * 1024 * 1024;
 
+/** Once a render is on disk, a rejected IPC invocation must not trigger
+ * a second write or a multi-GB allocation. Keep the original for Save Again. */
+export async function finalizeRenderedFile(
+	options: Parameters<Window["electronAPI"]["finalizeExportedVideo"]>[0],
+): ReturnType<Window["electronAPI"]["finalizeExportedVideo"]> {
+	try {
+		return await window.electronAPI.finalizeExportedVideo(options);
+	} catch (error) {
+		return { success: false, message: error instanceof Error ? error.message : String(error) };
+	}
+}
+
 export async function streamExportBlobToTempFile(
 	blob: Blob,
 	extension: string,
@@ -112,7 +124,7 @@ export async function saveExportBlob(
 				throw new Error("Export cancelled");
 			}
 			return {
-				saveResult: await window.electronAPI.finalizeExportedVideo({
+				saveResult: await finalizeRenderedFile({
 					expected,
 					tempPath: tempFilePath,
 					fileName,

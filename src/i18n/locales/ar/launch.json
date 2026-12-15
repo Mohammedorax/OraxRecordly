@@ -1,5 +1,8 @@
 {
 	"recording": {
+		"nativeEngine": "التقاط النظام",
+		"browserEngine": "التقاط المتصفح",
+		"discardedFrames": "الإطارات المتروكة: {{count}}",
 		"changeRegion": "تغيير منطقة التصوير",
 		"selectRegionHint": "ارسم منطقة: تُصوَّر تلك المنطقة وحدها مهما تنقّلتَ بين النوافذ.",
 		"selectRegion": "تصوير منطقة محدّدة",
@@ -84,7 +87,15 @@
 		"encoderInterrupted": "انقطع التسجيل. جارٍ حفظ البيانات المتاحة.",
 		"sourceUnavailableForBrowser": "الشاشة المحددة غير متاحة لالتقاط المتصفح على هذا النظام.",
 		"storeFailed": "فشل تخزين التسجيل.",
-		"videoTrackUnavailable": "مسار الفيديو غير متاح."
+		"videoTrackUnavailable": "مسار الفيديو غير متاح.",
+		"backgroundIncomplete": "حُفظ الفيديو. تحقّق من التسجيل والصوت قبل إغلاق التطبيق.",
+		"remaining": "متبقٍ نحو {{time}} حسب معدل الكتابة الحالي",
+		"limitDuration": "يتوقف التسجيل عند {{time}}",
+		"limitSize": "يتوقف التسجيل قرب {{size}} MiB",
+		"microphoneLevel": "مستوى الميكروفون",
+		"systemLevel": "مستوى صوت النظام",
+		"partsSaved": "حُفظت الأجزاء ({{count}}) في مجلد التسجيلات.",
+		"partsFailed": "التسجيل الأصلي محفوظ. تعذّر إنشاء أجزاء منفصلة."
 	},
 	"screenshot": {
 		"capture": "التقاط لقطة شاشة",

@@ -34,7 +34,7 @@ import {
 	stopCursorCapture,
 	writeCursorTelemetry,
 } from "../cursor/telemetry";
-import { getFfmpegBinaryPath } from "../ffmpeg/binary";
+import { getFfmpegBinaryPath, getFfprobeBinaryPath } from "../ffmpeg/binary";
 import { getMonitorHandles } from "../monitorResolver";
 import {
 	ensureNativeCaptureHelperBinary,
@@ -80,6 +80,7 @@ import {
 	waitForNativeCaptureStart,
 	waitForNativeCaptureStop,
 } from "../recording/mac";
+import { splitSavedRecording } from "../recording/splitSavedRecording";
 import {
 	attachWindowsCaptureLifecycle,
 	isNativeWindowsCaptureAvailable,
@@ -693,6 +694,34 @@ async function runWindowsNativeScreenRecordingStop(): Promise<NativeWindowsStopR
 export function registerRecordingHandlers(
 	onRecordingStateChange?: (recording: boolean, sourceName: string) => void,
 ) {
+	let splitting = false;
+	ipcMain.handle("split-saved-recording", async (_, file: string, minutes: number) => {
+		if (
+			splitting ||
+			!currentVideoPath ||
+			file !== currentVideoPath ||
+			!Number.isInteger(minutes) ||
+			minutes < 1 ||
+			minutes > 480
+		)
+			return { success: false };
+		splitting = true;
+		try {
+			const result = await splitSavedRecording(
+				file,
+				await getRecordingOutputDir(),
+				await getRecordingsDir(),
+				minutes * 60,
+				{ ffmpeg: getFfmpegBinaryPath(), ffprobe: getFfprobeBinaryPath() },
+			);
+			return { success: true, count: result?.count ?? 0 };
+		} catch (error) {
+			console.warn("Original recording preserved after segmentation error", error);
+			return { success: false };
+		} finally {
+			splitting = false;
+		}
+	});
 	ipcMain.handle(
 		"start-native-screen-recording",
 		async (_, source: SelectedSource, options?: NativeMacRecordingOptions) => {
@@ -2040,6 +2069,15 @@ export function registerRecordingHandlers(
 		)
 			throw new Error("Invalid capture");
 		return capture.append(data);
+	});
+	ipcMain.handle("browser-capture-abandon", async ({ sender }, id: string) => {
+		const entry = active.get(sender);
+		if (!entry || entry.capture.id !== id) throw new Error("Invalid capture");
+		// Unblock the next take even when closing a stalled disk takes longer.
+		// Keep the .part for recovery and never publish it as a complete take.
+		active.delete(sender);
+		entry.detach();
+		await entry.capture.close(false);
 	});
 	ipcMain.handle("browser-capture-close", async ({ sender }, id: string, discard: boolean) => {
 		const entry = active.get(sender);

@@ -22,13 +22,35 @@ const audio = {
 };
 
 describe("preview proxy validation", () => {
-	it("bounds short previews without reserving the entire 15-minute budget", () => {
+	it("reserves only the active two-minute window", () => {
 		expect(previewByteLimit(12)).toBeLessThan(17 * 1024 ** 2);
 		expect(previewByteLimit(60)).toBeGreaterThan(previewByteLimit(12));
-		expect(previewByteLimit(900)).toBe(512 * 1024 ** 2);
-		for (const duration of [0, -1, NaN, Infinity, 901]) {
+		expect(previewByteLimit(120)).toBeLessThanOrEqual(96 * 1024 ** 2);
+		for (const duration of [0, -1, NaN, Infinity, 121]) {
 			expect(() => previewByteLimit(duration)).toThrow(RangeError);
 		}
+	});
+	it.each([
+		["hevc", 2560, 1440, 1280, 720],
+		["av1", 5120, 2880, 1280, 720],
+		["h264", 4320, 7680, 720, 1280],
+		["hevc", 3440, 1440, 1204, 504],
+	] as const)("matches the exact aspect of %s %i × %i", (codec_name, width, height, w, h) => {
+		const source = proxyMedia([{ ...video, codec_name, width, height }]);
+		expect(source?.size).toEqual({ width: w, height: h });
+		if (!source) throw new Error("missing source");
+		expect(matchesProxy(source, [{ ...preview, width: w, height: h }])).toBe(true);
+		expect(
+			matchesProxy(source, [{ ...preview, width: w, height: h, color_transfer: "bt709" }]),
+		).toBe(false);
+	});
+	it("accepts the final window only at its true duration and chosen quality", () => {
+		const source = proxyMedia([{ ...video, duration: "7210", nb_frames: "432600" }], 540);
+		if (!source) throw new Error("missing source");
+		const segment = { ...preview, width: 960, height: 540 };
+		expect(matchesProxy(source, [segment], 7200)).toBe(true);
+		expect(matchesProxy(source, [segment], 7080)).toBe(false);
+		expect(matchesProxy(source, [preview], 7200)).toBe(false);
 	});
 	it("preserves native geometry, track duration and frame count", () => {
 		const source = proxyMedia([video, audio]);
@@ -57,8 +79,12 @@ describe("preview proxy validation", () => {
 		expect(proxyMedia([video, { ...audio, codec_name: "opus" }])).toBeNull();
 		expect(proxyMedia([video, { ...audio, start_time: "0.03" }])).toBeNull();
 		for (const change of [
-			{ width: 1920 },
-			{ duration: "901" },
+			{ width: 1920, height: 1080 },
+			{ width: 8192, height: 8192 },
+			{ width: 2561 },
+			{ duration: "86401" },
+			{ codec_name: "vp8" },
+			{ pix_fmt: "yuv420p10le" },
 			{ start_time: "-0.4" },
 			{ nb_frames: "N/A" },
 			{ color_transfer: "smpte2084" },

@@ -51,53 +51,58 @@ export function registerPreviewProxyHandlers() {
 		const job = jobs.get(sender);
 		if (job && job.source === source) await job.release();
 	});
-	ipcMain.handle("create-preview-proxy", async ({ sender }, source: string) => {
-		const candidate = normalizeVideoSourcePath(source);
-		if (!candidate || !path.isAbsolute(candidate) || /^(?:\\\\|\/\/)/.test(candidate)) {
-			return { success: false, error: "unsupported" };
-		}
-		const previous = jobs.get(sender)?.release();
-		const controller = new AbortController();
-		const ready = (async () => {
-			await previous;
-			if (controller.signal.aborted) return;
-			const input = await resolveApprovedLocalMediaPath(candidate);
-			if (!input || !/\.(mp4|mov)$/i.test(input) || /^(?:\\\\|\/\/)/.test(input)) return;
-			const dir = await fs.mkdtemp(path.join(USER_DATA_PATH, `.preview-${process.pid}-`));
-			return { input, dir };
-		})();
-		const build = (async () => {
-			const job = await ready;
-			if (!job || controller.signal.aborted) return;
-			const output = path.join(job.dir, filename);
-			await preparePreviewProxy(
-				job.input,
-				output,
-				{ ffmpeg: getFfmpegBinaryPath(), ffprobe: getFfprobeBinaryPath() },
-				controller,
-			);
-			return output;
-		})();
-		const release = async () => {
-			if (jobs.get(sender)?.release !== release) return;
-			jobs.delete(sender);
-			sender.off("destroyed", release);
-			sender.off("render-process-gone", release);
-			sender.off("did-start-loading", release);
-			controller.abort();
-			await build.catch(() => undefined);
-			const job = await ready.catch(() => undefined);
-			if (job) await discard(job.dir).catch(() => undefined);
-		};
-		jobs.set(sender, { source, release });
-		sender.once("destroyed", release);
-		sender.once("render-process-gone", release);
-		sender.once("did-start-loading", release);
-		const output = await build.catch(() => undefined);
-		if (!output || controller.signal.aborted) {
-			await release();
-			return { success: false, error: "unavailable" };
-		}
-		return { success: true, path: output };
-	});
+	ipcMain.handle(
+		"create-preview-proxy",
+		async ({ sender }, source: string, startSeconds = 0, quality: 540 | 720 = 720) => {
+			const candidate = normalizeVideoSourcePath(source);
+			if (!candidate || !path.isAbsolute(candidate) || /^(?:\\\\|\/\/)/.test(candidate)) {
+				return { success: false, error: "unsupported" };
+			}
+			const previous = jobs.get(sender)?.release();
+			const controller = new AbortController();
+			const ready = (async () => {
+				await previous;
+				if (controller.signal.aborted) return;
+				const input = await resolveApprovedLocalMediaPath(candidate);
+				if (!input || !/\.(mp4|mov)$/i.test(input) || /^(?:\\\\|\/\/)/.test(input)) return;
+				const dir = await fs.mkdtemp(path.join(USER_DATA_PATH, `.preview-${process.pid}-`));
+				return { input, dir };
+			})();
+			const build = (async () => {
+				const job = await ready;
+				if (!job || controller.signal.aborted) return;
+				const output = path.join(job.dir, filename);
+				await preparePreviewProxy(
+					job.input,
+					output,
+					{ ffmpeg: getFfmpegBinaryPath(), ffprobe: getFfprobeBinaryPath() },
+					controller,
+					startSeconds,
+					quality,
+				);
+				return output;
+			})();
+			const release = async () => {
+				if (jobs.get(sender)?.release !== release) return;
+				jobs.delete(sender);
+				sender.off("destroyed", release);
+				sender.off("render-process-gone", release);
+				sender.off("did-start-loading", release);
+				controller.abort();
+				await build.catch(() => undefined);
+				const job = await ready.catch(() => undefined);
+				if (job) await discard(job.dir).catch(() => undefined);
+			};
+			jobs.set(sender, { source, release });
+			sender.once("destroyed", release);
+			sender.once("render-process-gone", release);
+			sender.once("did-start-loading", release);
+			const output = await build.catch(() => undefined);
+			if (!output || controller.signal.aborted) {
+				await release();
+				return { success: false, error: "unavailable" };
+			}
+			return { success: true, path: output };
+		},
+	);
 }

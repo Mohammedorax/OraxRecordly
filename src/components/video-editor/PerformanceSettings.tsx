@@ -3,16 +3,19 @@ import { Button } from "@/components/ui/button";
 import { ChoiceGroup, ChoiceItem } from "@/components/ui/choice-group";
 import { Switch } from "@/components/ui/switch";
 import { useScopedT } from "@/contexts/I18nContext";
+import { saveAppSetting } from "@/lib/appSettings";
 import {
 	previewQualities,
 	updatePerformancePreferences,
 	usePerformancePreferences,
 } from "@/lib/performancePreferences";
+import { durations, loadRecordingLimits, recordingLimitsKey, sizes } from "@/lib/recordingLimits";
 import { SettingsRow } from "./SettingsRow";
 
 export function PerformanceSettings() {
 	const t = useScopedT("settings");
 	const preferences = usePerformancePreferences();
+	const [limits, setLimits] = useState(loadRecordingLimits);
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [snapshot, setSnapshot] =
@@ -126,6 +129,43 @@ export function PerformanceSettings() {
 						</div>
 					</SettingsRow>
 				)}
+			{(["minutes", "mebibytes", "splitMinutes"] as const).map((key) => {
+				const title = t(`performance.${key}`, key);
+				return (
+					<SettingsRow
+						key={key}
+						title={title}
+						description={t(`performance.${key}Hint`, "")}
+					>
+						<select
+							aria-label={title}
+							className="shrink-0 rounded-lg border border-divider bg-background px-2 py-1 text-sm text-foreground"
+							value={limits[key]}
+							onChange={(event) => {
+								const next = { ...limits, [key]: Number(event.target.value) };
+								if (saveAppSetting(recordingLimitsKey, next)) {
+									setLimits(next);
+									setError("");
+								} else
+									setError(
+										t(
+											"performance.saveError",
+											"Unable to save your preferences.",
+										),
+									);
+							}}
+						>
+							{(key !== "mebibytes" ? durations : sizes).map((value) => (
+								<option key={value} value={value}>
+									{value
+										? `${value} ${key !== "mebibytes" ? t("performance.minuteUnit", "min") : "MiB"}`
+										: t("performance.unlimited", "Off")}
+								</option>
+							))}
+						</select>
+					</SettingsRow>
+				);
+			})}
 			{error && (
 				<p role="alert" className="text-sm text-destructive">
 					{error}

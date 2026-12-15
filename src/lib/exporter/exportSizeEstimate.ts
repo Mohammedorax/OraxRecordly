@@ -5,9 +5,8 @@ import type { ExportEncodingMode, ExportMp4FrameRate, ExportQuality } from "./ty
 const CONTAINER_OVERHEAD = 1.02;
 
 /**
- * Rough delivered size for an MP4 export. Streaming rate control and scene
- * complexity move the real number by a few percent, so this is presented as an
- * estimate ("about 24 MB") rather than a promise.
+ * Estimated delivered size including one mixed AAC track by default. A
+ * passthrough track, silent footage or variable rate control can change it.
  */
 export function estimateMp4ExportSizeBytes(options: {
 	width: number;
@@ -16,6 +15,7 @@ export function estimateMp4ExportSizeBytes(options: {
 	quality: ExportQuality;
 	encodingMode: ExportEncodingMode;
 	durationSec: number;
+	audioBitrate?: number;
 }): number {
 	if (!Number.isFinite(options.durationSec) || options.durationSec <= 0) {
 		return 0;
@@ -37,7 +37,9 @@ export function estimateMp4ExportSizeBytes(options: {
 		encodingMode: options.encodingMode,
 	});
 
-	return Math.round((bitrate / 8) * options.durationSec * CONTAINER_OVERHEAD);
+	const audio = options.audioBitrate ?? 128_000;
+	const total = bitrate + (Number.isFinite(audio) && audio > 0 ? audio : 0);
+	return Math.round((total / 8) * options.durationSec * CONTAINER_OVERHEAD);
 }
 
 const SIZE_UNITS = ["B", "KB", "MB", "GB"] as const;
