@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import { expect, test } from "@playwright/test";
-import { probeMedia } from "./helpers";
+import { probeMedia, verifyPlayback } from "./helpers";
 import { runSmokeExport } from "./smokeExport";
 
 /**
@@ -53,6 +53,8 @@ test.describe("Electron end-to-end export", () => {
 
 			// The artifact must be a real, playable file — not just bytes on disk.
 			const probe = await probeMedia(run.outputPath);
+			await verifyPlayback(run.outputPath);
+
 			const videoStream = probe.streams.find((stream) => stream.codec_type === "video");
 			expect(videoStream, JSON.stringify(probe.streams)).toBeTruthy();
 			expect(videoStream?.width ?? 0).toBeGreaterThan(0);
@@ -68,6 +70,9 @@ test.describe("Electron end-to-end export", () => {
 			// that does rebuild it is a recovery onto the other renderer, where the
 			// preview no longer matches the pipeline that produced the file.
 			expect(run.report.previewKept).toBe(run.report.pipelineModel === "modern");
+			await test
+				.info()
+				.attach("verified-mp4", { path: run.outputPath, contentType: "video/mp4" });
 		} finally {
 			await run.cleanup();
 		}

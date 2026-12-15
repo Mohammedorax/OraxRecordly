@@ -6,6 +6,7 @@ import type { getDevOpenRecordingConfig, getSmokeExportConfig } from "../smokeEx
 import type { useAppearanceState } from "../state/useAppearanceState";
 import type { useProjectState } from "../state/useProjectState";
 import type { useTimelineState } from "../state/useTimelineState";
+import { useRelinkMissingProjectRecording } from "./useRelinkMissingProjectRecording";
 
 type SessionPresentation = {
 	hideOverlayCursorByDefault?: boolean;
@@ -39,6 +40,7 @@ export function useInitialEditorSource({
 }: Input) {
 	const initialLoadStartedRef = useRef(false);
 	const t = useScopedT("editor");
+	const relinkMissingProjectRecording = useRelinkMissingProjectRecording();
 
 	useEffect(() => {
 		// This effect owns launch-time hydration. Several of the callbacks it uses
@@ -124,7 +126,18 @@ export function useInitialEditorSource({
 					return;
 				}
 
-				const currentProject = await window.electronAPI.loadCurrentProjectFile();
+				let currentProject = await window.electronAPI.loadCurrentProjectFile();
+				if (
+					!currentProject.success &&
+					currentProject.code === "media-missing" &&
+					currentProject.path
+				) {
+					currentProject = await relinkMissingProjectRecording(currentProject.path);
+					if (!currentProject.success) {
+						project.setProjectBrowserOpen(true);
+						return;
+					}
+				}
 				if (
 					currentProject.success &&
 					currentProject.project &&
@@ -177,6 +190,7 @@ export function useInitialEditorSource({
 		applyLoadedProject,
 		applySessionPresentation,
 		devConfig,
+		relinkMissingProjectRecording,
 		resetSourceScopedEditorState,
 		smokeConfig,
 		t,

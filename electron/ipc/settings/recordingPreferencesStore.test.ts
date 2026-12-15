@@ -33,12 +33,14 @@ describe("recording preferences store", () => {
 			store.update({ microphoneEnabled: true }),
 			store.update({ microphoneDeviceId: "preferred-mic" }),
 			store.update({ systemAudioEnabled: true }),
+			store.update({ microphoneVoiceProcessing: false }),
 		]);
 
 		await expect(store.read()).resolves.toEqual({
 			microphoneEnabled: true,
 			microphoneDeviceId: "preferred-mic",
 			systemAudioEnabled: true,
+			microphoneVoiceProcessing: false,
 		});
 	});
 });

@@ -22,6 +22,7 @@ import {
 	getPlayheadDisplayTime,
 	getRegionDisplaySpan,
 	getTimeAtClipSeam,
+	indexClipsByStart,
 } from "../../core/clipPresentation";
 import {
 	CAPTION_ROW_ID,
@@ -463,8 +464,13 @@ function AudioItemWithWaveform({
 	const { peaks } = useTimelineAudioPeaks(item.audioPath ?? null);
 	const normalizedWaveformSpan = useMemo(() => {
 		const duration = Math.max(0, waveformSpan.end - waveformSpan.start);
-		return { start: 0, end: duration };
-	}, [waveformSpan.end, waveformSpan.start]);
+		const sourceStart = item.sourceSpan?.start ?? 0;
+		const start =
+			waveformSpan.end === item.span.end
+				? Math.max(0, sourceStart + waveformSpan.start - item.span.start)
+				: sourceStart;
+		return { start, end: start + duration };
+	}, [waveformSpan.end, waveformSpan.start, item.span, item.sourceSpan]);
 	return (
 		<Item
 			id={item.id}
@@ -604,6 +610,13 @@ const TimelineCanvasRows = memo(function TimelineCanvasRows({
 			})),
 		[clipItems, clips],
 	);
+	const { byStart, ends } = useMemo(
+		() => ({
+			byStart: indexClipsByStart(clipPresentation),
+			ends: new Set(clipPresentation.map(({ span }) => span.end)),
+		}),
+		[clipPresentation],
+	);
 
 	const zoomGhost =
 		ghostStartMs === null
@@ -734,12 +747,8 @@ const TimelineCanvasRows = memo(function TimelineCanvasRows({
 						onSelectId={onSelectClip}
 						variant="clip"
 						displaySpan={item.displaySpan}
-						sharedLeftGrip={clipPresentation.some(
-							(other) => other.span.end === item.span.start,
-						)}
-						sharedRightGrip={clipPresentation.some(
-							(other) => other.span.start === item.span.end,
-						)}
+						sharedLeftGrip={ends.has(item.span.start)}
+						sharedRightGrip={byStart.has(item.span.end)}
 						videoPath={videoPath}
 						sourceSpan={item.sourceSpan ?? item.span}
 						speedValue={item.speedValue}
@@ -748,9 +757,7 @@ const TimelineCanvasRows = memo(function TimelineCanvasRows({
 					</Item>
 				))}
 				{clipPresentation.map((left) => {
-					const right = clipPresentation.find(
-						(clip) => clip.span.start === left.span.end,
-					);
+					const right = byStart.get(left.span.end);
 					if (!right) return null;
 					const seam = (left.displaySpan.end + right.displaySpan.start) / 2;
 					return (

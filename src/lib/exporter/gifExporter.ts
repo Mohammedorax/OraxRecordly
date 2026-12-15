@@ -286,10 +286,11 @@ export class GifExporter {
 			}
 
 			// Render the GIF
-			const blob = await new Promise<Blob>((resolve, _reject) => {
+			const blob = await new Promise<Blob | null>((resolve) => {
 				this.gif!.on("finished", (blob: Blob) => {
 					resolve(blob);
 				});
+				this.gif!.on("abort", () => resolve(null));
 
 				// Track rendering progress
 				this.gif!.on("progress", (progress: number) => {
@@ -310,6 +311,7 @@ export class GifExporter {
 				this.gif!.render();
 			});
 
+			if (!blob || this.cancelled) return { success: false, error: "Export cancelled" };
 			return { success: true, blob };
 		} catch (error) {
 			console.error("GIF Export error:", error);

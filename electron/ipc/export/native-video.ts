@@ -39,8 +39,8 @@ import {
 	buildEditedTrackSourceAudioFilter,
 	buildNativeConcatArgs,
 	buildNativeCudaOverlayStaticLayoutArgs,
-	buildNativeCudaScaleCpuPadStaticLayoutArgs,
 	buildNativePrecompositedStaticLayoutArgs,
+	buildNativeScalePadStaticLayoutArgs,
 	buildNativeStaticBackgroundRenderArgs,
 	buildNativeStaticLayoutChunks,
 	buildNativeVideoExportArgs,
@@ -49,6 +49,7 @@ import {
 	getEditedAudioExtension,
 	getNativeVideoInputByteSize,
 	getPreferredNativeVideoEncoders,
+	isNativeCudaCompositorUnavailable,
 	isNativeCudaOutOfMemory,
 	parseAvailableFfmpegEncoders,
 } from "../nativeVideoExport";
@@ -340,8 +341,18 @@ export interface NativeStaticLayoutExportMetrics extends NativeVideoAudioMuxMetr
 }
 
 export interface NativeStaticLayoutExportSession {
+	sender?: WebContents;
 	terminating: boolean;
 	currentProcess: ReturnType<typeof spawn> | null;
+}
+
+export function cancelStaticLayoutExport(session: NativeStaticLayoutExportSession) {
+	session.terminating = true;
+	try {
+		if (session.currentProcess) killProcessTree(session.currentProcess);
+	} catch {
+		// The child may already have exited.
+	}
 }
 
 export function cleanupNativeVideoExportSessions() {
@@ -363,14 +374,7 @@ export function cleanupNativeVideoExportSessions() {
 	}
 
 	for (const [sessionId, session] of nativeStaticLayoutExportSessions) {
-		session.terminating = true;
-		try {
-			if (session.currentProcess) {
-				killProcessTree(session.currentProcess);
-			}
-		} catch {
-			/* process may already be exited */
-		}
+		cancelStaticLayoutExport(session);
 		nativeStaticLayoutExportSessions.delete(sessionId);
 		releaseExportActivity(`static:${sessionId}`);
 	}
@@ -3073,6 +3077,7 @@ export async function exportNativeStaticLayoutVideo(
 	ffmpegPath: string,
 	options: NativeStaticLayoutExportOptions,
 	onProgress?: (progress: NativeStaticLayoutExportProgress) => void,
+	sender?: WebContents,
 ) {
 	if (options.width % 2 !== 0 || options.height % 2 !== 0) {
 		throw new Error("Native static layout export requires even output dimensions");
@@ -3097,7 +3102,14 @@ export async function exportNativeStaticLayoutVideo(
 	const sessionId =
 		options.sessionId ??
 		`recordly-static-layout-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+	if (sender && (sender.isDestroyed() || sender.isCrashed())) {
+		throw new Error("Export window closed");
+	}
+	if (nativeStaticLayoutExportSessions.has(sessionId)) {
+		throw new Error("Static layout export already in progress");
+	}
 	const session: NativeStaticLayoutExportSession = {
+		sender,
 		terminating: false,
 		currentProcess: null,
 	};
@@ -3457,6 +3469,9 @@ export async function exportNativeStaticLayoutVideo(
 		if (!didRenderVideo && hasNativeStaticLayoutTimeline(options)) {
 			throw new Error("Native timeline-map export requires a GPU compositor backend");
 		}
+		if (!didRenderVideo && options.cursorTelemetry?.length) {
+			throw new Error("Native cursor overlay requires a GPU compositor backend");
+		}
 		if (!didRenderVideo && hasNativeStaticLayoutSourceCrop(options)) {
 			throw new Error("Native crop export requires a GPU compositor backend");
 		}
@@ -3489,17 +3504,30 @@ export async function exportNativeStaticLayoutVideo(
 				throw new Error(getFfmpegFailureMessage(backgroundResult));
 			}
 
-			const fullResult = await runFfmpegWithMetrics(
-				ffmpegPath,
-				buildNativePrecompositedStaticLayoutArgs({
-					...fullConfig,
-					staticBackgroundPath,
-					maskPath,
-				}),
-				15 * 60 * 1000,
-				session,
-			);
+			const composite = { ...fullConfig, staticBackgroundPath, maskPath };
+			let compositeBackend: "cpu" | "cuda" = process.platform === "darwin" ? "cpu" : "cuda";
+			const renderComposite = () =>
+				runFfmpegWithMetrics(
+					ffmpegPath,
+					buildNativePrecompositedStaticLayoutArgs(composite, compositeBackend),
+					15 * 60 * 1000,
+					session,
+				);
+			let fullResult = await renderComposite();
 			metrics.chunkExecMs += fullResult.elapsedMs;
+			// FFmpeg builds without NVENC may reject private options (e.g. -rc)
+			// before reporting which encoder is unavailable.
+			if (
+				!fullResult.success &&
+				!session.terminating &&
+				compositeBackend === "cuda" &&
+				isNativeCudaCompositorUnavailable(fullResult.stderr)
+			) {
+				compositeBackend = "cpu";
+				metrics.fallbackChunkCount++;
+				fullResult = await renderComposite();
+				metrics.chunkExecMs += fullResult.elapsedMs;
+			}
 			if (!fullResult.success) {
 				throw new Error(getFfmpegFailureMessage(fullResult));
 			}
@@ -3511,36 +3539,58 @@ export async function exportNativeStaticLayoutVideo(
 				index: 0,
 				startSec: 0,
 				durationSec: options.durationSec,
-				backend: "cuda-static-composite",
+				backend:
+					compositeBackend === "cuda" ? "cuda-static-composite" : "cpu-static-composite",
 				elapsedMs: fullResult.elapsedMs,
 				outputBytes: outputStat.size,
 			});
 		} else if (!didRenderVideo) {
-			const primaryResult = await runFfmpegWithMetrics(
+			const cpuOnly = process.platform === "darwin";
+			let fullBackend: NativeStaticLayoutBackend = cpuOnly ? "cpu-scale-pad" : "cuda-overlay";
+			let fullResult = await runFfmpegWithMetrics(
 				ffmpegPath,
-				buildNativeCudaOverlayStaticLayoutArgs(fullConfig),
+				cpuOnly
+					? buildNativeScalePadStaticLayoutArgs(fullConfig, "cpu")
+					: buildNativeCudaOverlayStaticLayoutArgs(fullConfig),
 				15 * 60 * 1000,
 				session,
 			);
-			let fullResult = primaryResult;
-			let fullBackend: NativeStaticLayoutBackend = "cuda-overlay";
+			metrics.chunkExecMs += fullResult.elapsedMs;
 			let fallbackReason: string | undefined;
-			if (!primaryResult.success) {
+			if (
+				!fullResult.success &&
+				!cpuOnly &&
+				!session.terminating &&
+				isNativeCudaOutOfMemory(fullResult.stderr)
+			) {
 				fullBackend = "cuda-scale-cpu-pad";
-				fallbackReason = isNativeCudaOutOfMemory(primaryResult.stderr)
-					? "cuda-oom"
-					: "cuda-overlay-failed";
+				fallbackReason = "cuda-oom";
 				metrics.fallbackChunkCount++;
 				fullResult = await runFfmpegWithMetrics(
 					ffmpegPath,
-					buildNativeCudaScaleCpuPadStaticLayoutArgs(fullConfig),
+					buildNativeScalePadStaticLayoutArgs(fullConfig),
 					15 * 60 * 1000,
 					session,
 				);
+				metrics.chunkExecMs += fullResult.elapsedMs;
 			}
-			metrics.chunkExecMs += fullResult.elapsedMs;
-			if (fullResult !== primaryResult) {
-				metrics.chunkExecMs += primaryResult.elapsedMs;
+			if (
+				!fullResult.success &&
+				!cpuOnly &&
+				!session.terminating &&
+				!isNativeCudaOutOfMemory(fullResult.stderr) &&
+				isNativeCudaCompositorUnavailable(fullResult.stderr)
+			) {
+				fullBackend = "cpu-scale-pad";
+				fallbackReason = "cuda-unavailable";
+				metrics.fallbackChunkCount++;
+				fullResult = await runFfmpegWithMetrics(
+					ffmpegPath,
+					buildNativeScalePadStaticLayoutArgs(fullConfig, "cpu"),
+					15 * 60 * 1000,
+					session,
+				);
+				metrics.chunkExecMs += fullResult.elapsedMs;
 			}
 
 			if (fullResult.success) {
@@ -3597,7 +3647,7 @@ export async function exportNativeStaticLayoutVideo(
 						metrics.fallbackChunkCount++;
 						result = await runFfmpegWithMetrics(
 							ffmpegPath,
-							buildNativeCudaScaleCpuPadStaticLayoutArgs(baseConfig),
+							buildNativeScalePadStaticLayoutArgs(baseConfig),
 							15 * 60 * 1000,
 							session,
 						);
@@ -3690,11 +3740,12 @@ export async function exportNativeStaticLayoutVideo(
 		await removeTemporaryExportFile(videoOnlyPath.replace(/\.mp4$/, "-final.mp4"));
 		throw error;
 	} finally {
-		nativeStaticLayoutExportSessions.delete(sessionId);
+		releaseExportActivity(`static:${sessionId}`);
 		await fs.rm(chunkDirectory, { force: true, recursive: true }).catch(() => undefined);
 		if (outputPathToKeep !== videoOnlyPath) {
 			await removeTemporaryExportFile(videoOnlyPath);
 		}
+		nativeStaticLayoutExportSessions.delete(sessionId);
 	}
 }
 

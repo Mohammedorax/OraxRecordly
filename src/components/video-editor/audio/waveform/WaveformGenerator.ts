@@ -105,27 +105,6 @@ export class WaveformGenerator {
 
 			const peaks = await this.computePeaksWithWorker(channels, boundedPeakCount);
 
-			// Robust Normalization: Use 99.5th percentile to avoid being squashed by a single loud spike/pop
-			let max = 0;
-			const sortedPeaks = [...peaks].sort((a, b) => a - b);
-			const percentileIndex = Math.floor(sortedPeaks.length * 0.995);
-			const robustMax = sortedPeaks[percentileIndex] || 0;
-
-			// Fallback to absolute max if the percentile is zero (very quiet file)
-			if (robustMax === 0) {
-				for (let i = 0; i < peaks.length; i++) {
-					if (peaks[i] > max) max = peaks[i];
-				}
-			} else {
-				max = robustMax;
-			}
-
-			if (max > 0) {
-				for (let i = 0; i < peaks.length; i++) {
-					peaks[i] = Math.min(1.0, peaks[i] / max);
-				}
-			}
-
 			const result: AudioPeaksData = {
 				peaks,
 				durationMs: decoded.duration * 1000,

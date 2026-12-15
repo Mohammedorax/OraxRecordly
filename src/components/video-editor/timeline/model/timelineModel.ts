@@ -135,6 +135,10 @@ export function buildTimelineItems(params: {
 		id: region.id,
 		rowId: getAudioTrackRowId(region.trackIndex ?? 0),
 		span: { start: region.startMs, end: region.endMs },
+		sourceSpan: {
+			start: region.sourceStartMs ?? 0,
+			end: (region.sourceStartMs ?? 0) + region.endMs - region.startMs,
+		},
 		label: getAudioLabel(region, t),
 		audioPath: region.audioPath,
 		audioGain: region.volume,

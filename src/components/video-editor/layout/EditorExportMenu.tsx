@@ -205,7 +205,7 @@ export function EditorExportMenu(props: Props) {
 					aria-label={t("common.actions.export", "Export")}
 					align="end"
 					sideOffset={10}
-					className="w-[360px] p-0"
+					className="w-[min(360px,calc(100vw-24px))] p-0 [overflow-wrap:anywhere]"
 				>
 					{isExporting ? (
 						<Card className="rounded-none bg-transparent p-5 text-foreground shadow-none">
@@ -306,7 +306,7 @@ export function EditorExportMenu(props: Props) {
 							<p className="mt-1 select-text whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
 								{exportError}
 							</p>
-							<div className="mt-4 flex gap-2">
+							<div className="mt-4 flex flex-wrap gap-2">
 								<Button
 									type="button"
 									variant="outline"
@@ -379,10 +379,14 @@ export function EditorExportMenu(props: Props) {
 									})}
 								</p>
 							) : null}
-							<p className="mt-3 truncate text-xs text-muted-foreground/70">
+							<p
+								dir="auto"
+								className="mt-3 truncate text-xs text-muted-foreground/70"
+								title={exportedFilePath}
+							>
 								{exportedFilePath.split(/[\\/]/).pop()}
 							</p>
-							<div className="mt-4 flex gap-2">
+							<div className="mt-4 flex flex-wrap gap-2">
 								<Button
 									type="button"
 									onClick={revealExportedFile}
@@ -446,7 +450,7 @@ export function EditorExportMenu(props: Props) {
 							mp4OutputDimensions={mp4OutputDimensions}
 							gifOutputDimensions={gifOutputDimensions}
 							onExport={handleStartExportFromDropdown}
-							className="rounded-none bg-transparent p-5 shadow-none"
+							className="max-h-[min(80vh,640px)] rounded-none bg-transparent p-5 shadow-none"
 						/>
 					)}
 				</PopoverContent>

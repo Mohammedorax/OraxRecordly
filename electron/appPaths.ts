@@ -17,7 +17,7 @@ import { app } from "electron";
  * partial `electron` mocks the unit tests use; in a real Electron process both
  * functions always exist.
  */
-function pinUserDataPath(): void {
+export function pinUserDataPath(): void {
 	if (typeof app?.setPath !== "function" || typeof app?.getPath !== "function") {
 		return;
 	}

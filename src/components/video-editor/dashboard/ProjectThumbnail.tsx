@@ -49,26 +49,42 @@ export function ProjectThumbnail({
 			window.matchMedia("(prefers-reduced-motion: reduce)").matches
 		)
 			return;
-		let active = true;
-		const timer = window.setTimeout(() => {
-			void window.electronAPI
-				.getProjectPreview(projectPath)
-				.then((result) => {
-					if (active && !document.hidden && result.success) setPreview(result.value);
-				})
-				.catch(() => undefined);
-		}, 300);
-		const observer = new IntersectionObserver((entries) => {
-			if (entries.every((entry) => !entry.isIntersecting)) {
-				active = false;
+		let intersecting = false;
+		let eligible = false;
+		let generation = 0;
+		let timer: number | undefined;
+		const updateVisibility = () => {
+			const visible = intersecting && !document.hidden;
+			if (eligible === visible) return;
+			eligible = visible;
+			const request = ++generation;
+			window.clearTimeout(timer);
+			if (!visible) {
 				setPreview(null);
+				return;
 			}
+			timer = window.setTimeout(() => {
+				void window.electronAPI
+					.getProjectPreview(projectPath)
+					.then((result) => {
+						if (request === generation && !document.hidden && result.success) {
+							setPreview(result.value);
+						}
+					})
+					.catch(() => undefined);
+			}, 300);
+		};
+		const observer = new IntersectionObserver((entries) => {
+			intersecting = entries[entries.length - 1]?.isIntersecting ?? false;
+			updateVisibility();
 		});
 		if (host.current) observer.observe(host.current);
+		document.addEventListener("visibilitychange", updateVisibility);
 		return () => {
-			active = false;
-			clearTimeout(timer);
+			generation++;
+			window.clearTimeout(timer);
 			observer.disconnect();
+			document.removeEventListener("visibilitychange", updateVisibility);
 			setPreview(null);
 		};
 		// `revision` is intentionally not a dependency: it is only read by the

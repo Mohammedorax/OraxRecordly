@@ -80,4 +80,14 @@ describe("resolveExportStartSettings", () => {
 			height: 678,
 		});
 	});
+
+	it("keeps the user's save dialog preference when switching to GIF", () => {
+		expect(
+			resolveExportStartSettings({
+				...baseOptions,
+				exportFormat: "gif",
+				alwaysAskExportLocation: true,
+			}).alwaysAskExportLocation,
+		).toBe(true);
+	});
 });

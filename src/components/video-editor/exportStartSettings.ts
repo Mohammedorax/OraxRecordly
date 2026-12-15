@@ -52,7 +52,7 @@ export function resolveExportStartSettings({
 		format: exportFormat,
 		includeCaptionSidecar: exportFormat === "mp4" ? includeCaptionSidecar : false,
 		showRecordingLabel: exportFormat === "mp4" ? showRecordingLabel : false,
-		alwaysAskExportLocation: exportFormat === "mp4" ? alwaysAskExportLocation : false,
+		alwaysAskExportLocation,
 		encodingMode: exportFormat === "mp4" ? exportEncodingMode : undefined,
 		mp4FrameRate: exportFormat === "mp4" ? mp4FrameRate : undefined,
 		backendPreference: exportFormat === "mp4" ? exportBackendPreference : undefined,

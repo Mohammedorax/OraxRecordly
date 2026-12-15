@@ -56,7 +56,13 @@ interface UseTimelineEditorRuntimeParams {
 	speedRegions: SpeedRegion[];
 	onSpeedSpanChange?: (id: string, span: Span) => void;
 	audioRegions: AudioRegion[];
-	onAudioAdded?: (span: Span, audioPath: string, trackIndex?: number) => void;
+	onAudioAdded?: (
+		span: Span,
+		audioPath: string,
+		trackIndex?: number,
+		sourceDurationMs?: number,
+	) => void;
+	onAudioSplit?: (id: string, at: number) => void;
 	onAudioSpanChange?: (id: string, span: Span, trackIndex?: number) => void;
 	onAudioDelete?: (id: string) => void;
 	selectedAudioId?: string | null;
@@ -107,6 +113,7 @@ export function useTimelineEditorRuntime({
 	onSpeedSpanChange,
 	audioRegions,
 	onAudioAdded,
+	onAudioSplit,
 	onAudioSpanChange,
 	onAudioDelete,
 	selectedAudioId,
@@ -229,11 +236,13 @@ export function useTimelineEditorRuntime({
 		});
 
 	const handleSplitClip = useCallback(() => {
-		if (!videoDuration || videoDuration === 0 || totalMs === 0 || !onClipSplit) {
-			return;
+		if (!videoDuration || !totalMs) return;
+		if (selectedAudioId) {
+			onAudioSplit?.(selectedAudioId, currentTimeMs);
+		} else {
+			onClipSplit?.(currentTimeMs);
 		}
-		onClipSplit(currentTimeMs);
-	}, [videoDuration, totalMs, currentTimeMs, onClipSplit]);
+	}, [videoDuration, totalMs, currentTimeMs, selectedAudioId, onAudioSplit, onClipSplit]);
 
 	const { handleAddAudio } = useTimelineAudioActions({
 		timeline: { videoDuration, totalMs, currentTimeMs },

@@ -19,6 +19,7 @@ export function useExportSession() {
 	const [lastExportReport, setLastExportReport] = useState<string | null>(null);
 	const [hasPendingExportSave, setHasPendingExportSave] = useState(false);
 	const exporterRef = useRef<CancelableExporter | null>(null);
+	const exportRunActiveRef = useRef(false);
 	const exportRunIdRef = useRef(0);
 	const cancelledExportRunIdRef = useRef<number | null>(null);
 	const pendingExportSaveRef = useRef<PendingExportSave | null>(null);
@@ -52,6 +53,7 @@ export function useExportSession() {
 		hasPendingExportSave,
 		setHasPendingExportSave,
 		exporterRef,
+		exportRunActiveRef,
 		exportRunIdRef,
 		cancelledExportRunIdRef,
 		pendingExportSaveRef,

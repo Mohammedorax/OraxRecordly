@@ -10,6 +10,7 @@ import {
 	getClipSourceStartMs,
 	getTimelineDurationMs,
 } from "@/components/video-editor/types";
+import { translateForActiveLocale } from "@/contexts/I18nContext";
 import { buildResolvedAudioPlan } from "@/lib/exporter/audioRoutingEngine";
 import { estimateCompanionAudioStartDelaySeconds } from "@/lib/mediaTiming";
 import { AudioMediaProcessor } from "./audioMediaProcessor";
@@ -130,10 +131,36 @@ export class OfflineAudioProcessor extends AudioMediaProcessor {
 
 		// Decode audio region overlay files
 		const regionEntries: Array<{ buffer: AudioBuffer; region: AudioRegion }> = [];
+		const regionBuffers = new Map<string, AudioBuffer>();
 		for (const region of audioRegions) {
 			if (this.cancelled) throw new Error("Export cancelled");
-			const buffer = await this.decodeAudioFromUrl(region.audioPath);
-			if (buffer) regionEntries.push({ buffer, region });
+			if (region.volume <= 0 || region.endMs <= region.startMs) continue;
+			const buffer =
+				regionBuffers.get(region.audioPath) ??
+				(await this.decodeAudioFromUrl(region.audioPath));
+			if (this.cancelled) throw new Error("Export cancelled");
+			if (!buffer) {
+				const source = region.originalAudioPath || region.audioPath;
+				const name = source.split(/[\\/]/).pop() || source;
+				if (region.originalAudioPath) {
+					throw new Error(
+						translateForActiveLocale(
+							"editor.export.unreadableEnhancedAudio",
+							"Could not read the enhanced copy of {{name}}. Turn off speech enhancement to use the original, then export again.",
+							{ name },
+						),
+					);
+				}
+				throw new Error(
+					translateForActiveLocale(
+						"editor.export.unreadableAudio",
+						"Could not read {{name}}. Restore the file, replace the audio clip or mute it before exporting.",
+						{ name },
+					),
+				);
+			}
+			regionBuffers.set(region.audioPath, buffer);
+			regionEntries.push({ buffer, region });
 		}
 
 		this.onProgress?.(0.2);
@@ -434,9 +461,9 @@ export class OfflineAudioProcessor extends AudioMediaProcessor {
 		if (localEndSec <= 0 || localStartSec >= chunkDurationSec) return;
 
 		// Clip to chunk bounds
-		let bufferOffsetSec = 0;
+		let bufferOffsetSec = (region.sourceStartMs ?? 0) / 1000;
 		if (localStartSec < 0) {
-			bufferOffsetSec = -localStartSec;
+			bufferOffsetSec -= localStartSec;
 			localStartSec = 0;
 		}
 		if (localEndSec > chunkDurationSec) {

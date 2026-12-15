@@ -29,6 +29,7 @@ interface UseTimelineAudioActionsParams {
 		span: { start: number; end: number },
 		audioPath: string,
 		trackIndex?: number,
+		sourceDurationMs?: number,
 	) => void;
 	deps?: Partial<TimelineAudioActionsDeps>;
 }
@@ -41,6 +42,7 @@ async function defaultProbeAudioDurationMs(audioPath: string): Promise<number> {
 	const resolved = await resolveMediaElementSource(audioPath);
 	return new Promise<number>((resolve) => {
 		const audio = new Audio();
+		audio.preload = "metadata";
 		const cleanup = () => {
 			audio.removeAttribute("src");
 			audio.load();
@@ -100,8 +102,8 @@ export function useTimelineAudioActions({
 			}
 
 			const audioPath = result.path;
-			const audioDurationMs = await deps.probeAudioDurationMs(audioPath);
-			if (audioDurationMs <= 0) {
+			const audioDurationMs = await deps.probeAudioDurationMs(audioPath).catch(() => 0);
+			if (!Number.isFinite(audioDurationMs) || audioDurationMs <= 0) {
 				deps.reportError(
 					t("audio.readFailed", "Could not read audio file"),
 					t(
@@ -146,6 +148,7 @@ export function useTimelineAudioActions({
 				{ start: startPos, end: startPos + placement.durationMs },
 				audioPath,
 				placement.trackIndex,
+				audioDurationMs,
 			);
 		},
 		[videoDuration, totalMs, onAudioAdded, deps, currentTimeMs, audioRegions, t],

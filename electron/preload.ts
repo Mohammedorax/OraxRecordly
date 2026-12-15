@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { KeycastKeystroke, KeycastSettings } from "../src/lib/keycast/keycastModel";
+import type { RecordingRelinkLabels } from "./ipc/project/relinkRecording";
 import type { RecordingSessionData } from "./ipc/types";
 
 type NativeVideoExportWriteResult = { success: boolean; error?: string };
@@ -49,6 +50,7 @@ type NativeStaticLayoutChunkMetric = {
 	backend:
 		| "cuda-overlay"
 		| "cuda-scale-cpu-pad"
+		| "cpu-static-composite"
 		| "cuda-static-composite"
 		| "nvidia-cuda-compositor"
 		| "windows-d3d11-compositor";
@@ -839,6 +841,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	stopFfmpegRecording: () => {
 		return ipcRenderer.invoke("stop-ffmpeg-recording");
 	},
+	openBrowserCapture: (name: string) => ipcRenderer.invoke("browser-capture-open", name),
+	appendBrowserCapture: (id: string, data: ArrayBuffer) =>
+		ipcRenderer.invoke("browser-capture-append", id, data),
+	closeBrowserCapture: (id: string, discard: boolean) =>
+		ipcRenderer.invoke("browser-capture-close", id, discard),
 	storeRecordedVideo: (videoData: ArrayBuffer, fileName: string) => {
 		return ipcRenderer.invoke("store-recorded-video", videoData, fileName);
 	},
@@ -994,6 +1001,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	openVideoFilePicker: (options?: { includeProjects?: boolean }) => {
 		return ipcRenderer.invoke("open-video-file-picker", options);
 	},
+	enhanceSpeechAudio: (input: string) => ipcRenderer.invoke("enhance-speech-audio", input),
 	openAudioFilePicker: () => {
 		return ipcRenderer.invoke("open-audio-file-picker");
 	},
@@ -1141,6 +1149,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	},
 	openProjectsDirectory: () => {
 		return ipcRenderer.invoke("open-projects-directory");
+	},
+	relinkProjectRecording: (filePath: string, labels: RecordingRelinkLabels) => {
+		return ipcRenderer.invoke("relink-project-recording", filePath, labels);
 	},
 	installDownloadedUpdate: () => {
 		return ipcRenderer.invoke("install-downloaded-update");
@@ -1293,8 +1304,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
 		}>;
 	},
 	/** Free space on the volume a capture or export will write to. */
-	getAvailableDiskSpace: (targetPath?: string) => {
-		return ipcRenderer.invoke("get-available-disk-space", targetPath) as Promise<{
+	getAvailableDiskSpace: (targetPath?: string, targetKind?: "export-temp" | "output-file") => {
+		return ipcRenderer.invoke("get-available-disk-space", targetPath, targetKind) as Promise<{
 			success: boolean;
 			path?: string;
 			availableBytes?: number;
@@ -1393,6 +1404,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 		microphoneEnabled?: boolean;
 		microphoneDeviceId?: string;
 		systemAudioEnabled?: boolean;
+		microphoneVoiceProcessing?: boolean;
 	}) => ipcRenderer.invoke("set-recording-preferences", prefs),
 	getCountdownDelay: () => ipcRenderer.invoke("get-countdown-delay"),
 	setCountdownDelay: (delay: number) => ipcRenderer.invoke("set-countdown-delay", delay),

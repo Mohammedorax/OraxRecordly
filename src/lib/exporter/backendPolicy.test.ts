@@ -27,6 +27,19 @@ describe("backendPolicy", () => {
 		expect(getDefaultLightningRenderBackend()).toBe("webgl");
 	});
 
+	it("uses native compositing on Linux only for compatible auto exports", () => {
+		expect(shouldPreferNativeStaticLayoutBeforeBreeze("linux", "auto")).toBe(true);
+		for (const available of [true, false]) {
+			expect(
+				planLightningExportRoutes({
+					backendPreference: "auto",
+					platform: "linux",
+					nativeStaticLayoutAvailable: available,
+				}).selectedRoute,
+			).toBe(available ? "native-static-layout" : "webcodecs");
+		}
+	});
+
 	it("keeps Windows auto exports on the streaming route by default", () => {
 		expect(shouldPreferNativeStaticLayoutBeforeBreeze("win32", "auto")).toBe(false);
 		expect(shouldPreferNativeStaticLayoutBeforeBreeze("darwin", "auto")).toBe(false);

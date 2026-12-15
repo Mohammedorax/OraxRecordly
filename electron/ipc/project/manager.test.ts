@@ -9,6 +9,7 @@ describe("local media path policy", () => {
 	let userDataPath: string;
 	let tempPath: string;
 	let appPath: string;
+	const handle = vi.fn();
 
 	beforeEach(async () => {
 		tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "recordly-media-policy-"));
@@ -24,7 +25,9 @@ describe("local media path policy", () => {
 		);
 
 		vi.resetModules();
+		handle.mockClear();
 		vi.doMock("electron", () => ({
+			ipcMain: { handle },
 			app: {
 				isPackaged: false,
 				getAppPath: () => appPath,
@@ -46,6 +49,118 @@ describe("local media path policy", () => {
 		if (tempRoot) {
 			await fs.rm(tempRoot, { recursive: true, force: true });
 		}
+	});
+
+	it("keeps the only backup intact when saving a different project under its name", async () => {
+		const { registerProjectHandlers } = await import("../register/project");
+		const { getProjectsDir } = await import("./manager");
+		registerProjectHandlers();
+		const save = handle.mock.calls.find(
+			([channel]) => channel === "save-project-file-named",
+		)?.[1];
+		const target = path.join(await getProjectsDir(), "demo.recordly");
+		const backup = JSON.stringify({ version: 1, videoPath: "old.mp4", editor: {} });
+		await fs.writeFile(`${target}.bak`, backup);
+		const result = await save({}, { version: 1, videoPath: "new.mp4", editor: {} }, "demo");
+		expect(result).toMatchObject({ success: false, message: expect.stringMatching(/backup/i) });
+		await expect(fs.readFile(`${target}.bak`, "utf8")).resolves.toBe(backup);
+		await expect(fs.stat(target)).rejects.toMatchObject({ code: "ENOENT" });
+	});
+
+	it.each([
+		"autosave",
+		"rename",
+	] as const)("refuses to overwrite or delete a replaced project during %s", async (action) => {
+		const { registerProjectHandlers } = await import("../register/project");
+		const { getProjectsDir } = await import("./manager");
+		const state = await import("../state");
+		registerProjectHandlers();
+		const handlers = new Map(handle.mock.calls.map(([name, fn]) => [name, fn]));
+		const dir = await getProjectsDir();
+		const source = path.join(dir, "Original.recordly");
+		const edited = { version: 1, projectId: "first", videoPath: "same.mp4", editor: {} };
+		const replacement = JSON.stringify({ ...edited, projectId: "different" });
+		state.setCurrentProjectPath(source);
+		await fs.writeFile(source, replacement);
+		await fs.writeFile(`${source}.bak`, "previous generation");
+		const result =
+			action === "autosave"
+				? await handlers.get("save-project-file")({}, edited, "Original", source)
+				: await handlers.get("save-project-file-named")(
+						{},
+						edited,
+						"Renamed",
+						null,
+						"rename",
+					);
+		expect(result.success).toBe(false);
+		expect(state.currentProjectPath).toBe(source);
+		expect(await fs.readFile(source, "utf8")).toBe(replacement);
+		expect(await fs.readFile(`${source}.bak`, "utf8")).toBe("previous generation");
+		await expect(fs.stat(path.join(dir, "Renamed.recordly"))).rejects.toMatchObject({
+			code: "ENOENT",
+		});
+	});
+
+	it("retains the recoverable backup if the open project becomes invalid before autosave", async () => {
+		const { registerProjectHandlers } = await import("../register/project");
+		const { getProjectsDir } = await import("./manager");
+		const state = await import("../state");
+		registerProjectHandlers();
+		const save = handle.mock.calls.find(([channel]) => channel === "save-project-file")?.[1];
+		const source = path.join(await getProjectsDir(), "demo.recordly");
+		const edited = { version: 1, projectId: "first", videoPath: "same.mp4", editor: {} };
+		state.setCurrentProjectPath(source);
+		await fs.writeFile(source, '{"projectId":"first"}');
+		await fs.writeFile(`${source}.bak`, JSON.stringify(edited));
+		expect((await save({}, edited, "demo", source)).success).toBe(false);
+		expect(await fs.readFile(`${source}.bak`, "utf8")).toBe(JSON.stringify(edited));
+		expect(await fs.readFile(source, "utf8")).toBe('{"projectId":"first"}');
+	});
+
+	it("upgrades a legacy project's identity and preserves subsequent saves", async () => {
+		const { registerProjectHandlers } = await import("../register/project");
+		const { getProjectsDir } = await import("./manager");
+		const state = await import("../state");
+		registerProjectHandlers();
+		const save = handle.mock.calls.find(([channel]) => channel === "save-project-file")?.[1];
+		const source = path.join(await getProjectsDir(), "legacy.recordly");
+		const legacy = { version: 1, videoPath: "same.mp4", editor: {} };
+		state.setCurrentProjectPath(source);
+		await fs.writeFile(source, JSON.stringify(legacy));
+		const first = await save({}, legacy, "legacy", source);
+		expect(first.success).toBe(true);
+		const next = { ...legacy, projectId: first.projectId, editor: { padding: 10 } };
+		expect((await save({}, next, "legacy", source)).success).toBe(true);
+		expect(JSON.parse(await fs.readFile(source, "utf8"))).toEqual(next);
+		expect(JSON.parse(await fs.readFile(`${source}.bak`, "utf8"))).toEqual({
+			...legacy,
+			projectId: first.projectId,
+		});
+	});
+
+	it("retains the recovery generation under the new name when renaming from the editor", async () => {
+		const { registerProjectHandlers } = await import("../register/project");
+		const { getProjectsDir } = await import("./manager");
+		const state = await import("../state");
+		registerProjectHandlers();
+		const save = handle.mock.calls.find(
+			([channel]) => channel === "save-project-file-named",
+		)?.[1];
+		const dir = await getProjectsDir();
+		const source = path.join(dir, "Old.recordly");
+		const target = path.join(dir, "New.recordly");
+		const current = { version: 1, projectId: "id", videoPath: "same.mp4", editor: {} };
+		const previous = JSON.stringify({ ...current, editor: { padding: 25 } });
+		state.setCurrentProjectPath(source);
+		await fs.writeFile(source, JSON.stringify(current));
+		await fs.writeFile(`${source}.bak`, previous);
+		const result = await save({}, current, "New", null, "rename");
+		expect(result.success).toBe(true);
+		expect(JSON.parse(await fs.readFile(target, "utf8"))).toEqual(current);
+		expect(await fs.readFile(`${target}.bak`, "utf8")).toBe(previous);
+		await expect(fs.stat(source)).rejects.toMatchObject({ code: "ENOENT" });
+		await expect(fs.stat(`${source}.bak`)).rejects.toMatchObject({ code: "ENOENT" });
 	});
 
 	it("reads library previews without switching the active project and rejects unknown projects", async () => {
@@ -185,6 +300,112 @@ describe("local media path policy", () => {
 		await expect(fs.readFile(thumbnailPath, "utf8")).resolves.toBe("png-thumbnail");
 	});
 
+	it("lists and opens a project even when recent history cannot be written", async () => {
+		const manager = await import("./manager");
+		const { RECENT_PROJECTS_FILE } = await import("../constants");
+		const state = await import("../state");
+		const projectsDir = await manager.getProjectsDir();
+		const projectPath = path.join(projectsDir, "saved.recordly");
+		const videoPath = path.join(tempRoot, "saved.mp4");
+		await fs.mkdir(RECENT_PROJECTS_FILE, { recursive: true });
+		await fs.writeFile(videoPath, "video");
+		await fs.writeFile(projectPath, JSON.stringify({ version: 1, videoPath, editor: {} }));
+
+		const library = await manager.listProjectLibraryEntries();
+		expect(library.entries.map((entry) => entry.path)).toEqual([projectPath]);
+		await manager.loadProjectFromPath(projectPath);
+		expect(state.currentProjectPath).toBe(projectPath);
+		expect(state.currentVideoPath).toBe(videoPath);
+	});
+
+	it("recovers a corrupt primary as a new project only after confirmation", async () => {
+		const manager = await import("./manager");
+		const state = await import("../state");
+		const projectsDir = await manager.getProjectsDir();
+		const projectPath = path.join(projectsDir, "damaged.recordly");
+		const backupPath = `${projectPath}.bak`;
+		const videoPath = path.join(tempRoot, "saved.mp4");
+		const backup = { version: 1, projectId: "original", videoPath, editor: {} };
+		const backupContents = `\uFEFF${JSON.stringify(backup)}`;
+		await fs.writeFile(videoPath, "video");
+		await fs.writeFile(projectPath, "{broken");
+		await fs.writeFile(backupPath, backupContents);
+		await fs.writeFile(path.join(projectsDir, "Recovered Project.recordly"), "existing");
+		state.setCurrentProjectPath("active.recordly");
+
+		const decline = vi.fn(async () => false);
+		await expect(manager.openProjectWithBackupRecovery(projectPath, decline)).resolves.toEqual({
+			success: false,
+			canceled: true,
+		});
+		expect(decline).toHaveBeenCalledWith("damaged.recordly", false, expect.any(Date));
+		expect(state.currentProjectPath).toBe("active.recordly");
+		await expect(fs.readdir(projectsDir)).resolves.toHaveLength(3);
+
+		const recoveredPath = path.join(projectsDir, "Recovered Project 1.recordly");
+		await expect(
+			manager.openProjectWithBackupRecovery(projectPath, async () => true),
+		).resolves.toMatchObject({ success: true, path: recoveredPath });
+		const recovered = JSON.parse(await fs.readFile(recoveredPath, "utf8"));
+		expect(recovered).toEqual({ ...backup, projectId: expect.any(String) });
+		expect(recovered.projectId).not.toBe(backup.projectId);
+		expect(state.currentProjectPath).toBe(recoveredPath);
+		await expect(fs.readFile(projectPath, "utf8")).resolves.toBe("{broken");
+		await expect(fs.readFile(backupPath, "utf8")).resolves.toBe(backupContents);
+	});
+
+	it("opens the healthy primary without presenting recovery and handles explicitly selected orphan backups", async () => {
+		const manager = await import("./manager");
+		const projectsDir = await manager.getProjectsDir();
+		const projectPath = path.join(projectsDir, "Recovered Project.recordly");
+		const backupPath = `${projectPath}.bak`;
+		const videoPath = path.join(tempRoot, "saved.mp4");
+		const contents = JSON.stringify({ version: 1, videoPath, editor: {} });
+		await fs.writeFile(videoPath, "video");
+		await fs.writeFile(projectPath, contents);
+		await fs.writeFile(backupPath, contents);
+		const confirm = vi.fn(async () => true);
+
+		await expect(
+			manager.openProjectWithBackupRecovery(projectPath, confirm),
+		).resolves.toMatchObject({
+			success: true,
+			path: projectPath,
+		});
+		expect(confirm).not.toHaveBeenCalled();
+		await fs.unlink(projectPath);
+
+		await expect(
+			manager.openProjectWithBackupRecovery(backupPath, confirm, true),
+		).resolves.toMatchObject({
+			success: true,
+			path: path.join(projectsDir, "Recovered Project 1.recordly"),
+		});
+		expect(confirm).toHaveBeenCalledWith("Recovered Project.recordly", true, expect.any(Date));
+		await expect(fs.stat(projectPath)).rejects.toMatchObject({ code: "ENOENT" });
+		await expect(fs.readFile(backupPath, "utf8")).resolves.toBe(contents);
+	});
+
+	it("recovers a valid backup for relinking when its recording is missing", async () => {
+		const manager = await import("./manager");
+		const projectPath = path.join(tempRoot, "damaged.recordly");
+		const videoPath = path.join(tempRoot, "missing.mp4");
+		await fs.writeFile(projectPath, "{broken");
+		await fs.writeFile(
+			`${projectPath}.bak`,
+			JSON.stringify({ version: 1, videoPath, editor: {} }),
+		);
+		const confirm = vi.fn(async () => true);
+		await expect(
+			manager.openProjectWithBackupRecovery(projectPath, confirm),
+		).resolves.toMatchObject({
+			success: false,
+			code: "media-missing",
+			path: expect.stringContaining("Recovered Project"),
+		});
+		expect(confirm).toHaveBeenCalledOnce();
+	});
+
 	it("loads project files that start with a UTF-8 byte order mark", async () => {
 		const videoPath = path.join(tempPath, "recording.mp4");
 		const projectPath = path.join(tempPath, "recording.recordly");
@@ -207,7 +428,7 @@ describe("local media path policy", () => {
 		expect(result.project).toMatchObject({ videoPath });
 	});
 
-	it("reports a missing recording and drops the unusable project from the recent list", async () => {
+	it("keeps a project in recent files when its recording is missing", async () => {
 		const { loadProjectFromPath, loadRecentProjectPaths, rememberRecentProject } = await import(
 			"./manager"
 		);
@@ -224,10 +445,54 @@ describe("local media path policy", () => {
 		const result = await loadProjectFromPath(projectPath);
 
 		expect(result.success).toBe(false);
-		// The renderer translates this code instead of echoing a file path at the user.
 		expect(result.code).toBe("media-missing");
+		expect(result.path).toBe(projectPath);
 		expect(result.message).toContain(missingVideoPath);
-		expect(await loadRecentProjectPaths()).not.toContain(projectPath);
+		expect(await loadRecentProjectPaths()).toContain(projectPath);
+	});
+
+	it("relinks the original recording while keeping project edits and a backup", async () => {
+		const { getProjectsDir, loadProjectFromPath, relinkProjectRecording } = await import(
+			"./manager"
+		);
+		const { getProjectBackupPath } = await import("./atomicSave");
+		const videoPath = path.join(tempRoot, "missing.mp4");
+		const replacement = path.join(tempRoot, "new location.mp4");
+		const invalidReplacement = path.join(tempRoot, "invalid.mp4");
+		const projectPath = path.join(await getProjectsDir(), "relink.recordly");
+		const document = {
+			version: 1,
+			projectId: "relink-id",
+			videoPath,
+			editor: { zoomRegions: [] },
+		};
+		await fs.writeFile(projectPath, JSON.stringify(document));
+		await fs.copyFile(path.resolve("tests/ui/fixtures/preview.mp4"), replacement);
+		await fs.writeFile(invalidReplacement, "not a video");
+
+		await expect(relinkProjectRecording(projectPath, videoPath, tempRoot)).rejects.toThrow();
+		await expect(
+			relinkProjectRecording(projectPath, videoPath, invalidReplacement),
+		).rejects.toThrow();
+		await expect(
+			relinkProjectRecording(projectPath, path.join(tempRoot, "other.mp4"), replacement),
+		).rejects.toThrow("recording path changed");
+		expect(JSON.parse(await fs.readFile(projectPath, "utf8"))).toEqual(document);
+
+		const updated = { ...document, videoPath: await fs.realpath(replacement) };
+		await expect(
+			relinkProjectRecording(projectPath, videoPath, replacement),
+		).resolves.toMatchObject({
+			success: true,
+			project: updated,
+		});
+		expect(JSON.parse(await fs.readFile(getProjectBackupPath(projectPath), "utf8"))).toEqual(
+			document,
+		);
+		await expect(loadProjectFromPath(projectPath)).resolves.toMatchObject({
+			success: true,
+			project: updated,
+		});
 	});
 
 	it("rejects invalid project payloads before approving media paths", async () => {
@@ -293,6 +558,19 @@ describe("local media path policy", () => {
 			if (outsideRoot) {
 				await fs.rm(outsideRoot, { recursive: true, force: true });
 			}
+		});
+
+		it("resolves the OS temp root alias without trusting links out of it", async () => {
+			const realTemp = tempPath;
+			tempPath = path.join(tempRoot, "temp-alias");
+			await fs.symlink(realTemp, tempPath, "junction");
+			await fs.writeFile(path.join(realTemp, "clip.mp4"), "video");
+			await fs.writeFile(path.join(outsideRoot, "clip.mp4"), "outside");
+			await fs.symlink(outsideRoot, path.join(realTemp, "escape"), "junction");
+			const { isAllowedLocalReadPath } = await import("./manager");
+			expect(isAllowedLocalReadPath(path.join(realTemp, "clip.mp4"))).toBe(true);
+			expect(isAllowedLocalReadPath(path.join(tempPath, "clip.mp4"))).toBe(true);
+			expect(isAllowedLocalReadPath(path.join(tempPath, "escape", "clip.mp4"))).toBe(false);
 		});
 
 		it("accepts a readable file inside an allowed root and rejects one outside", async () => {

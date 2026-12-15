@@ -76,7 +76,7 @@ export function useTimelineNormalization({
 				startMs: region.startMs,
 				endMs: region.endMs,
 				totalMs,
-				minDurationMs: safeMinDurationMs,
+				minDurationMs: Math.min(safeMinDurationMs, region.endMs - region.startMs),
 			});
 
 			if (normalized.start !== region.startMs || normalized.end !== region.endMs) {

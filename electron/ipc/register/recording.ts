@@ -50,6 +50,11 @@ import {
 	shouldKeepRecordingAudioSidecars,
 } from "../recording/audioFilters";
 import {
+	beginBrowserCapture,
+	recoverBrowserCaptures,
+	storeCompleteRecording,
+} from "../recording/browserCapture";
+import {
 	getCompanionAudioFallbackInfo,
 	getFileSizeIfPresent,
 	type MicrophoneChunkTimingEvent,
@@ -74,7 +79,6 @@ import {
 	waitForNativeCaptureStart,
 	waitForNativeCaptureStop,
 } from "../recording/mac";
-import { resolveRecordedVideoStoragePath } from "../recording/storagePath";
 import {
 	attachWindowsCaptureLifecycle,
 	isNativeWindowsCaptureAvailable,
@@ -1161,9 +1165,11 @@ export function registerRecordingHandlers(
 				attachNativeCaptureLifecycle(captProc);
 
 				captProc.stdout.on("data", (chunk: Buffer) => {
+					if (nativeCaptureProcess !== captProc) return;
 					setNativeCaptureOutputBuffer(nativeCaptureOutputBuffer + chunk.toString());
 				});
 				captProc.stderr.on("data", (chunk: Buffer) => {
+					if (nativeCaptureProcess !== captProc) return;
 					setNativeCaptureOutputBuffer(nativeCaptureOutputBuffer + chunk.toString());
 				});
 
@@ -1978,11 +1984,71 @@ export function registerRecordingHandlers(
 		},
 	);
 
+	void getRecordingOutputDir()
+		.then((dir) => recoverBrowserCaptures(dir, getFfmpegBinaryPath(), validateRecordedVideo))
+		.then((paths) => {
+			if (paths.length) console.info("Recovered interrupted recordings:", paths.length);
+		})
+		.catch((error) => console.warn("Could not check interrupted recordings", error));
+
+	type Capture = Awaited<ReturnType<typeof beginBrowserCapture>>;
+	const active = new WeakMap<Electron.WebContents, { capture: Capture; detach: () => void }>();
+	ipcMain.handle("browser-capture-open", async ({ sender }, fileName: string) => {
+		const capture = await beginBrowserCapture(await getRecordingOutputDir(), fileName);
+		if (active.has(sender) || sender.isDestroyed() || sender.isCrashed()) {
+			await capture.close(true);
+			throw new Error("Recording window unavailable or already recording");
+		}
+		const detach = () => {
+			sender.off("destroyed", abandoned);
+			sender.off("render-process-gone", abandoned);
+			sender.off("did-start-navigation", navigation);
+		};
+		const abandoned = () => {
+			detach();
+			if (active.get(sender)?.capture !== capture) return;
+			active.delete(sender);
+			void capture
+				.close(false)
+				.then(() => capture.save(getFfmpegBinaryPath(), validateRecordedVideo))
+				.catch((error) => console.warn("Kept interrupted recording", error));
+		};
+		const navigation = (_event: unknown, _url: string, inPlace: boolean, main: boolean) => {
+			if (main && !inPlace) abandoned();
+		};
+		sender.once("destroyed", abandoned);
+		sender.once("render-process-gone", abandoned);
+		sender.on("did-start-navigation", navigation);
+		active.set(sender, { capture, detach });
+		return capture.id;
+	});
+	ipcMain.handle("browser-capture-append", ({ sender }, id: string, data: ArrayBuffer) => {
+		const capture = active.get(sender)?.capture;
+		if (
+			!capture ||
+			capture.id !== id ||
+			!(data instanceof ArrayBuffer) ||
+			data.byteLength > 4 * 1024 * 1024
+		)
+			throw new Error("Invalid capture");
+		return capture.append(data);
+	});
+	ipcMain.handle("browser-capture-close", async ({ sender }, id: string, discard: boolean) => {
+		const entry = active.get(sender);
+		if (!entry || entry.capture.id !== id || typeof discard !== "boolean")
+			throw new Error("Invalid capture");
+		active.delete(sender);
+		entry.detach();
+		await entry.capture.close(discard);
+		if (discard) return { success: true };
+		const output = await entry.capture.save(getFfmpegBinaryPath(), validateRecordedVideo);
+		return finalizeStoredVideo(output);
+	});
+
 	ipcMain.handle("store-recorded-video", async (_, videoData: ArrayBuffer, fileName: unknown) => {
 		try {
 			const recordingsDir = await getRecordingOutputDir();
-			const videoPath = resolveRecordedVideoStoragePath(recordingsDir, fileName);
-			await fs.writeFile(videoPath, Buffer.from(videoData));
+			const videoPath = await storeCompleteRecording(recordingsDir, fileName, videoData);
 			return await finalizeStoredVideo(videoPath);
 		} catch (error) {
 			console.error("Failed to store video:", error);

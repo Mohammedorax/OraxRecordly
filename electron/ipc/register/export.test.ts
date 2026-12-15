@@ -1,7 +1,22 @@
+import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
+import { ipcMain } from "electron";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { getActiveExportActivityCount } from "../../exportPowerGuard";
+import {
+	exportNativeStaticLayoutVideo,
+	nativeStaticLayoutExportSessions,
+	nativeVideoExportSessions,
+} from "../export/native-video";
+
+vi.mock("node:child_process", async (original) => ({
+	...(await original<typeof import("node:child_process")>()),
+	spawn: vi.fn(),
+}));
 
 vi.mock("electron", () => ({
 	app: {
@@ -17,6 +32,7 @@ vi.mock("electron", () => ({
 	},
 	ipcMain: {
 		handle: vi.fn(),
+		on: vi.fn(),
 	},
 	powerSaveBlocker: {
 		isStarted: () => true,
@@ -27,9 +43,10 @@ vi.mock("electron", () => ({
 
 vi.mock("../ffmpeg/binary", () => ({
 	getFfmpegBinaryPath: () => "ffmpeg",
+	getFfprobeBinaryPath: () => "ffprobe",
 }));
 
-import { moveExportedTempFile } from "./export";
+import { moveExportedTempFile, registerExportHandlers } from "./export";
 
 const tempDirs: string[] = [];
 
@@ -44,6 +61,81 @@ afterEach(async () => {
 	await Promise.allSettled(
 		tempDirs.splice(0).map((dir) => fs.rm(dir, { force: true, recursive: true })),
 	);
+});
+
+it("releases the power guard when a static export cannot create its scratch directory", async () => {
+	vi.spyOn(fs, "mkdir").mockRejectedValueOnce(new Error("Drive full"));
+	await expect(
+		exportNativeStaticLayoutVideo("ffmpeg", {
+			inputPath: "source.mp4",
+			width: 320,
+			height: 180,
+			contentWidth: 320,
+			contentHeight: 180,
+			offsetX: 0,
+			offsetY: 0,
+			frameRate: 30,
+			durationSec: 2,
+			bitrate: 1000000,
+			encodingMode: "balanced",
+			backgroundColor: "#ffffff",
+		}),
+	).rejects.toThrow("Drive full");
+	expect(nativeStaticLayoutExportSessions.size).toBe(0);
+	expect(getActiveExportActivityCount()).toBe(0);
+});
+
+it("releases only the abandoned renderer's native exports on crash and close", async () => {
+	registerExportHandlers();
+	const handlers = new Map(vi.mocked(ipcMain.handle).mock.calls);
+	const start = handlers.get("native-video-export-start")!;
+	const cancel = handlers.get("native-video-export-cancel")!;
+	const begin = async (id: number) => {
+		const sender = Object.assign(new EventEmitter(), {
+			id,
+			isDestroyed: () => false,
+			isCrashed: () => false,
+		});
+		const child = Object.assign(new EventEmitter(), {
+			stdin: new PassThrough(),
+			stderr: new PassThrough(),
+			kill: vi.fn(() => child.emit("close", null, "SIGKILL")),
+		});
+		vi.mocked(spawn).mockReturnValueOnce(child as unknown as ReturnType<typeof spawn>);
+		const event = { sender } as unknown as Electron.IpcMainInvokeEvent;
+		const result = await start(event, {
+			width: 320,
+			height: 180,
+			frameRate: 30,
+			inputMode: "h264-stream",
+		});
+		expect(result.success).toBe(true);
+		return { sender, child, event, id: result.sessionId };
+	};
+	const first = await begin(1);
+	const second = await begin(2);
+	const layout = { sender: second.event.sender, terminating: false, currentProcess: null };
+	nativeStaticLayoutExportSessions.set("layout", layout);
+	try {
+		expect(getActiveExportActivityCount()).toBe(2);
+		first.sender.emit("render-process-gone");
+		expect(first.child.kill).toHaveBeenCalledOnce();
+		expect(first.child.stdin.destroyed).toBe(true);
+		expect(getActiveExportActivityCount()).toBe(1);
+		await cancel(first.event, second.id);
+		expect(second.child.kill).not.toHaveBeenCalled();
+		await handlers.get("native-static-layout-export-cancel")!(first.event, "layout");
+		expect(layout.terminating).toBe(false);
+		second.sender.emit("destroyed");
+		expect(second.child.kill).toHaveBeenCalledOnce();
+		expect(layout.terminating).toBe(true);
+		expect(nativeVideoExportSessions.size).toBe(0);
+		expect(getActiveExportActivityCount()).toBe(0);
+	} finally {
+		nativeStaticLayoutExportSessions.delete("layout");
+		await cancel(first.event, first.id);
+		await cancel(second.event, second.id);
+	}
 });
 
 describe("moveExportedTempFile", () => {

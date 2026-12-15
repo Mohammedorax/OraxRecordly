@@ -12,6 +12,8 @@ if (process.platform !== "darwin") {
 	process.exit(0);
 }
 
+await import("./mac-ffprobe/prepare.mjs");
+
 function getTargetConfigs() {
 	return [
 		{

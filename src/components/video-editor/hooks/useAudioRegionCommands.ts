@@ -1,5 +1,6 @@
 import type { Span } from "dnd-timeline";
 import { type Dispatch, type MutableRefObject, type SetStateAction, useCallback } from "react";
+import { changeAudioRegionSpan, splitAudioRegion } from "../audio/audioRegionEditing";
 import type { AudioRegion, EditorEffectSection } from "../types";
 
 interface UseAudioRegionCommandsParams {
@@ -47,13 +48,15 @@ export function useAudioRegionCommands({
 	);
 
 	const handleAudioAdded = useCallback(
-		(span: Span, audioPath: string, trackIndex?: number) => {
+		(span: Span, audioPath: string, trackIndex?: number, sourceDurationMs?: number) => {
 			const id = `audio-${nextAudioIdRef.current++}`;
 			const newRegion: AudioRegion = {
 				id,
 				startMs: Math.round(span.start),
 				endMs: Math.round(span.end),
 				audioPath,
+				sourceStartMs: 0,
+				sourceDurationMs,
 				volume: 1,
 				normalize: false,
 				trackIndex,
@@ -88,9 +91,7 @@ export function useAudioRegionCommands({
 				current.map((region) =>
 					region.id === id
 						? {
-								...region,
-								startMs: Math.round(span.start),
-								endMs: Math.round(span.end),
+								...changeAudioRegionSpan(region, span.start, span.end),
 								...(normalizedTrackIndex === undefined
 									? {}
 									: { trackIndex: normalizedTrackIndex }),
@@ -100,6 +101,18 @@ export function useAudioRegionCommands({
 			);
 		},
 		[setAudioRegions],
+	);
+
+	const handleAudioSplit = useCallback(
+		(id: string, at: number) => {
+			const rightId = `audio-${nextAudioIdRef.current++}`;
+			setAudioRegions((current) =>
+				current.flatMap((region) =>
+					region.id === id ? splitAudioRegion(region, at, rightId) : [region],
+				),
+			);
+		},
+		[nextAudioIdRef, setAudioRegions],
 	);
 
 	const handleAudioVolumeChange = useCallback(
@@ -138,6 +151,7 @@ export function useAudioRegionCommands({
 	return {
 		handleSelectAudio,
 		handleAudioAdded,
+		handleAudioSplit,
 		handleAudioSpanChange,
 		handleAudioVolumeChange,
 		handleAudioDelete,

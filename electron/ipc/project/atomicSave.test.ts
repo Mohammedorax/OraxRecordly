@@ -31,17 +31,21 @@ describe("writeProjectFileAtomically", () => {
 			code: "ENOENT",
 		});
 		await expectNoTemporaryArtifacts();
-		await expectNoTemporaryArtifacts();
 	});
 
-	it("removes a stale backup when the target has no previous generation", async () => {
-		await fs.writeFile(getProjectBackupPath(projectPath), "stale-project");
+	it("preserves the only backup when a new save would reuse its name", async () => {
+		const backup = getProjectBackupPath(projectPath);
+		await fs.writeFile(backup, '{"version":1,"name":"recover me"}');
 
-		await writeProjectFileAtomically(projectPath, '{"version":1}');
+		await expect(writeProjectFileAtomically(projectPath, '{"version":1}')).rejects.toThrow(
+			/backup/i,
+		);
 
-		await expect(fs.access(getProjectBackupPath(projectPath))).rejects.toMatchObject({
-			code: "ENOENT",
-		});
+		await expect(fs.access(projectPath)).rejects.toMatchObject({ code: "ENOENT" });
+		await expect(fs.readFile(backup, "utf8")).resolves.toBe(
+			'{"version":1,"name":"recover me"}',
+		);
+		await expectNoTemporaryArtifacts();
 	});
 
 	it("preserves the previous complete generation before replacement", async () => {
@@ -90,6 +94,30 @@ describe("writeProjectFileAtomically", () => {
 		await expect(fs.readFile(getProjectBackupPath(projectPath), "utf-8")).resolves.toBe(
 			'{"revision":2}',
 		);
+		await expectNoTemporaryArtifacts();
+	});
+
+	it("checks an overlapping writer against the newly committed project before replacing it", async () => {
+		const requireUnusedName = async () => {
+			if ((await fs.readdir(tempDir)).includes(path.basename(projectPath))) {
+				throw new Error("Project name already in use");
+			}
+		};
+		const first = writeProjectFileAtomically(
+			projectPath,
+			'{"projectId":"first"}',
+			requireUnusedName,
+		);
+		const second = writeProjectFileAtomically(
+			projectPath,
+			'{"projectId":"second"}',
+			requireUnusedName,
+		);
+		await expect(Promise.allSettled([first, second])).resolves.toMatchObject([
+			{ status: "fulfilled" },
+			{ status: "rejected", reason: { message: "Project name already in use" } },
+		]);
+		await expect(fs.readFile(projectPath, "utf-8")).resolves.toBe('{"projectId":"first"}');
 		await expectNoTemporaryArtifacts();
 	});
 

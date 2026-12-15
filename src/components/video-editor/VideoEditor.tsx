@@ -223,6 +223,7 @@ export default function VideoEditor() {
 		t,
 		project,
 		appearance,
+		effectiveShowCursor,
 		timeline,
 		exportSettings,
 		initialPreferences: initialEditorPreferences,
@@ -360,6 +361,7 @@ export default function VideoEditor() {
 		})(),
 	);
 	const settingsPanelProps = useEditorSettingsPanelProps({
+		projectKey: project.currentProjectPath ?? videoSourcePath,
 		activeEffectSection,
 		appearance,
 		timeline,

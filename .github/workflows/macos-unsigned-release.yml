@@ -79,13 +79,25 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
-      - name: Install bundled FFmpeg binary
-        run: node scripts/install-ffmpeg-static.mjs
+      - name: Install FFmpeg for both Mac architectures
+        shell: bash
+        run: |
+          set -euo pipefail
+          for arch in arm64 x64; do
+            FFMPEG_BIN="$RUNNER_TEMP/ffmpeg-$arch" npm_config_arch="$arch" node scripts/install-ffmpeg-static.mjs
+            cp "$RUNNER_TEMP/ffmpeg-$arch.LICENSE" "node_modules/ffmpeg-static/ffmpeg-$arch.LICENSE"
+            cp "$RUNNER_TEMP/ffmpeg-$arch.README" "node_modules/ffmpeg-static/ffmpeg-$arch.README"
+          done
+          lipo -create "$RUNNER_TEMP/ffmpeg-arm64" "$RUNNER_TEMP/ffmpeg-x64" -output node_modules/ffmpeg-static/ffmpeg
+          chmod +x node_modules/ffmpeg-static/ffmpeg
+          lipo node_modules/ffmpeg-static/ffmpeg -verify_arch arm64 x86_64
 
       - name: Install app dependencies
         run: npx electron-builder install-app-deps
 
       - name: Build the application inputs
+        env:
+          WHISPER_RUNTIME_ARCHS: all
         run: |
           npm run build:platform-native-helpers
           npx tsc
@@ -109,16 +121,23 @@ jobs:
               echo "Missing application bundle: $app"
               exit 1
             fi
+            unpacked="$app/Contents/Resources/app.asar.unpacked"
+            arch=x64
+            cpu=x86_64
+            if [[ "$app" == *mac-arm64/* ]]; then arch=arm64; cpu=arm64; fi
+            lipo "$unpacked/node_modules/ffmpeg-static/ffmpeg" -verify_arch "$cpu"
+            lipo "$app/Contents/Resources/ffprobe/ffprobe" -verify_arch "$cpu"
+            lipo "$unpacked/electron/native/bin/darwin-$arch/whisper-cli" -verify_arch "$cpu"
             codesign --force --deep --sign - "$app"
-            codesign --verify --verbose=2 "$app" || true
+            codesign --verify --verbose=2 "$app"
             echo "ad-hoc signed: $app"
           done
 
       - name: Build the disk images and archives
         run: |
           set -euo pipefail
-          npx electron-builder --mac dmg zip --arm64 --prepackaged release/mac-arm64 --publish never
-          npx electron-builder --mac dmg zip --x64 --prepackaged release/mac --publish never
+          npx electron-builder --mac dmg zip --arm64 --prepackaged "release/mac-arm64/OraxRecordly.app" --publish never
+          npx electron-builder --mac dmg zip --x64 --prepackaged "release/mac/OraxRecordly.app" --publish never
           ls -la release/*.dmg release/*.zip
 
       - name: Name the artifacts after what they are

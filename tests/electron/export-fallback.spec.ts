@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import { expect, test } from "@playwright/test";
-import { probeMedia } from "./helpers";
+import { probeMedia, verifyPlayback } from "./helpers";
 import { runSmokeExport } from "./smokeExport";
 
 /**
@@ -22,6 +22,7 @@ import { runSmokeExport } from "./smokeExport";
  * produced nothing cannot pass.
  */
 async function expectPlayableExport(outputPath: string) {
+	await verifyPlayback(outputPath);
 	const stats = await fs.stat(outputPath);
 	expect(stats.size).toBeGreaterThan(10_000);
 
@@ -43,6 +44,9 @@ test.describe("export renderer fallbacks", () => {
 			expect(run.report.success, JSON.stringify(run.report)).toBe(true);
 			expect(run.report.metrics?.frameCount ?? 0).toBeGreaterThan(0);
 			await expectPlayableExport(run.outputPath);
+			await test
+				.info()
+				.attach("verified-export", { path: run.outputPath, contentType: "video/mp4" });
 		} finally {
 			await run.cleanup();
 		}
@@ -75,6 +79,9 @@ test.describe("export renderer fallbacks", () => {
 			expect(run.report.success, JSON.stringify(run.report)).toBe(true);
 			expect(run.report.pipelineModel).toBe("legacy");
 			await expectPlayableExport(run.outputPath);
+			await test
+				.info()
+				.attach("verified-mp4", { path: run.outputPath, contentType: "video/mp4" });
 		} finally {
 			await run.cleanup();
 		}

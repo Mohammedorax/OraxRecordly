@@ -5,6 +5,7 @@ export interface RecordingPreferencesPatch {
 	microphoneEnabled?: boolean;
 	microphoneDeviceId?: string;
 	systemAudioEnabled?: boolean;
+	microphoneVoiceProcessing?: boolean;
 }
 
 export function createRecordingPreferencesStore(filePath: string) {

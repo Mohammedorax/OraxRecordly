@@ -49,6 +49,11 @@ function fallbackToBundledHelperOrExit(reason) {
 			binaryName: "recordly-nvidia-cuda-compositor.exe",
 		});
 		if (!verification.ok) {
+			// A source-only mismatch can occur without a local CUDA toolchain.
+			// Never stage an unknown or modified executable as a fallback.
+			if (verification.reasons.some((reason) => reason !== "source fingerprint mismatch")) {
+				throw new Error(`Cannot verify CUDA helper: ${verification.reasons.join(", ")}`);
+			}
 			console.warn(
 				formatNativeHelperManifestWarning("build-nvidia-cuda-compositor", verification),
 			);

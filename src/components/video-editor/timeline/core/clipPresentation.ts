@@ -25,6 +25,16 @@ export function getEmbeddedCaptionSpan(
 
 export type ClipPresentation = { span: Span; displaySpan: Span };
 
+/** Preserve the first match even if a drag preview temporarily shares a start time. */
+export function indexClipsByStart(clips: ClipPresentation[]): Map<number, ClipPresentation> {
+	const byStart = new Map<number, ClipPresentation>();
+	for (const clip of clips) {
+		const { start } = clip.span;
+		if (!byStart.has(start)) byStart.set(start, clip);
+	}
+	return byStart;
+}
+
 function mapSpanTime(time: number, from: Span, to: Span): number {
 	if (from.end <= from.start) return to.start;
 	return to.start + ((time - from.start) / (from.end - from.start)) * (to.end - to.start);
@@ -52,8 +62,9 @@ export function getPlayheadDisplayTime(
 
 /** Scrubbing a shared gutter selects the cut, which has no media duration. */
 export function getTimeAtClipSeam(time: number, clips: ClipPresentation[]): number {
+	const byStart = indexClipsByStart(clips);
 	for (const left of clips) {
-		const right = clips.find(({ span }) => span.start === left.span.end);
+		const right = byStart.get(left.span.end);
 		if (right && time >= left.displaySpan.end && time <= right.displaySpan.start) {
 			return right.span.start;
 		}

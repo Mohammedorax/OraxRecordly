@@ -288,7 +288,9 @@ jobs:
       - name: Smoke test packaged macOS arm64 paths
         env:
           PACKAGED_SMOKE_ARCH_TAGS: darwin-arm64
-        run: npm run smoke:packaged-binaries
+        run: |
+          lipo "release/mac-arm64/OraxRecordly.app/Contents/Resources/ffprobe/ffprobe" -verify_arch arm64
+          npm run smoke:packaged-binaries
 
       - name: Generate macOS arm64 artifact checksums
         run: npm run checksums:release -- SHA256SUMS-macos-arm64.txt

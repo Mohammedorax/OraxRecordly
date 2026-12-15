@@ -7,7 +7,7 @@ class TestAudioProcessor extends OfflineAudioProcessor {
 	prepare = this.prepareOfflineRender.bind(this);
 	schedule = this.scheduleBufferThroughTimeline.bind(this);
 	scheduleOverlay = this.scheduleRegionForChunk.bind(this);
-	protected decodeAudioFromUrl = vi.fn(async () => buffer);
+	readonly decodeAudioFromUrl = vi.fn(async (): Promise<AudioBuffer | null> => buffer);
 	protected getMediaDurationSec = vi.fn(async () => 12);
 	protected stretchAudioBuffer = vi.fn(() => buffer);
 	get stretches() {
@@ -35,6 +35,30 @@ function context() {
 }
 
 describe("clip audio timeline", () => {
+	it("reports an unreadable narration even when the main recording has audio", async () => {
+		const processor = new TestAudioProcessor();
+		processor.decodeAudioFromUrl.mockResolvedValueOnce(buffer).mockResolvedValueOnce(null);
+		const narration = {
+			id: "voice",
+			audioPath: "/tmp/enhanced-audio/abc.flac",
+			originalAudioPath: "C:\\clips\\narration.wav",
+			volume: 1,
+			startMs: 0,
+			endMs: 1000,
+		};
+		await expect(processor.prepare("video.mp4", [], [], [narration], [])).rejects.toThrow(
+			"narration.wav",
+		);
+	});
+
+	it("allows silent recordings and inaudible missing overlays", async () => {
+		const processor = new TestAudioProcessor();
+		processor.decodeAudioFromUrl.mockResolvedValue(null);
+		const muted = { id: "mute", audioPath: "missing.wav", volume: 0, startMs: 0, endMs: 1000 };
+		await expect(processor.prepare("video.mp4", [], [], [], [])).resolves.toBeNull();
+		await expect(processor.prepare("video.mp4", [], [], [muted], [])).resolves.toBeNull();
+	});
+
 	async function prepareRender(
 		processor: TestAudioProcessor,
 		clips: Array<{
@@ -92,6 +116,26 @@ describe("clip audio timeline", () => {
 		processor.schedule(ctx, buffer, prepared.slices, 0, 1, 2.5, 1);
 		expect(starts).toHaveLength(1);
 		expect(starts[0]).toHaveBeenCalledWith(0);
+	});
+	it("reads split music from its in-point even when a render chunk starts inside it", () => {
+		const { starts, ctx } = context();
+		new TestAudioProcessor().scheduleOverlay(
+			ctx,
+			buffer,
+			{
+				id: "right",
+				startMs: 500,
+				endMs: 3500,
+				sourceStartMs: 3500,
+				audioPath: "music.wav",
+				volume: 1,
+			},
+			[],
+			1.5,
+			1,
+			true,
+		);
+		expect(starts[0]).toHaveBeenCalledWith(0, 4.5, 1);
 	});
 	it("an explicitly empty clip list schedules no source audio", async () => {
 		const processor = new TestAudioProcessor();

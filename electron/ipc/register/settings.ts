@@ -121,6 +121,7 @@ export function registerSettingsHandlers() {
 						? parsed.microphoneDeviceId
 						: undefined,
 				systemAudioEnabled: parsed.systemAudioEnabled === true,
+				microphoneVoiceProcessing: parsed.microphoneVoiceProcessing !== false,
 			};
 		} catch {
 			return {
@@ -128,6 +129,7 @@ export function registerSettingsHandlers() {
 				microphoneEnabled: false,
 				microphoneDeviceId: undefined,
 				systemAudioEnabled: false,
+				microphoneVoiceProcessing: true,
 			};
 		}
 	});

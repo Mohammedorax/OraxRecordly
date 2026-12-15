@@ -1,6 +1,37 @@
 import { expect, test } from "@playwright/test";
 import { installDesktopBridge } from "./bridge";
 
+test("reduced motion disables control transitions and the slider drag animation", async ({
+	page,
+}) => {
+	await installDesktopBridge(page);
+	await page.goto("/?windowType=editor");
+	await expect(page.getByRole("navigation", { name: "Editor tools" })).toBeVisible();
+	await page.evaluate(() => {
+		const sample = document.createElement("div");
+		sample.id = "motion-sample";
+		sample.innerHTML = `<div class="slider"><div class="slider__thumb" data-dragging="true"></div></div>
+			<div class="checkbox__control"></div><div class="radio__indicator"></div>`;
+		document.body.append(sample);
+	});
+	const read = () =>
+		page.locator("#motion-sample").evaluate((sample) => {
+			const thumb = getComputedStyle(sample.querySelector(".slider__thumb")!, "::after");
+			return [
+				thumb.transitionProperty,
+				getComputedStyle(sample.querySelector(".checkbox__control")!, "::before")
+					.transitionProperty,
+				getComputedStyle(sample.querySelector(".radio__indicator")!, "::before")
+					.transitionProperty,
+				thumb.scale,
+			];
+		});
+	await page.emulateMedia({ reducedMotion: "no-preference" });
+	await expect.poll(async () => (await read())[3]).toBe("0.9");
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	await expect.poll(read).toEqual(["none", "none", "none", "1"]);
+});
+
 test("editor loads video, switches tools and edits export options", async ({ page }) => {
 	test.setTimeout(120000);
 	const errors: string[] = [];
@@ -48,16 +79,26 @@ test("editor loads video, switches tools and edits export options", async ({ pag
 	await expect(page.locator("html")).not.toHaveClass(/dark/);
 	await page.getByRole("radio", { name: "Scene", exact: true }).click();
 	await page.getByRole("button", { name: "Export", exact: true }).click();
-	await expect(page.getByRole("grid", { name: "Format", exact: true })).toBeVisible();
-	await page.getByRole("row", { name: "GIF", exact: true }).click();
+	// The screenshot format grid can still be mounted during the settings exit animation.
+	const exportFormats = page
+		.getByRole("grid", { name: "Format", exact: true })
+		.filter({ has: page.getByRole("row", { name: "MP4", exact: true }) });
+	await expect(exportFormats).toBeVisible();
+	await exportFormats.getByRole("row", { name: "GIF", exact: true }).click();
 	await expect(page.getByRole("switch", { name: "Loop", exact: false })).toBeVisible();
+	const askWhere = page.getByRole("switch", { name: "Ask where to save" });
+	await page.getByText("Ask where to save", { exact: true }).click();
+	await expect(askWhere).toBeChecked();
+	await expect(page.getByText(/Exports are saved to/)).toHaveCount(0);
+	await askWhere.press("Space");
+	await expect(askWhere).not.toBeChecked();
 	await page.screenshot({
 		path: "test-results/editor-export-light.png",
 		fullPage: true,
 		animations: "disabled",
 	});
 	await page.keyboard.press("Escape");
-	await expect(page.getByRole("grid", { name: "Format", exact: true })).toHaveCount(0);
+	await expect(exportFormats).toHaveCount(0);
 	await page.screenshot({
 		path: "test-results/editor-light.png",
 		fullPage: true,

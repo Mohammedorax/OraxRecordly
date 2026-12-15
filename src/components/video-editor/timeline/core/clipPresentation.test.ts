@@ -73,6 +73,22 @@ it("preserves authored empty timeline time", () => {
 	expect(getPlayheadDisplayTime(1200, clips)).toBe(1200);
 });
 
+it("seeks through a long, unordered timeline with a linear number of boundary reads", () => {
+	let reads = 0;
+	const clips = Array.from({ length: 1000 }, (_, i) => ({
+		span: {
+			get start() {
+				reads++;
+				return i * 100;
+			},
+			end: i * 100 + 100,
+		},
+		displaySpan: { start: i * 100 + 5, end: i * 100 + 95 },
+	})).reverse();
+	expect(getTimeAtClipSeam(101, clips)).toBe(100);
+	expect(reads).toBeLessThanOrEqual(4 * clips.length);
+});
+
 it("round-trips all media time without a frozen playhead at either side of the cut", () => {
 	for (let time = 0; time <= 2000; time += 7) {
 		expect(getTimeAtClipSeam(getPlayheadDisplayTime(time, splitClips), splitClips)).toBeCloseTo(

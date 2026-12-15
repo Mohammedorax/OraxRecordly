@@ -206,6 +206,28 @@ describe("Audio region normalization", () => {
 			expect(result.audioRegions[0].audioPath).toBe("/Users/music/song.mp3");
 		});
 
+		it("keeps the original audio available after saving an enhanced region", () => {
+			const result = normalizeProjectEditor({
+				audioRegions: [
+					{
+						id: "audio-1",
+						startMs: 75,
+						endMs: 950,
+						volume: 0.6,
+						audioPath: "/enhanced/speech.flac",
+						originalAudioPath: "/recordings/voice.wav",
+					},
+				],
+			});
+			expect(result.audioRegions[0]).toMatchObject({
+				startMs: 75,
+				endMs: 950,
+				volume: 0.6,
+				audioPath: "/enhanced/speech.flac",
+				originalAudioPath: "/recordings/voice.wav",
+			});
+		});
+
 		it("should default to empty string for missing audioPath", () => {
 			const result = normalizeProjectEditor({
 				audioRegions: [{ id: "audio-1", startMs: 0, endMs: 1000, volume: 1 }],

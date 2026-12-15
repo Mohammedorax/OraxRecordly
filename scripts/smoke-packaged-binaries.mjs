@@ -3,7 +3,7 @@ import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync 
 import path from "node:path";
 
 const projectRoot = process.cwd();
-const releaseRoot = path.join(projectRoot, "release");
+const releaseRoot = path.resolve(projectRoot, process.env.PACKAGED_SMOKE_ROOT || "release");
 const packageJson = JSON.parse(readFileSync(path.join(projectRoot, "package.json"), "utf8"));
 const productName = packageJson.productName ?? packageJson.name ?? "Recordly";
 const packageName = packageJson.name ?? "recordly";
@@ -214,20 +214,17 @@ function getExpectedNativeHelperFiles(archTag) {
 	return [];
 }
 
-function verifyFfmpeg(unpackedRoot) {
-	const binaryName = process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
-	const ffmpegPath = path.join(unpackedRoot, "node_modules", "ffmpeg-static", binaryName);
-
-	assertFile(ffmpegPath, "packaged FFmpeg binary", { executable: true });
-
-	const output = execFileSync(ffmpegPath, ["-version"], {
+function verifyMediaTool(directory, name) {
+	const binary = path.join(directory, process.platform === "win32" ? `${name}.exe` : name);
+	assertFile(binary, `packaged ${name} binary`, { executable: true });
+	const output = execFileSync(binary, ["-version"], {
 		encoding: "utf8",
 		timeout: 15000,
 		windowsHide: true,
 	});
 
-	if (!output.startsWith("ffmpeg version")) {
-		fail(`FFmpeg version smoke returned unexpected output from ${relativePath(ffmpegPath)}`);
+	if (!output.startsWith(`${name} version`)) {
+		fail(`${name} version smoke returned unexpected output from ${relativePath(binary)}`);
 	}
 
 	console.log(output.split(/\r?\n/, 1)[0]);
@@ -259,6 +256,16 @@ function verifyNativeHelpers(unpackedRoot) {
 				},
 			);
 		}
+		if (archTag === "win32-x64" && process.platform === "win32") {
+			// Windows resolves the CLI's runtime DLLs when the process starts.
+			execFileSync(path.join(archDir, "whisper-cli.exe"), ["--help"], {
+				cwd: archDir,
+				stdio: "pipe",
+				timeout: 15000,
+				windowsHide: true,
+			});
+			console.log("[packaged-smoke] Windows caption runtime started");
+		}
 	}
 }
 
@@ -275,7 +282,8 @@ console.log(
 for (const unpackedRoot of unpackedRoots) {
 	console.log(`[packaged-smoke] root: ${relativePath(unpackedRoot)}`);
 	assertPackagedAppExecutable(unpackedRoot);
-	verifyFfmpeg(unpackedRoot);
+	verifyMediaTool(path.join(unpackedRoot, "node_modules", "ffmpeg-static"), "ffmpeg");
+	verifyMediaTool(path.join(path.dirname(unpackedRoot), "ffprobe"), "ffprobe");
 	verifyNativeHelpers(unpackedRoot);
 }
 

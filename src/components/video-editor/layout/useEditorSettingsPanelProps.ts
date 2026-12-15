@@ -1,6 +1,7 @@
 import { type ComponentProps, type Dispatch, type SetStateAction, useMemo } from "react";
 import type { AspectRatio } from "@/utils/aspectRatioUtils";
 import { useClipAudioReset } from "../audio/useClipAudioReset";
+import { useSpeechEnhancement } from "../audio/useSpeechEnhancement";
 import type { useAutoCaptionController } from "../captions/useAutoCaptionController";
 import type { useAnnotationRegionCommands } from "../hooks/useAnnotationRegionCommands";
 import type { useAudioRegionCommands } from "../hooks/useAudioRegionCommands";
@@ -13,6 +14,7 @@ import type { useTimelineState } from "../state/useTimelineState";
 import { type EditorEffectSection, mapTimelineTimeToSourceTime } from "../types";
 
 type Input = {
+	projectKey: string | null;
 	activeEffectSection: EditorEffectSection;
 	appearance: ReturnType<typeof useAppearanceState>;
 	timeline: ReturnType<typeof useTimelineState>;
@@ -70,6 +72,12 @@ export function useEditorSettingsPanelProps(input: Input): ComponentProps<typeof
 		(region) => region.id === timeline.selectedAudioId,
 	);
 
+	const { changeSpeechEnhancement, isEnhancing } = useSpeechEnhancement(
+		selectedAudio,
+		timeline.audioRegions,
+		input.projectKey,
+		timeline.setAudioRegions,
+	);
 	const clipAudioReset = useClipAudioReset(timeline);
 
 	// `captionCurrentTimeMs` is only read by the caption editor section. Deriving it from
@@ -123,6 +131,9 @@ export function useEditorSettingsPanelProps(input: Input): ComponentProps<typeof
 			selectedAudioNormalize:
 				selectedAudio?.normalize ?? (timeline.selectedAudioId ? false : null),
 			onAudioVolumeChange: audioCommands.handleAudioVolumeChange,
+			selectedAudioEnhanced: Boolean(selectedAudio?.originalAudioPath),
+			selectedAudioEnhancing: isEnhancing,
+			onAudioEnhancementChange: changeSpeechEnhancement,
 			onAudioNormalizeChange: audioCommands.handleAudioNormalizeChange,
 			onAudioDelete: audioCommands.handleAudioDelete,
 			shadowIntensity: appearance.shadowIntensity,
@@ -353,6 +364,8 @@ export function useEditorSettingsPanelProps(input: Input): ComponentProps<typeof
 			clipCommands.handleClipDelete,
 			audioCommands.handleAudioVolumeChange,
 			audioCommands.handleAudioNormalizeChange,
+			changeSpeechEnhancement,
+			isEnhancing,
 			audioCommands.handleAudioDelete,
 			captionCommands.handleClearAutoCaptions,
 			captionCommands.handleBeginCaptionEdit,

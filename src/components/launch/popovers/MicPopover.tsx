@@ -10,6 +10,8 @@ const POPOVER_ID = "mic";
 
 export function MicPopover({
 	trigger,
+	voiceProcessing,
+	onChangeVoiceProcessing,
 	disabled,
 	systemAudioEnabled,
 	onToggleSystemAudio,
@@ -21,6 +23,8 @@ export function MicPopover({
 	onSelectDevice,
 }: {
 	trigger: ReactElement;
+	voiceProcessing?: boolean;
+	onChangeVoiceProcessing: (enabled: boolean) => void;
 	disabled?: boolean;
 	systemAudioEnabled: boolean;
 	onToggleSystemAudio: () => void;
@@ -78,6 +82,15 @@ export function MicPopover({
 				<div className="px-3 py-2 text-xs text-[var(--launch-text-muted)]">
 					{t("recording.selectMicToEnable")}
 				</div>
+			)}
+			{voiceProcessing !== undefined && (
+				<DropdownItem
+					icon={<SpeakerHighIcon size={16} />}
+					selected={voiceProcessing}
+					onClick={() => onChangeVoiceProcessing(!voiceProcessing)}
+				>
+					{t("recording.voiceProcessing", "Reduce microphone noise and echo")}
+				</DropdownItem>
 			)}
 			{devices.map((device) => {
 				// The live meter follows the chosen device, whether or not the

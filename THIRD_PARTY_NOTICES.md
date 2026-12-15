@@ -1,5 +1,9 @@
 # Third-party notices
 
+## FFprobe for Apple Silicon
+
+The macOS arm64 build uses FFprobe from [@ffprobe-installer/darwin-arm64 5.0.1](https://www.npmjs.com/package/@ffprobe-installer/darwin-arm64/v/5.0.1). The package identifies its FFprobe version as 4.4.1 and its license as LGPL-2.1. [FFmpeg project](https://ffmpeg.org/) · [LGPL 2.1 text](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html)
+
 ## Solar Icons
 
 Solar Icon Set by 480 Design, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

@@ -1,0 +1,159 @@
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import ffmpeg from "ffmpeg-static";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	beginBrowserCapture,
+	recoverBrowserCaptures,
+	storeCompleteRecording,
+} from "./browserCapture";
+import { validateRecordedVideo } from "./diagnostics";
+
+vi.mock("../ffmpeg/binary", () => ({ getFfmpegBinaryPath: () => ffmpeg }));
+vi.mock("../utils", () => ({}));
+
+let dir: string;
+beforeEach(async () => {
+	dir = await fs.mkdtemp(path.join(os.tmpdir(), "recordly-browser-"));
+});
+afterEach(async () => {
+	vi.restoreAllMocks();
+	await fs.rm(dir, { recursive: true, force: true });
+});
+
+const name = "recording-123.webm";
+const bytes = (value: string) => new TextEncoder().encode(value).buffer;
+
+it("requests a stop before the remaining space is consumed by remuxing", async () => {
+	const session = await beginBrowserCapture(dir, name);
+	vi.spyOn(fs, "statfs").mockResolvedValueOnce({ bavail: 100, bsize: 4096 } as Awaited<
+		ReturnType<typeof fs.statfs>
+	>);
+	await expect(session.append(bytes("first"))).resolves.toBe(true);
+	await session.append(bytes("last"));
+	await session.close(true);
+});
+
+it("does not recover a canceled recording after a failed unlink", async () => {
+	const session = await beginBrowserCapture(dir, name);
+	await session.append(bytes("never restore"));
+	vi.spyOn(fs, "unlink").mockRejectedValueOnce(new Error("locked"));
+	await expect(session.close(true)).rejects.toThrow("locked");
+	expect((await fs.readdir(dir))[0]).toMatch(/\.discarded$/);
+	await recoverBrowserCaptures(dir, "unused", vi.fn());
+	expect(await fs.readdir(dir)).toEqual([]);
+});
+
+it("keeps the flushed original if a non-linking drive runs out of space", async () => {
+	vi.spyOn(fs, "link").mockRejectedValueOnce(Object.assign(new Error(), { code: "ENOTSUP" }));
+	vi.spyOn(fs, "copyFile").mockRejectedValueOnce(Object.assign(new Error(), { code: "ENOSPC" }));
+	await expect(storeCompleteRecording(dir, name, bytes("take"))).rejects.toThrow("Saved copy:");
+	const files = await fs.readdir(dir);
+	expect(files).toHaveLength(1);
+	expect(await fs.readFile(path.join(dir, files[0]), "utf8")).toBe("take");
+});
+
+it("copies exclusively on drives without hard links", async () => {
+	vi.spyOn(fs, "link").mockRejectedValue(Object.assign(new Error(), { code: "ENOTSUP" }));
+	const file = await storeCompleteRecording(dir, name, bytes("take"));
+	await expect(storeCompleteRecording(dir, name, bytes("new"))).rejects.toMatchObject({
+		code: "EEXIST",
+	});
+	expect(await fs.readdir(dir)).toEqual([name]);
+	expect(await fs.readFile(file, "utf8")).toBe("take");
+});
+
+it("never overwrites a recording with the same timestamp", async () => {
+	const file = await storeCompleteRecording(dir, name, bytes("first"));
+	await expect(storeCompleteRecording(dir, name, bytes("second"))).rejects.toMatchObject({
+		code: "EEXIST",
+	});
+	expect(await fs.readFile(file, "utf8")).toBe("first");
+});
+
+it("keeps writes ordered and removes only the explicitly discarded take", async () => {
+	const session = await beginBrowserCapture(dir, name);
+	await Promise.all([session.append(bytes("one")), session.append(bytes("two"))]);
+	const [file] = await fs.readdir(dir);
+	expect(await fs.readFile(path.join(dir, file), "utf8")).toBe("onetwo");
+	expect(await recoverBrowserCaptures(dir, "unused", vi.fn())).toEqual([]);
+	await session.close(true);
+	expect(await fs.readdir(dir)).toEqual([]);
+});
+
+describe.skipIf(!ffmpeg || !existsSync(ffmpeg))("browser recording on disk", () => {
+	it.each(["webm", "mp4"])("finalizes a streamed %s with audio and duration", async (format) => {
+		const data = execFileSync(
+			ffmpeg!,
+			[
+				"-v",
+				"error",
+				"-f",
+				"lavfi",
+				"-i",
+				"testsrc2=size=160x90:rate=12",
+				"-f",
+				"lavfi",
+				"-i",
+				"anullsrc=r=48000:cl=stereo",
+				"-t",
+				"2",
+				...(format === "webm"
+					? ["-c:v", "libvpx", "-c:a", "libopus"]
+					: ["-c:v", "libx264", "-c:a", "aac", "-movflags", "frag_keyframe+empty_moov"]),
+				"-f",
+				format,
+				"pipe:1",
+			],
+			{ windowsHide: true },
+		);
+		const session = await beginBrowserCapture(dir, "recording-123." + format);
+		for (let i = 0; i < data.length; i += 1024)
+			await session.append(Uint8Array.from(data.subarray(i, i + 1024)).buffer);
+		await session.close(false);
+		const output = await session.save(ffmpeg!, validateRecordedVideo);
+		expect((await validateRecordedVideo(output)).durationSeconds).toBeGreaterThan(1.8);
+		execFileSync(
+			ffmpeg!,
+			[
+				"-v",
+				"error",
+				"-xerror",
+				"-i",
+				output,
+				"-map",
+				"0:v",
+				"-map",
+				"0:a",
+				"-f",
+				"null",
+				"-",
+			],
+			{ windowsHide: true },
+		);
+		expect(await fs.readdir(dir)).toEqual([path.basename(output)]);
+	}, 20000);
+
+	it("recovers a dead process only after validation and keeps failed input for retry", async () => {
+		const part = path.join(
+			dir,
+			".recordly-capture-12345-00000000-0000-0000-0000-000000000000-recording-555.mp4.part",
+		);
+		await fs.copyFile("tests/ui/fixtures/filmstrip.mp4", part);
+		vi.spyOn(process, "kill").mockImplementation(() => {
+			throw Object.assign(new Error("gone"), { code: "ESRCH" });
+		});
+		expect(
+			await recoverBrowserCaptures(dir, ffmpeg!, async () => {
+				throw new Error("invalid");
+			}),
+		).toEqual([]);
+		expect(await fs.readdir(dir)).toEqual([path.basename(part)]);
+		const recovered = await recoverBrowserCaptures(dir, ffmpeg!, validateRecordedVideo);
+		expect(recovered).toEqual([path.join(dir, "recording-555.mp4")]);
+		expect(await fs.readdir(dir)).toEqual(["recording-555.mp4"]);
+	}, 15000);
+});

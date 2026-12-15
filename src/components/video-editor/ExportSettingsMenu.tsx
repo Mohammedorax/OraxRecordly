@@ -97,7 +97,9 @@ function Choices<T extends string | number>({
 						>
 							{option.label}
 							{option.description && (
-								<span className="text-[10px] opacity-70">{option.description}</span>
+								<bdi dir="ltr" className="text-[10px] opacity-70">
+									{option.description}
+								</bdi>
 							)}
 						</Tag>
 					))}
@@ -165,10 +167,11 @@ export function ExportSettingsMenu({
 
 	return (
 		<Card className={className}>
-			<Card.Header>
+			<Card.Header className="shrink-0">
 				<Card.Title>{tSettings("export.title", "Export")}</Card.Title>
 			</Card.Header>
-			<Card.Content className="gap-4">
+			{/* Scroll settings independently so the action stays reachable on short displays. */}
+			<Card.Content className="-mx-2 min-h-0 flex-auto gap-4 overflow-y-auto overscroll-contain px-2 py-1 [&>*]:shrink-0">
 				<Choices
 					label={tSettings("export.format", "Format")}
 					value={exportFormat}
@@ -296,28 +299,6 @@ export function ExportSettingsMenu({
 								)}
 							</Description>
 						</div>
-						<div>
-							<Switch
-								checked={alwaysAskExportLocation}
-								onCheckedChange={onAlwaysAskExportLocationChange}
-							>
-								<Label>
-									{tSettings("export.exportLocation.title", "Ask where to save")}
-								</Label>
-							</Switch>
-							<Description>
-								{exportDirectoryPath
-									? tSettings(
-											"export.exportLocation.hint",
-											"Exports are saved to {{path}}",
-											{ path: exportDirectoryPath },
-										)
-									: tSettings(
-											"export.exportLocation.hintFallback",
-											"Exports are saved to your OraxRecordly folder.",
-										)}
-							</Description>
-						</div>
 					</>
 				) : (
 					<>
@@ -342,13 +323,39 @@ export function ExportSettingsMenu({
 							}))}
 						/>
 						<Description>
-							{gifOutputDimensions.width} × {gifOutputDimensions.height}px
+							<bdi dir="ltr">
+								{gifOutputDimensions.width} × {gifOutputDimensions.height}px
+							</bdi>
 						</Description>
 						<Switch checked={gifLoop} onCheckedChange={onGifLoopChange}>
 							<Label>{tSettings("export.loop")}</Label>
 						</Switch>
 					</>
 				)}
+				<div>
+					<Switch
+						checked={alwaysAskExportLocation}
+						onCheckedChange={onAlwaysAskExportLocationChange}
+					>
+						<Label>
+							{tSettings("export.exportLocation.title", "Ask where to save")}
+						</Label>
+					</Switch>
+					{!alwaysAskExportLocation && (
+						<Description className="[overflow-wrap:anywhere]">
+							{exportDirectoryPath
+								? tSettings(
+										"export.exportLocation.hint",
+										"Exports are saved to {{path}}",
+										{ path: `\u2066${exportDirectoryPath}\u2069` },
+									)
+								: tSettings(
+										"export.exportLocation.hintFallback",
+										"Exports are saved to your OraxRecordly folder.",
+									)}
+						</Description>
+					)}
+				</div>
 				{exportHistory.length > 0 ? (
 					<div className="flex flex-col gap-1">
 						<Label>{tSettings("export.history.title", "Recent exports")}</Label>
@@ -357,12 +364,12 @@ export function ExportSettingsMenu({
 								key={entry.path}
 								className="flex items-center justify-between gap-2"
 							>
-								<span
+								<bdi
 									className="truncate text-muted-foreground text-xs"
 									title={entry.path}
 								>
 									{entry.name}
-								</span>
+								</bdi>
 								<Button
 									variant="ghost"
 									size="sm"
@@ -380,11 +387,11 @@ export function ExportSettingsMenu({
 					</div>
 				) : null}
 			</Card.Content>
-			<Card.Footer>
+			<Card.Footer className="shrink-0">
 				<Button size="lg" onClick={onExport} className="w-full">
 					<Download />
 					{tSettings("export.exportVideo", undefined, {
-						format: exportFormat === "gif" ? "GIF" : "Video",
+						format: exportFormat === "gif" ? "GIF" : "MP4",
 					})}
 				</Button>
 			</Card.Footer>

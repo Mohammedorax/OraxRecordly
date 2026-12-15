@@ -228,14 +228,18 @@ describe("stopWindowsCaptureProcess", () => {
 	});
 });
 
-describe("native Windows window capture", () => {
-	it("crops monitor frames to the selected window bounds", () => {
-		expect(windowsCaptureSource).not.toContain("CreateForWindow(");
-		expect(windowsCaptureSource).toContain("DwmGetWindowAttribute(");
-		expect(windowsCaptureSource).toContain("CopySubresourceRegion(cropTexture_");
+describe("native Windows capture", () => {
+	it("binds the selected window directly so overlapping windows stay out of the recording", () => {
+		const windowInit = windowsCaptureSource.match(
+			/bool WgcSession::initialize\(HWND hwnd,[\s\S]*?\n\}/,
+		)?.[0];
+		expect(windowInit).toMatch(/CreateForWindow\(\s*hwnd,/);
+		expect(windowInit).toContain("return initializeWithItem(fps)");
+		expect(windowInit).not.toMatch(/CreateForMonitor|MonitorFromWindow|initializeRegion/);
 	});
 
-	it("maps desktop bounds into WGC texture coordinates and keeps the encoder size fixed", () => {
+	it("maps a desktop region into WGC texture coordinates and keeps the encoder size fixed", () => {
+		expect(windowsCaptureSource).toContain("CopySubresourceRegion(cropTexture_");
 		expect(windowsCaptureSource).toContain("normalized * framePoolWidth_");
 		expect(windowsCaptureSource).toContain(
 			"d3dDevice_->CreateTexture2D(&desc, nullptr, &resizedTexture)",
@@ -243,7 +247,7 @@ describe("native Windows window capture", () => {
 		expect(windowsCaptureSource).not.toContain("nextWidth != captureWidth_");
 	});
 
-	it("does not expose desktop pixels when the selected window shrinks", () => {
+	it("clears unused pixels when the mapped capture region shrinks", () => {
 		expect(windowsCaptureSource).toContain("(std::min)(mappedWidth");
 		expect(windowsCaptureSource).toContain("ClearRenderTargetView");
 	});

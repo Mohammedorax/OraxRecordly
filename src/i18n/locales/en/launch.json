@@ -7,6 +7,7 @@
 		"notEnoughSpace": "Only {{size}} free on this disk. Free some space and record again.",
 		"home": "Home",
 		"disableSystemAudio": "Disable system audio",
+		"voiceProcessing": "Reduce microphone noise and echo",
 		"enableSystemAudio": "Enable system audio",
 		"disableMicrophone": "Disable microphone",
 		"enableMicrophone": "Enable microphone",
@@ -73,6 +74,9 @@
 		"preparingSubtitle": "Opening the editor in a moment",
 		"savedFile": "Saved file: {{path}}",
 		"saveFailed": "Failed to save the recording.",
+		"recoveryHint": "Could not finish saving. Free disk space, then restart the app to retry recovery. Keep the Cache folder intact.",
+		"discardFailed": "Could not remove the canceled recording. Check the recordings folder.",
+		"slowDisk": "Recording stopped early. Check disk space and write speed.",
 		"sourceUnavailableForBrowser": "Selected display is not available for browser capture on this system.",
 		"storeFailed": "Failed to store the recording.",
 		"videoTrackUnavailable": "Video track is not available."

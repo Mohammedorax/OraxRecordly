@@ -24,6 +24,7 @@ type Input = {
 	t: ReturnType<typeof useI18n>["t"];
 	project: ReturnType<typeof useProjectState>;
 	appearance: ReturnType<typeof useAppearanceState>;
+	effectiveShowCursor: boolean;
 	timeline: ReturnType<typeof useTimelineState>;
 	exportSettings: ReturnType<typeof useExportSettings>;
 	initialPreferences: ReturnType<typeof loadEditorPreferences>;
@@ -84,6 +85,7 @@ export function useEditorProjectController(input: Input) {
 		t: input.t,
 		project: input.project,
 		appearance: input.appearance,
+		effectiveShowCursor: input.effectiveShowCursor,
 		timeline: input.timeline,
 		exportSettings: input.exportSettings,
 		aspectRatio: input.aspectRatio,

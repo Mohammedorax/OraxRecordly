@@ -22,6 +22,7 @@ describe("isTrustedCaptureDocumentUrl", () => {
 		DEV_HUD_URL,
 		PACKAGED_HUD_URL,
 		FILE_HUD_URL,
+		`${FILE_HUD_URL}&hudBackground=opaque`,
 		`${DEV_HUD_URL}#microphone`,
 	])("accepts a Recordly HUD document: %s", (candidateUrl) => {
 		expect(isTrustedCaptureDocumentUrl(candidateUrl, TRUSTED_DOCUMENT_BASE_URLS)).toBe(true);
@@ -32,6 +33,9 @@ describe("isTrustedCaptureDocumentUrl", () => {
 		"http://localhost:5173/?windowType=editor",
 		"http://localhost:5173/?windowType=HUD-OVERLAY",
 		"http://localhost:5173/?windowType=hud-overlay&debug=1",
+		`${FILE_HUD_URL}&hudBackground=other`,
+		`${FILE_HUD_URL}&hudBackground=opaque&hudBackground=opaque`,
+		`${FILE_HUD_URL}&hudBackground=opaque&debug=1`,
 		"http://localhost:5173/?windowType=hud-overlay&windowType=hud-overlay",
 		"http://localhost:5174/?windowType=hud-overlay",
 		"http://localhost.evil.test:5173/?windowType=hud-overlay",
@@ -78,6 +82,26 @@ describe("shouldGrantMediaPermission", () => {
 				TRUSTED_DOCUMENT_BASE_URLS,
 			),
 		).toBe(true);
+	});
+
+	it("grants media to the opaque fallback only from the trusted HUD main frame", () => {
+		const url = `${FILE_HUD_URL}&hudBackground=opaque`;
+		const request = makeRequest({
+			currentDocumentUrl: url,
+			requestingUrl: url,
+			securityOrigins: ["file://"],
+		});
+		expect(shouldGrantMediaPermission(request, TRUSTED_DOCUMENT_BASE_URLS)).toBe(true);
+		for (const change of [
+			{ isMainFrame: false },
+			{ isTrustedCaptureWindow: false },
+			{ securityOrigins: ["https://example.com"] },
+			{ requestingUrl: FILE_HUD_URL },
+		]) {
+			expect(
+				shouldGrantMediaPermission({ ...request, ...change }, TRUSTED_DOCUMENT_BASE_URLS),
+			).toBe(false);
+		}
 	});
 
 	it("accepts the packaged loopback renderer with its exact origin", () => {

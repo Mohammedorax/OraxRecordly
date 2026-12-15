@@ -39,6 +39,10 @@ export function useExportDialogActions({
 			toast.error(t("export.noVideoLoaded", "No video loaded"));
 			return;
 		}
+		if (session.exportRunActiveRef.current) {
+			session.setShowExportDropdown(true);
+			return;
+		}
 
 		if (session.hasPendingExportSave) {
 			session.setShowExportDropdown(true);
@@ -93,6 +97,7 @@ export function useExportDialogActions({
 	);
 
 	const handleStartExportFromDropdown = useCallback(() => {
+		if (session.exportRunActiveRef.current) return;
 		const resolvedSettings = resolveCurrentSettings();
 		if (!resolvedSettings) return;
 		session.setExportError(null);
@@ -102,6 +107,7 @@ export function useExportDialogActions({
 	}, [resolveCurrentSettings, session, handleExport]);
 
 	const prepareExportForShare = useCallback(async () => {
+		if (session.exportRunActiveRef.current) return undefined;
 		const resolvedSettings = resolveCurrentSettings("mp4");
 		if (!resolvedSettings) return undefined;
 		session.setExportError(null);
@@ -110,7 +116,13 @@ export function useExportDialogActions({
 	}, [resolveCurrentSettings, session, handleExport]);
 
 	const handleCancelExport = useCallback(() => {
-		if (!session.isExporting) return;
+		if (
+			!session.isExporting ||
+			!session.exportRunActiveRef.current ||
+			session.cancelledExportRunIdRef.current !== null
+		) {
+			return;
+		}
 		session.cancelledExportRunIdRef.current = session.exportRunIdRef.current;
 		session.exportRunIdRef.current += 1;
 		session.exporterRef.current?.cancel();
@@ -118,13 +130,13 @@ export function useExportDialogActions({
 		toast.info(t("export.canceled", "Export canceled"));
 		session.clearPendingExportSave();
 		session.setShowExportDropdown(false);
-		session.setIsExporting(false);
 		session.setExportProgress(null);
 		session.setExportError(null);
 		session.setExportedFilePath(undefined);
 	}, [session, t]);
 
 	const handleExportDropdownClose = useCallback(() => {
+		if (session.exportRunActiveRef.current) return;
 		session.clearPendingExportSave();
 		session.setShowExportDropdown(false);
 		session.setExportProgress(null);
@@ -133,25 +145,36 @@ export function useExportDialogActions({
 
 	const handleRetrySaveExport = useCallback(async () => {
 		const pendingSave = session.pendingExportSaveRef.current;
-		if (!pendingSave) return;
-
-		const saveResult = pendingSave.tempFilePath
-			? await window.electronAPI.finalizeExportedVideo({
-					tempPath: pendingSave.tempFilePath,
-					fileName: pendingSave.fileName,
-					outputPath: null,
-					captionSidecar: pendingSave.captionSidecar,
-				})
-			: pendingSave.arrayBuffer
-				? await window.electronAPI.saveExportedVideo(
-						pendingSave.arrayBuffer,
-						pendingSave.fileName,
-						pendingSave.captionSidecar,
-					)
-				: {
-						success: false,
-						message: t("export.noPendingExportSave", "No pending export to save"),
-					};
+		if (!pendingSave || session.exportRunActiveRef.current) return;
+		session.exportRunActiveRef.current = true;
+		let saveResult: { success: boolean; path?: string; message?: string; canceled?: boolean };
+		try {
+			saveResult = pendingSave.tempFilePath
+				? await window.electronAPI.finalizeExportedVideo({
+						tempPath: pendingSave.tempFilePath,
+						fileName: pendingSave.fileName,
+						outputPath: null,
+						captionSidecar: pendingSave.captionSidecar,
+					})
+				: pendingSave.arrayBuffer
+					? await window.electronAPI.saveExportedVideo(
+							pendingSave.arrayBuffer,
+							pendingSave.fileName,
+							pendingSave.captionSidecar,
+						)
+					: {
+							success: false,
+							message: t("export.noPendingExportSave", "No pending export to save"),
+						};
+		} catch (error) {
+			saveResult = {
+				success: false,
+				message: error instanceof Error ? error.message : undefined,
+			};
+		} finally {
+			session.exportRunActiveRef.current = false;
+		}
+		if (session.pendingExportSaveRef.current !== pendingSave) return;
 
 		if (saveResult.canceled) {
 			session.setExportError(

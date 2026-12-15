@@ -1,3 +1,5 @@
+import { normalizeWaveformPeaks } from "./normalizeWaveformPeaks";
+
 type WaveformWorkerRequest = {
 	requestId: number;
 	channels: Float32Array[];
@@ -43,6 +45,7 @@ workerScope.onmessage = (e: MessageEvent<WaveformWorkerRequest>) => {
 			result[i] = max;
 		}
 
+		normalizeWaveformPeaks(result);
 		workerScope.postMessage({ requestId, peaks: result }, [result.buffer]);
 	} catch (err) {
 		workerScope.postMessage({

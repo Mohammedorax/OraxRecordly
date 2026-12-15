@@ -471,11 +471,36 @@ async function readCompanionAudioTimingMetadata(
 export async function getCompanionAudioStartDelayMs(companionPath: string) {
 	const metadata = await readCompanionAudioTimingMetadata(companionPath);
 	const startDelayMs = metadata?.startDelayMs;
-	if (!Number.isFinite(startDelayMs) || (startDelayMs ?? 0) < 0) {
-		return null;
+	if (typeof startDelayMs === "number" && Number.isFinite(startDelayMs) && startDelayMs >= 0) {
+		return Math.round(startDelayMs);
 	}
-
-	return Math.round(startDelayMs ?? 0);
+	if (/\.(system|mic)\.m4a$/i.test(companionPath)) {
+		// ScreenCaptureKit companions share the video clock. A shorter tail does
+		// not imply a late start: read the track timestamp instead.
+		try {
+			const result = await execFileAsync(
+				getFfprobeBinaryPath(),
+				[
+					"-v",
+					"error",
+					"-select_streams",
+					"a:0",
+					"-show_entries",
+					"stream=start_time",
+					"-of",
+					"default=noprint_wrappers=1:nokey=1",
+					companionPath,
+				],
+				{ ...HIDDEN_WINDOW_OPTIONS, timeout: 5000 },
+			);
+			const value = (typeof result === "string" ? result : result.stdout).trim();
+			const seconds = Number(value);
+			if (value && Number.isFinite(seconds)) return Math.max(0, Math.round(seconds * 1000));
+		} catch {
+			// Older captures without probe data retain their existing alignment fallback.
+		}
+	}
+	return null;
 }
 
 export async function hasEmbeddedAudioStream(videoPath: string) {
@@ -541,6 +566,14 @@ export async function getCompanionAudioFallbackInfo(videoPath: string) {
 		if (!hasUsableMacSystemCompanion && usableMacMicOnlyCompanions.length > 0) {
 			paths = usableMacMicOnlyCompanions;
 		} else if (hasUsableMacSystemCompanion) {
+			const hasMicCompanion = companionCandidates.some((candidate) =>
+				candidate.usablePaths.includes(candidate.micPath),
+			);
+			if (!hasMicCompanion) {
+				// The MP4 already carries the system track on the original video clock.
+				// Avoid decoding a second copy and estimating its start from its length.
+				return { paths: [], startDelayMsByPath: {} };
+			}
 			// The inline mp4 audio track carries system audio only (the helper skips
 			// the microphone while system audio is captured), so returning the video
 			// alone drops the mic entirely.  Hand over both mac sidecars instead and

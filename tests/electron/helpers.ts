@@ -51,6 +51,10 @@ export function resolveFfmpegBinary(): string {
 }
 
 export function resolveFfprobeBinary(): string {
+	if (process.platform === "darwin" && process.arch === "arm64") {
+		const nativeProbe = path.join(repoRoot, ".tmp", "mac-ffprobe", "arm64", "ffprobe");
+		return existsSync(nativeProbe) ? nativeProbe : "ffprobe";
+	}
 	return findBinaryInModule("ffprobe-static", "ffprobe") ?? "ffprobe";
 }
 
@@ -190,4 +194,61 @@ export async function waitForCdpEndpoint(port: number, timeoutMs: number): Promi
 		await new Promise((resolve) => setTimeout(resolve, 250));
 	}
 	throw new Error(`CDP endpoint on port ${port} never became ready: ${String(lastError)}`);
+}
+
+export async function videoPackets(filePath: string) {
+	const { stdout } = await execFileAsync(
+		resolveFfprobeBinary(),
+		[
+			"-v",
+			"error",
+			"-select_streams",
+			"v:0",
+			"-show_packets",
+			"-show_data_hash",
+			"sha256",
+			"-show_entries",
+			"packet=pts_time,data_hash",
+			"-of",
+			"json",
+			filePath,
+		],
+		HIDDEN_WINDOW,
+	);
+	return JSON.parse(stdout).packets as Array<{ pts_time: string; data_hash: string }>;
+}
+
+export async function verifyPlayback(filePath: string, lastVideoTime?: number) {
+	await execFileAsync(resolveFfmpegBinary(), [
+		"-v",
+		"error",
+		"-xerror",
+		"-i",
+		filePath,
+		"-map",
+		"0:v:0",
+		"-map",
+		"0:a:0",
+		"-f",
+		"null",
+		"-",
+	]);
+	const { stdout: frame } = await execFileAsync(resolveFfmpegBinary(), [
+		"-v",
+		"error",
+		...(lastVideoTime === undefined
+			? ["-sseof", "-0.5"]
+			: ["-ss", String(Math.max(0, lastVideoTime - 0.001))]),
+		"-i",
+		filePath,
+		"-map",
+		"0:v:0",
+		"-frames:v",
+		"1",
+		"-f",
+		"framemd5",
+		"-",
+	]);
+	if (!/^0,.*[a-f0-9]{32}\s*$/m.test(frame))
+		throw new Error("Could not decode a frame near the end");
 }
