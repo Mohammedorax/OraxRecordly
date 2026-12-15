@@ -19,6 +19,23 @@ export function getProjectBackupPath(projectPath: string): string {
 	return `${projectPath}.bak`;
 }
 
+export class ProjectBackupConflictError extends Error {
+	constructor() {
+		super("A project backup uses this name. Choose another name or restore the backup.");
+	}
+}
+
+/** A missing primary may still have a recoverable backup occupying its name. */
+export async function hasProjectBackup(projectPath: string): Promise<boolean> {
+	try {
+		await fs.lstat(getProjectBackupPath(projectPath));
+		return true;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+		throw error;
+	}
+}
+
 function getQueueKey(projectPath: string): string {
 	const resolvedPath = path.resolve(projectPath);
 	return process.platform === "win32" ? resolvedPath.toLowerCase() : resolvedPath;
@@ -94,7 +111,7 @@ async function preservePreviousGeneration(
 		await fs.copyFile(targetPath, backupTemporaryPath, fsConstants.COPYFILE_EXCL);
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-			await fs.rm(backupPath, { force: true });
+			if (await hasProjectBackup(targetPath)) throw new ProjectBackupConflictError();
 			return;
 		}
 		throw error;
@@ -128,12 +145,16 @@ async function commitProjectFile(projectPath: string, contents: string): Promise
 export async function writeProjectFileAtomically(
 	projectPath: string,
 	contents: string,
+	beforeCommit?: () => Promise<void>,
 ): Promise<void> {
 	const queueKey = getQueueKey(projectPath);
 	const previousWrite = pendingWrites.get(queueKey) ?? Promise.resolve();
 	const currentWrite = previousWrite
 		.catch(() => undefined)
-		.then(() => commitProjectFile(projectPath, contents));
+		.then(async () => {
+			await beforeCommit?.();
+			await commitProjectFile(projectPath, contents);
+		});
 	pendingWrites.set(queueKey, currentWrite);
 
 	try {

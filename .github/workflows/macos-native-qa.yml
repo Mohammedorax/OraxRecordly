@@ -1,0 +1,69 @@
+name: Apple Silicon native verification
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['codex/macos-native-qa-*']
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          architecture: arm64
+      - name: Require an Apple Silicon runner
+        run: |
+          set -euo pipefail
+          uname -sm
+          test "$(uname -m)" = arm64
+          test "$(node -p process.arch)" = arm64
+          swiftc --version
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run recorder lifecycle and POSIX permission tests without skips
+        run: |
+          set -euo pipefail
+          node_modules/.bin/vitest run --pool=forks --maxWorkers=1 \
+            electron/native/ScreenCaptureKitRecorder.lifecycle.test.ts \
+            electron/ipc/project/atomicSave.test.ts electron/ipc/ffmpeg/binary.test.ts \
+            --reporter=verbose --reporter=json --outputFile.json=results.json
+          node <<'JS'
+          const assert = require("node:assert/strict");
+          const report = require("./results.json");
+          assert.equal(report.numPendingTests, 0);
+          const tests = report.testResults.flatMap(s => s.assertionResults);
+          assert(tests.every(t => t.status === "passed"));
+          assert.equal(tests.filter(t => t.fullName.includes("recorder process lifecycle")).length, 6);
+          assert.equal(tests.filter(t => t.fullName.includes("process umask")).length, 1);
+          console.log("All seven platform-specific tests passed");
+          JS
+      - name: Build the production recorder and verify native FFprobe on video
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          node scripts/build-native-helpers.mjs
+          lipo electron/native/bin/darwin-arm64/recordly-screencapturekit-helper -verify_arch arm64
+          probe=.tmp/mac-ffprobe/arm64/ffprobe
+          file "$probe"
+          lipo "$probe" -verify_arch arm64
+          arch -arm64 "$probe" -version
+          arch -arm64 "$probe" -v error -select_streams v:0 -count_frames \
+            -show_entries stream=codec_name,width,height,duration,nb_read_frames \
+            -of json tests/ui/fixtures/filmstrip.mp4 | tee probe.json
+          node <<'JS'
+          const assert = require("node:assert/strict");
+          const [video] = require("./probe.json").streams;
+          assert.equal(video.codec_name, "h264");
+          assert.equal(video.width, 320);
+          assert.equal(video.height, 180);
+          assert.equal(Number(video.duration), 6);
+          assert(Number(video.nb_read_frames) > 0);
+          JS

@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import path from "node:path";
 import { createRequire } from "node:module";
 import { app } from "electron";
 
@@ -139,7 +140,16 @@ export function getFfmpegBinaryPath(): string {
 }
 
 export function getFfprobeBinaryPath(): string {
-	const ffprobeStatic = loadFfprobeStatic();
+	if (app.isPackaged) {
+		const executable = process.platform === "win32" ? "ffprobe.exe" : "ffprobe";
+		const bundledTool = path.join(process.resourcesPath, "ffprobe", executable);
+		if (existsSync(bundledTool)) return bundledTool;
+	}
+	const appleSilicon = process.platform === "darwin" && process.arch === "arm64";
+	// ffprobe-static's darwin/arm64 binary is actually x86_64.
+	const ffprobeStatic = appleSilicon
+		? path.join(app.getAppPath(), ".tmp", "mac-ffprobe", "arm64", "ffprobe")
+		: loadFfprobeStatic();
 	if (ffprobeStatic && typeof ffprobeStatic === "string") {
 		const bundledPath = app.isPackaged
 			? ffprobeStatic.replace(/\.asar([/\\])/, ".asar.unpacked$1")
