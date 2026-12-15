@@ -24,7 +24,13 @@ export class AdaptivePreview {
 	private lastEvaluation = -Infinity;
 	private slowSince: number | null = null;
 	private fastSince: number | null = null;
-	private mediaSample: { at: number; time: number; frames: number; rate: number } | null = null;
+	private mediaSample: {
+		at: number;
+		time: number;
+		frames: number;
+		dropped: number;
+		rate: number;
+	} | null = null;
 	private sourceFps = 0;
 
 	constructor(width: number, height: number, software = false) {
@@ -58,12 +64,26 @@ export class AdaptivePreview {
 			const previous = this.mediaSample;
 			const time = video.currentTime;
 			const rate = video.playbackRate;
-			const frames = video.getVideoPlaybackQuality?.().totalVideoFrames ?? 0;
-			this.mediaSample = { at: now, time, frames, rate };
+			const stats = video.getVideoPlaybackQuality?.();
+			const frames = stats?.totalVideoFrames ?? 0;
+			const dropped = stats?.droppedVideoFrames ?? 0;
+			this.mediaSample = { at: now, time, frames, dropped, rate };
 			if (previous && previous.rate === rate && time >= previous.time) {
 				const advanced = time - previous.time;
 				mediaProgress = (advanced * 1000) / (rate * (now - previous.at));
-				if (advanced >= 0.25 && mediaProgress <= 1.25 && frames > previous.frames) {
+				// Audio can advance the clock while the decoder drops most frames.
+				// Count only new drops, allowing surplus frames above the display target.
+				const total = frames - previous.frames;
+				const lost = dropped - previous.dropped;
+				if (total >= 5 && lost > 0 && lost <= total) {
+					const expected = Math.min(total, (targetFps * (now - previous.at)) / 1000);
+					mediaProgress = Math.min(mediaProgress, (total - lost) / expected);
+				}
+				if (
+					advanced >= 0.25 &&
+					advanced * 1000 <= 1.25 * rate * (now - previous.at) &&
+					total > 0
+				) {
 					const fps = (frames - previous.frames) / advanced;
 					if (fps >= 1 && fps <= 240) {
 						this.sourceFps = this.sourceFps ? this.sourceFps * 0.75 + fps * 0.25 : fps;

@@ -46,6 +46,29 @@ describe("adaptive preview", () => {
 		expect(preview.quality).toBe("economy");
 	});
 
+	it.each([
+		[60, 40, "economy"],
+		[120, 60, "performance"],
+		[60, 0, "performance"],
+	] as const)("tracks %i fps with %i drops per second despite a running media clock", (fps, drops, expected) => {
+		const preview = new AdaptivePreview(3840, 2160);
+		const video = {
+			currentTime: 0,
+			playbackRate: 1,
+			paused: false,
+			seeking: false,
+			getVideoPlaybackQuality: () => ({
+				totalVideoFrames: 10000 + Math.round(video.currentTime * fps),
+				droppedVideoFrames: 9000 + Math.round(video.currentTime * drops),
+			}),
+		};
+		for (let i = 0; i < 240; i++) {
+			video.currentTime = i / 60;
+			preview.sample((i * 1000) / 60, 60, video as HTMLVideoElement);
+		}
+		expect(preview.quality).toBe(expected);
+	});
+
 	it("requires sustained slowdown and respects cooldown, seeks and stable recovery", () => {
 		const preview = new AdaptivePreview(1920, 1080);
 		for (let t = 0; t < 3000; t += 50) preview.sample(t, 60);
