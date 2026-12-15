@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({
@@ -81,6 +83,7 @@ import {
 	parseNvidiaCudaExportSummary,
 	parseWindowsGpuExportProgressLine,
 	parseWindowsGpuExportSummary,
+	probeNativeVideoEncoder,
 	resolveExperimentalNvidiaCudaExportScriptPath,
 	sanitizeExportGpuInfo,
 	shouldCreateNativeStaticLayoutSourceProxy,
@@ -89,6 +92,25 @@ import {
 	validateNvidiaCudaExportSummary,
 	validateWindowsGpuExportSummary,
 } from "./native-video";
+
+describe("hardware encoder initialization", () => {
+	it.each([
+		"h264_nvenc",
+		"h264_amf",
+	])("recovers from %s rejecting stdin and allows the next probe", async (encoder) => {
+		for (const failure of ["pipe", "spawn", "none"]) {
+			const stdin = Object.assign(new EventEmitter(), { end: vi.fn() });
+			const child = Object.assign(new EventEmitter(), { stdin, stderr: new EventEmitter() });
+			vi.mocked(spawn).mockReturnValueOnce(child as unknown as ReturnType<typeof spawn>);
+			const result = probeNativeVideoEncoder("ffmpeg", encoder, "balanced");
+			expect(stdin.end.mock.calls[0][0].byteLength).toBe(320 * 180 * 4);
+			if (failure === "pipe") stdin.emit("error", new Error("EPIPE"));
+			if (failure === "spawn") child.emit("error", new Error("ENOENT"));
+			child.emit("close", failure === "spawn" ? -1 : 0);
+			await expect(result).resolves.toBe(failure === "none");
+		}
+	});
+});
 
 const electronAppMock = app as unknown as {
 	getAppPath: ReturnType<typeof vi.fn>;

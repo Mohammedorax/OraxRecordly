@@ -10,6 +10,7 @@ export class PreviewFrameScaler {
 	private context: CanvasRenderingContext2D | null = null;
 	private dirty = true;
 	private frame: number | null = null;
+	private frameCallback: VideoFrameRequestCallback | null = null;
 	private failed = false;
 	private input: HTMLVideoElement;
 
@@ -24,17 +25,33 @@ export class PreviewFrameScaler {
 
 	setInput(video: HTMLVideoElement) {
 		if (this.input === video) return;
-		if (this.frame !== null) this.input.cancelVideoFrameCallback(this.frame);
-		this.frame = null;
+		this.stopWatching();
 		this.input = video;
 		this.dirty = true;
 		this.failed = false;
 	}
 
-	private onFrame = () => {
-		this.dirty = true;
+	private stopWatching() {
+		this.frameCallback = null;
+		if (this.frame !== null) this.input.cancelVideoFrameCallback(this.frame);
 		this.frame = null;
-	};
+	}
+
+	private watchFrames(video: HTMLVideoElement) {
+		// Keep the decoder subscribed between Pixi ticks. Waiting for the next
+		// draw to subscribe again can miss every other frame on a 60 Hz display.
+		// Several decoded frames still cost at most one upload per draw.
+		const onFrame = () => {
+			if (this.frameCallback !== onFrame) return;
+			this.dirty = true;
+			this.frame = null;
+			if (!video.paused && !video.ended && !document.hidden) {
+				this.frame = video.requestVideoFrameCallback(onFrame);
+			}
+		};
+		this.frameCallback = onFrame;
+		this.frame = video.requestVideoFrameCallback(onFrame);
+	}
 
 	invalidate() {
 		this.dirty = true;
@@ -76,13 +93,14 @@ export class PreviewFrameScaler {
 				this.context = context;
 				this.dirty = true;
 			}
-			if (this.dirty || !video.requestVideoFrameCallback) {
+			const supportsFrames = typeof video.requestVideoFrameCallback === "function";
+			if (this.dirty || !supportsFrames) {
 				this.context.drawImage(video, 0, 0, width, height);
 				this.scaled.source.update();
 				this.dirty = false;
 			}
-			if (this.frame === null && video.requestVideoFrameCallback) {
-				this.frame = video.requestVideoFrameCallback(this.onFrame);
+			if (this.frame === null && supportsFrames) {
+				this.watchFrames(video);
 			}
 		} catch (error) {
 			this.failed = true;
@@ -101,8 +119,7 @@ export class PreviewFrameScaler {
 	}
 
 	dispose() {
-		if (this.frame !== null) this.input.cancelVideoFrameCallback(this.frame);
-		this.frame = null;
+		this.stopWatching();
 		this.scaled?.destroy(true);
 		this.scaled = null;
 		this.context = null;

@@ -84,8 +84,17 @@ async function ensureHeavyVideo(directory: string): Promise<string> {
 
 test("preview playback keeps frame pacing on a 4K source", async () => {
 	test.setTimeout(600_000);
+	const useProxy = process.env.RECORDLY_TEST_PREVIEW_PROXY === "1";
+	const scratch = process.env.RECORDLY_PLAYBACK_TEST_DIR || os.tmpdir();
+	if (useProxy) {
+		const disk = await fs.statfs(scratch);
+		expect(
+			disk.bavail * disk.bsize,
+			"Select a RECORDLY_PLAYBACK_TEST_DIR with room for the fixture and preview reserve",
+		).toBeGreaterThan(1.25 * 1024 ** 3);
+	}
 	const workDirectory = await fs.realpath(
-		await fs.mkdtemp(path.join(os.tmpdir(), "recordly-playback-perf-")),
+		await fs.mkdtemp(path.join(scratch, "recordly-playback-perf-")),
 	);
 	const inputPath = await ensureHeavyVideo(workDirectory);
 	const cdpPort = await pickFreePort();
@@ -125,6 +134,29 @@ test("preview playback keeps frame pacing on a 4K source", async () => {
 		const page = context.pages()[0] ?? (await context.waitForEvent("page"));
 		await page.waitForLoadState("domcontentloaded");
 		await page.waitForSelector("video", { timeout: 90_000 });
+		// Opt in on a hardware test machine. Keep the default CI case on the
+		// original 4K stream and avoid additional frame callbacks in both modes.
+		if (useProxy) {
+			expect(
+				await page.evaluate(() => {
+					const { electronAPI } = window as Window & {
+						electronAPI?: { setAppSetting(key: string, value: unknown): boolean };
+					};
+					return electronAPI?.setAppSetting("performance.preferences.v1", {
+						previewQuality: "auto",
+						previewProxy: true,
+					});
+				}),
+			).toBe(true);
+			await page.reload();
+			await page.waitForFunction(
+				() =>
+					document.querySelector<HTMLVideoElement>("video[data-preview-proxy-media]")
+						?.videoWidth === 1280,
+				undefined,
+				{ timeout: 180_000 },
+			);
+		}
 		// Let the preview settle: decoding the metadata, sizing the canvas and the
 		// first uploads are start-up work, not playback pacing.
 		await page.waitForTimeout(6_000);
@@ -144,7 +176,13 @@ test("preview playback keeps frame pacing on a 4K source", async () => {
 		await page.waitForTimeout(1_000);
 
 		const result = await page.evaluate(
-			async ({ seconds, droppedFrameMs }) => {
+			async ({ seconds, droppedFrameMs, useProxy }) => {
+				const video = document.querySelector<HTMLVideoElement>(
+					useProxy ? "video[data-preview-proxy-media]" : "video",
+				);
+				if (!video) throw new Error("Missing preview video");
+				const initial = video.getVideoPlaybackQuality();
+				const initialTime = video.currentTime;
 				const intervals: number[] = [];
 				const startedAt = performance.now();
 				let previous = startedAt;
@@ -167,8 +205,11 @@ test("preview playback keeps frame pacing on a 4K source", async () => {
 					sorted.length === 0
 						? 0
 						: sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))];
-				const video = document.querySelector("video");
+				const final = video.getVideoPlaybackQuality();
 				return {
+					mediaFrames: final.totalVideoFrames - initial.totalVideoFrames,
+					mediaDrops: final.droppedVideoFrames - initial.droppedVideoFrames,
+					advanced: video.currentTime - initialTime,
 					frames: intervals.length,
 					elapsedMs: performance.now() - startedAt,
 					p50: percentile(0.5),
@@ -176,15 +217,16 @@ test("preview playback keeps frame pacing on a 4K source", async () => {
 					worst: sorted.length ? sorted[sorted.length - 1] : 0,
 					dropped: intervals.filter((value) => value >= droppedFrameMs).length,
 					// Confirms the measurement happened while the preview was really playing.
-					playingVideoTime: video?.currentTime ?? 0,
+					playingVideoTime: video.currentTime,
 				};
 			},
-			{ seconds: PLAYBACK_SECONDS, droppedFrameMs: DROPPED_FRAME_MS },
+			{ seconds: PLAYBACK_SECONDS, droppedFrameMs: DROPPED_FRAME_MS, useProxy },
 		);
 
 		const fps = result.elapsedMs > 0 ? (result.frames / result.elapsedMs) * 1000 : 0;
 		console.log(
 			`PLAYBACK_PERF fps=${fps.toFixed(1)} p50=${result.p50.toFixed(1)}ms ` +
+				`proxy=${useProxy} decoderDrops=${result.mediaDrops}/${result.mediaFrames} advanced=${result.advanced.toFixed(2)}s ` +
 				`p95=${result.p95.toFixed(1)}ms worst=${result.worst.toFixed(1)}ms ` +
 				`dropped=${result.dropped}/${result.frames} videoTime=${result.playingVideoTime.toFixed(2)}s`,
 		);
@@ -192,6 +234,26 @@ test("preview playback keeps frame pacing on a 4K source", async () => {
 		// The preview has to have advanced for the pacing numbers to mean anything.
 		expect(result.playingVideoTime).toBeGreaterThan(0.5);
 		expect(result.frames).toBeGreaterThan(10);
+		if (useProxy) {
+			expect(result.advanced).toBeGreaterThanOrEqual(PLAYBACK_SECONDS * 0.9);
+			expect(
+				((result.mediaFrames - result.mediaDrops) * 1000) / result.elapsedMs,
+			).toBeGreaterThanOrEqual(30);
+			await page.keyboard.press("Space");
+			await page.waitForFunction(() => {
+				const original = document.querySelector("video");
+				const copy = document.querySelector<HTMLVideoElement>(
+					"video[data-preview-proxy-media]",
+				);
+				return (
+					original?.paused &&
+					original.videoWidth === 3840 &&
+					!original.seeking &&
+					copy?.paused &&
+					Math.abs(original.currentTime - copy.currentTime) < 0.15
+				);
+			});
+		}
 
 		if (fps < MIN_MEASURABLE_FPS) {
 			console.warn(

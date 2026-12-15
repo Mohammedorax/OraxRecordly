@@ -7,6 +7,14 @@ const run = promisify(execFile);
 const MAX_BYTES = 512 * 1024 * 1024;
 const RESERVE_BYTES = 1024 * 1024 * 1024;
 
+// Budget 6 Mbps for the 3.2 Mbps video, copied AAC and container overhead.
+// Leave extra headroom for the encoder buffer and the final MP4 index.
+export function previewByteLimit(seconds: number) {
+	if (!Number.isFinite(seconds) || seconds <= 0 || seconds > 900)
+		throw new RangeError("Invalid preview duration");
+	return Math.min(MAX_BYTES, 8 * 1024 ** 2 + Math.ceil(seconds * 750_000));
+}
+
 interface Stream {
 	codec_type: string;
 	codec_name: string;
@@ -113,8 +121,8 @@ export async function preparePreviewProxy(
 		const { bavail, bsize } = await fs.statfs(dir);
 		return bavail * bsize;
 	};
-	if ((await available()) < MAX_BYTES + RESERVE_BYTES)
-		throw new Error("Insufficient preview space");
+	const limit = previewByteLimit(Number(source.video.duration));
+	if ((await available()) < limit + RESERVE_BYTES) throw new Error("Insufficient preview space");
 	const monitor = setInterval(() => {
 		void available().then(
 			(bytes) => {
@@ -158,6 +166,12 @@ export async function preparePreviewProxy(
 				"libx264",
 				"-preset",
 				"veryfast",
+				// Short-lived previews prioritize decoder latency over compression.
+				// Avoid B-frame reorder buffers on playback and after every seek.
+				"-tune",
+				"fastdecode",
+				"-bf",
+				"0",
 				"-threads",
 				"2",
 				"-crf",
@@ -171,7 +185,7 @@ export async function preparePreviewProxy(
 				"-c:a",
 				"copy",
 				"-fs",
-				String(MAX_BYTES),
+				String(limit),
 				output,
 			],
 			{ ...options, timeout: 15 * 60_000 },
@@ -183,7 +197,7 @@ export async function preparePreviewProxy(
 			original.mtimeMs !== current.mtimeMs ||
 			original.ino !== current.ino ||
 			original.dev !== current.dev ||
-			(await fs.stat(output)).size > MAX_BYTES ||
+			(await fs.stat(output)).size > limit ||
 			!matchesProxy(source, result)
 		) {
 			throw new Error("Preview does not match original");

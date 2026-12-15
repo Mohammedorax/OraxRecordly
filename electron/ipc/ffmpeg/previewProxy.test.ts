@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matchesProxy, proxyMedia } from "./previewProxy";
+import { matchesProxy, previewByteLimit, proxyMedia } from "./previewProxy";
 
 const video = {
 	codec_type: "video",
@@ -22,6 +22,14 @@ const audio = {
 };
 
 describe("preview proxy validation", () => {
+	it("bounds short previews without reserving the entire 15-minute budget", () => {
+		expect(previewByteLimit(12)).toBeLessThan(17 * 1024 ** 2);
+		expect(previewByteLimit(60)).toBeGreaterThan(previewByteLimit(12));
+		expect(previewByteLimit(900)).toBe(512 * 1024 ** 2);
+		for (const duration of [0, -1, NaN, Infinity, 901]) {
+			expect(() => previewByteLimit(duration)).toThrow(RangeError);
+		}
+	});
 	it("preserves native geometry, track duration and frame count", () => {
 		const source = proxyMedia([video, audio]);
 		expect(source).toBeTruthy();

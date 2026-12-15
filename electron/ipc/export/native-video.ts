@@ -3810,6 +3810,10 @@ export async function probeNativeVideoEncoder(
 	encoderName: string,
 	encodingMode: NativeExportEncodingMode,
 ) {
+	// Probe with a normal video size and cadence. Tiny 64px frames and 1fps
+	// can be rejected by hardware encoders even when desktop capture works.
+	const width = 320;
+	const height = 180;
 	const outputPath = path.join(
 		app.getPath("temp"),
 		`recordly-export-probe-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.mp4`,
@@ -3817,9 +3821,9 @@ export async function probeNativeVideoEncoder(
 	const args = buildNativeVideoExportArgs(
 		encoderName,
 		{
-			width: 64,
-			height: 64,
-			frameRate: 1,
+			width,
+			height,
+			frameRate: 30,
 			bitrate: 1_500_000,
 			encodingMode,
 		},
@@ -3841,8 +3845,17 @@ export async function probeNativeVideoEncoder(
 			resolve(false);
 		}, 15000);
 
+		// A driver can reject the encoder before stdin drains. Treat a broken
+		// pipe as a failed probe so the next encoder can be tried safely.
+		let failed = false;
+		process.stdin.on("error", () => {
+			failed = true;
+		});
+		process.on("error", () => {
+			failed = true;
+		});
 		process.stderr.on("data", (chunk: Buffer) => {
-			stderrOutput += chunk.toString();
+			stderrOutput = (stderrOutput + chunk.toString()).slice(-4096);
 		});
 
 		process.on("close", (code) => {
@@ -3854,10 +3867,10 @@ export async function probeNativeVideoEncoder(
 					stderrOutput.trim(),
 				);
 			}
-			resolve(code === 0);
+			resolve(!failed && code === 0);
 		});
 
-		process.stdin.end(Buffer.alloc(getNativeVideoInputByteSize(64, 64), 0));
+		process.stdin.end(Buffer.alloc(getNativeVideoInputByteSize(width, height), 0));
 	});
 }
 

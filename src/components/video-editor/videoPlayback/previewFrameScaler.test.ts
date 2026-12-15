@@ -34,6 +34,29 @@ afterEach(() => {
 });
 
 describe("preview frame scaling", () => {
+	it("keeps the next frame requested between draws and ignores stale callbacks", () => {
+		const { scaler, video, drawImage, sprite } = fixture();
+		const proxy = { ...video, videoWidth: 1280, videoHeight: 720, paused: false };
+		scaler.setInput(proxy as unknown as HTMLVideoElement);
+		scaler.update("performance");
+		const callback = proxy.requestVideoFrameCallback.mock.calls[0][0];
+		callback();
+		callback();
+		expect(proxy.requestVideoFrameCallback).toHaveBeenCalledTimes(3);
+		expect(drawImage).toHaveBeenCalledTimes(1);
+		scaler.update("performance");
+		expect(drawImage).toHaveBeenCalledTimes(2);
+		proxy.paused = true;
+		callback();
+		expect(proxy.requestVideoFrameCallback).toHaveBeenCalledTimes(3);
+		scaler.setInput(video as unknown as HTMLVideoElement);
+		proxy.paused = false;
+		callback();
+		expect(proxy.requestVideoFrameCallback).toHaveBeenCalledTimes(3);
+		scaler.dispose();
+		sprite.destroy();
+	});
+
 	it("keeps 4K texture geometry during proxy playback and restores original detail on pause", () => {
 		const { scaler, sprite, video, drawImage } = fixture();
 		const proxy = { ...video, videoWidth: 1280, videoHeight: 720 };
