@@ -47,6 +47,25 @@ it("does not recover a canceled recording after a failed unlink", async () => {
 	expect(await fs.readdir(dir)).toEqual([]);
 });
 
+it("keeps the flushed original if a non-linking drive runs out of space", async () => {
+	vi.spyOn(fs, "link").mockRejectedValueOnce(Object.assign(new Error(), { code: "ENOTSUP" }));
+	vi.spyOn(fs, "copyFile").mockRejectedValueOnce(Object.assign(new Error(), { code: "ENOSPC" }));
+	await expect(storeCompleteRecording(dir, name, bytes("take"))).rejects.toThrow("Saved copy:");
+	const files = await fs.readdir(dir);
+	expect(files).toHaveLength(1);
+	expect(await fs.readFile(path.join(dir, files[0]), "utf8")).toBe("take");
+});
+
+it("copies exclusively on drives without hard links", async () => {
+	vi.spyOn(fs, "link").mockRejectedValue(Object.assign(new Error(), { code: "ENOTSUP" }));
+	const file = await storeCompleteRecording(dir, name, bytes("take"));
+	await expect(storeCompleteRecording(dir, name, bytes("new"))).rejects.toMatchObject({
+		code: "EEXIST",
+	});
+	expect(await fs.readdir(dir)).toEqual([name]);
+	expect(await fs.readFile(file, "utf8")).toBe("take");
+});
+
 it("never overwrites a recording with the same timestamp", async () => {
 	const file = await storeCompleteRecording(dir, name, bytes("first"));
 	await expect(storeCompleteRecording(dir, name, bytes("second"))).rejects.toMatchObject({

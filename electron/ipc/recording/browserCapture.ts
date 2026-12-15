@@ -25,6 +25,9 @@ async function publish(source: string, target: string) {
 		if (!["EPERM", "ENOTSUP", "EOPNOTSUPP", "EXDEV", "ENOSYS"].includes(code ?? ""))
 			throw error;
 		await fs.copyFile(source, target, constants.COPYFILE_EXCL);
+		// The fallback created a separate file. Flushing the source alone cannot
+		// guarantee the copy is durable before the recovery input is removed.
+		await syncFile(target);
 	}
 }
 
@@ -42,12 +45,31 @@ export async function storeCompleteRecording(directory: string, name: unknown, d
 	const target = resolveRecordedVideoStoragePath(directory, name);
 	if (!data.byteLength) throw new Error("Empty recording");
 	const temporary = path.join(directory, `.recordly-save-${randomUUID()}.tmp`);
+	const handle = await fs.open(temporary, "wx", 0o600);
 	try {
-		await fs.writeFile(temporary, Buffer.from(data), { flag: "wx", mode: 0o600, flush: true });
-		await publish(temporary, target);
-	} finally {
+		try {
+			await handle.writeFile(Buffer.from(data));
+			await handle.sync();
+		} finally {
+			await handle.close();
+		}
+	} catch (error) {
 		await fs.unlink(temporary).catch(() => undefined);
+		throw error;
 	}
+	try {
+		await publish(temporary, target);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+			throw Object.assign(
+				new Error(`Recording could not be published. Saved copy: ${temporary}`),
+				{ cause: error },
+			);
+		}
+		await fs.unlink(temporary).catch(() => undefined);
+		throw error;
+	}
+	await fs.unlink(temporary).catch(() => undefined);
 	return target;
 }
 
