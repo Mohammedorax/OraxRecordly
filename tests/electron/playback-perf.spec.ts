@@ -123,7 +123,8 @@ test("preview playback keeps frame pacing on a 4K source", async () => {
 			RECORDLY_USER_DATA_DIR: userDataDirectory,
 			RECORDLY_TEST_RECORDINGS_DIR: recordingsDirectory,
 		},
-		stdio: ["ignore", "pipe", "pipe"],
+		// No readers are attached. A full log pipe can block the Electron process.
+		stdio: "ignore",
 	});
 
 	let browser: Awaited<ReturnType<typeof chromium.connectOverCDP>> | null = null;
@@ -235,24 +236,31 @@ test("preview playback keeps frame pacing on a 4K source", async () => {
 		expect(result.playingVideoTime).toBeGreaterThan(0.5);
 		expect(result.frames).toBeGreaterThan(10);
 		if (useProxy) {
+			await page.keyboard.press("Space");
+			await page.waitForFunction(
+				() => {
+					const original = document.querySelector<HTMLVideoElement>(
+						"video:not([data-preview-proxy-media])",
+					);
+					const copy = document.querySelector<HTMLVideoElement>(
+						"video[data-preview-proxy-media]",
+					);
+					return (
+						original?.paused &&
+						original.videoWidth === 3840 &&
+						!original.seeking &&
+						copy?.paused &&
+						Math.abs(original.currentTime - copy.currentTime) < 0.15
+					);
+				},
+				undefined,
+				// The paused editor parks its rendering loop. Poll media state independently.
+				{ polling: 100, timeout: 60_000 },
+			);
 			expect(result.advanced).toBeGreaterThanOrEqual(PLAYBACK_SECONDS * 0.9);
 			expect(
 				((result.mediaFrames - result.mediaDrops) * 1000) / result.elapsedMs,
 			).toBeGreaterThanOrEqual(30);
-			await page.keyboard.press("Space");
-			await page.waitForFunction(() => {
-				const original = document.querySelector("video");
-				const copy = document.querySelector<HTMLVideoElement>(
-					"video[data-preview-proxy-media]",
-				);
-				return (
-					original?.paused &&
-					original.videoWidth === 3840 &&
-					!original.seeking &&
-					copy?.paused &&
-					Math.abs(original.currentTime - copy.currentTime) < 0.15
-				);
-			});
 		}
 
 		if (fps < MIN_MEASURABLE_FPS) {

@@ -1,4 +1,5 @@
 import { type NativeVideoMetadataProbe, probeNativeVideoMetadata } from "../ffmpeg/metadata";
+import { openRenderCheckpoints } from "./renderCheckpoints";
 
 export {
 	type NativeVideoMetadataProbe,
@@ -318,6 +319,7 @@ export interface NativeVideoStreamStatsProbe {
 }
 
 export interface NativeStaticLayoutChunkMetric {
+	restored?: boolean;
 	index: number;
 	startSec: number;
 	durationSec: number;
@@ -341,6 +343,7 @@ export interface NativeStaticLayoutExportMetrics extends NativeVideoAudioMuxMetr
 }
 
 export interface NativeStaticLayoutExportSession {
+	discardCheckpoints?: boolean;
 	sender?: WebContents;
 	terminating: boolean;
 	currentProcess: ReturnType<typeof spawn> | null;
@@ -3126,6 +3129,11 @@ export async function exportNativeStaticLayoutVideo(
 		currentProcess: null,
 	};
 	const chunkDirectory = path.join(app.getPath("temp"), sessionId);
+	const checkpointState: { current: Awaited<ReturnType<typeof openRenderCheckpoints>> } = {
+		current: null,
+	};
+	const originalInput = options.inputPath;
+	const completedParts: NativeStaticLayoutChunkMetric[] = [];
 	const concatListPath = path.join(chunkDirectory, "chunks.txt");
 	const videoOnlyPath = path.join(app.getPath("temp"), `${sessionId}.mp4`);
 	const ffprobePath = getFfprobeBinaryPath();
@@ -3144,6 +3152,93 @@ export async function exportNativeStaticLayoutVideo(
 			targetFrames: Math.ceil(options.durationSec * options.frameRate),
 		});
 		videoOutputValidated = true;
+	};
+	const renderCpu = async (config: NativeStaticLayoutExportArgsConfig) => {
+		const render = (part: NativeStaticLayoutExportArgsConfig) =>
+			runFfmpegWithMetrics(
+				ffmpegPath,
+				part.staticBackgroundPath
+					? buildNativePrecompositedStaticLayoutArgs(part, "cpu")
+					: buildNativeScalePadStaticLayoutArgs(part, "cpu"),
+				15 * 60 * 1000,
+				session,
+			);
+		// Concat needs space for both the parts and assembled video. Keep the
+		// existing one-pass route on constrained volumes or fractional frame grids.
+		if (
+			chunks.length < 2 ||
+			!Number.isInteger(options.frameRate) ||
+			chunks.length > 720 ||
+			chunks.some((chunk) => chunk.durationSec * options.frameRate < 1)
+		)
+			return render(config);
+		const disk = await fs.statfs(chunkDirectory).catch(() => null);
+		if (
+			!disk ||
+			disk.bavail * disk.bsize <
+				512 * 1024 ** 2 + ((options.durationSec * options.bitrate) / 8) * 2.5
+		)
+			return render(config);
+		const checkpoint = await openRenderCheckpoints(
+			app.getPath("userData"),
+			{ ...config, inputPath: originalInput },
+			chunkDurationSec,
+			ffmpegPath,
+		).catch(() => null);
+		if (!checkpoint) return render(config);
+		checkpointState.current = checkpoint;
+		const started = getNowMs();
+		const lines: string[] = [];
+		for (const chunk of chunks) {
+			if (session.terminating) throw new Error("Native static layout export was cancelled");
+			const outputPath = getStaticLayoutChunkOutputPath(chunkDirectory, chunk.index);
+			const partStart = getNowMs();
+			const restored = await checkpoint.restore(chunk.index, outputPath).catch((error) => {
+				if (error.code === "EEXIST") throw error;
+				return false;
+			});
+			if (!restored) {
+				const result = await render({
+					...config,
+					outputPath,
+					startSec: chunk.startSec,
+					durationSec: chunk.durationSec,
+				});
+				if (!result.success) throw new Error(getFfmpegFailureMessage(result));
+				await validateNativeVideoOutputFile(ffprobePath, outputPath, {
+					durationSec: chunk.durationSec,
+					targetFrames: Math.ceil(chunk.durationSec * options.frameRate),
+				});
+				await checkpoint.save(chunk.index, outputPath).catch(() => undefined);
+			}
+			lines.push(toConcatFileLine(outputPath));
+			completedParts.push({
+				...chunk,
+				backend: config.staticBackgroundPath ? "cpu-static-composite" : "cpu-scale-pad",
+				elapsedMs: getNowMs() - partStart,
+				outputBytes: (await fs.stat(outputPath)).size,
+				restored,
+			});
+			const completed = chunk.startSec + chunk.durationSec;
+			onProgress?.({
+				sessionId,
+				backend: config.staticBackgroundPath ? "cpu-static-composite" : "cpu-scale-pad",
+				currentFrame: Math.ceil(completed * options.frameRate),
+				totalFrames: Math.ceil(options.durationSec * options.frameRate),
+				percentage: (95 * completed) / options.durationSec,
+			});
+		}
+		if (session.terminating) throw new Error("Native static layout export was cancelled");
+		if (!(await checkpoint.unchanged())) throw new Error("Recording changed during export");
+		await fs.writeFile(concatListPath, lines.join("\n") + "\n");
+		const result = await runFfmpegWithMetrics(
+			ffmpegPath,
+			buildNativeConcatArgs({ listPath: concatListPath, outputPath: videoOnlyPath }),
+			15 * 60 * 1000,
+			session,
+		);
+		metrics.concatExecMs = result.elapsedMs;
+		return { ...result, elapsedMs: getNowMs() - started };
 	};
 
 	try {
@@ -3519,12 +3614,14 @@ export async function exportNativeStaticLayoutVideo(
 			const composite = { ...fullConfig, staticBackgroundPath, maskPath };
 			let compositeBackend: "cpu" | "cuda" = process.platform === "darwin" ? "cpu" : "cuda";
 			const renderComposite = () =>
-				runFfmpegWithMetrics(
-					ffmpegPath,
-					buildNativePrecompositedStaticLayoutArgs(composite, compositeBackend),
-					15 * 60 * 1000,
-					session,
-				);
+				compositeBackend === "cpu"
+					? renderCpu(composite)
+					: runFfmpegWithMetrics(
+							ffmpegPath,
+							buildNativePrecompositedStaticLayoutArgs(composite, compositeBackend),
+							15 * 60 * 1000,
+							session,
+						);
 			let fullResult = await renderComposite();
 			metrics.chunkExecMs += fullResult.elapsedMs;
 			// FFmpeg builds without NVENC may reject private options (e.g. -rc)
@@ -3559,14 +3656,14 @@ export async function exportNativeStaticLayoutVideo(
 		} else if (!didRenderVideo) {
 			const cpuOnly = process.platform === "darwin";
 			let fullBackend: NativeStaticLayoutBackend = cpuOnly ? "cpu-scale-pad" : "cuda-overlay";
-			let fullResult = await runFfmpegWithMetrics(
-				ffmpegPath,
-				cpuOnly
-					? buildNativeScalePadStaticLayoutArgs(fullConfig, "cpu")
-					: buildNativeCudaOverlayStaticLayoutArgs(fullConfig),
-				15 * 60 * 1000,
-				session,
-			);
+			let fullResult = cpuOnly
+				? await renderCpu(fullConfig)
+				: await runFfmpegWithMetrics(
+						ffmpegPath,
+						buildNativeCudaOverlayStaticLayoutArgs(fullConfig),
+						15 * 60 * 1000,
+						session,
+					);
 			metrics.chunkExecMs += fullResult.elapsedMs;
 			let fallbackReason: string | undefined;
 			if (
@@ -3596,12 +3693,7 @@ export async function exportNativeStaticLayoutVideo(
 				fullBackend = "cpu-scale-pad";
 				fallbackReason = "cuda-unavailable";
 				metrics.fallbackChunkCount++;
-				fullResult = await runFfmpegWithMetrics(
-					ffmpegPath,
-					buildNativeScalePadStaticLayoutArgs(fullConfig, "cpu"),
-					15 * 60 * 1000,
-					session,
-				);
+				fullResult = await renderCpu(fullConfig);
 				metrics.chunkExecMs += fullResult.elapsedMs;
 			}
 
@@ -3704,6 +3796,11 @@ export async function exportNativeStaticLayoutVideo(
 			}
 		}
 
+		if (completedParts.length) {
+			metrics.chunkCount = completedParts.length;
+			metrics.chunkDurationSec = chunkDurationSec;
+			metrics.chunks = completedParts;
+		}
 		const videoOnlyStat = await fs.stat(videoOnlyPath);
 		metrics.videoOnlyBytes = videoOnlyStat.size;
 		if (!videoOutputValidated) {
@@ -3753,6 +3850,9 @@ export async function exportNativeStaticLayoutVideo(
 		throw error;
 	} finally {
 		releaseExportActivity(`static:${sessionId}`);
+		await checkpointState.current?.close(
+			Boolean(outputPathToKeep || session.discardCheckpoints),
+		);
 		await fs.rm(chunkDirectory, { force: true, recursive: true }).catch(() => undefined);
 		if (outputPathToKeep !== videoOnlyPath) {
 			await removeTemporaryExportFile(videoOnlyPath);

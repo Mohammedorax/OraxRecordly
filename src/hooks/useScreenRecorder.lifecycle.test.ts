@@ -146,6 +146,12 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("screen recorder lifecycle", () => {
+	it("reports frame discards for a silent browser capture without a separate audio stream", async () => {
+		const { api, track } = setup();
+		Object.assign(track, { stats: { discardedFrames: 7 } });
+		await startRecording(api);
+		expect(renderRecorder().getCaptureDrops()).toBe(7);
+	});
 	it("holds the quit guard through both native deletion and the final microphone event", async () => {
 		const { api } = setup({ native: true });
 		let deleted!: () => void;

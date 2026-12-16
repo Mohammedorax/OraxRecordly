@@ -37,10 +37,10 @@ vi.mock("../ffmpeg/previewProxy", () => ({ preparePreviewProxy: state.build }));
 describe("temporary preview ownership", () => {
 	let input: string;
 	let sender: EventEmitter;
-	const run = (action: string, caller = sender, source = input) => {
+	const run = (action: string, caller = sender, source = input, start = 0) => {
 		const handler = state.handlers.get(`${action}-preview-proxy`);
 		if (!handler) throw new Error("Missing handler");
-		return handler({ sender: caller }, source);
+		return handler({ sender: caller }, source, start);
 	};
 
 	beforeEach(async () => {
@@ -57,6 +57,20 @@ describe("temporary preview ownership", () => {
 	afterEach(async () => {
 		expect(await fs.readFile(input, "utf8")).toBe("original");
 		await fs.rm(state.root, { recursive: true, force: true });
+	});
+
+	it("keeps one adjacent preview and ignores a stale release after a seek", async () => {
+		const first = await run("create");
+		const next = await run("create", sender, input, 30);
+		expect(await fs.readFile(first.path, "utf8")).toBe("copy");
+		const third = await run("create", sender, input, 60);
+		await run("release");
+		await expect(fs.stat(first.path)).rejects.toMatchObject({ code: "ENOENT" });
+		expect(await fs.readFile(next.path, "utf8")).toBe("copy");
+		expect(await fs.readFile(third.path, "utf8")).toBe("copy");
+		await run("release", sender, input, 30);
+		await run("release", sender, input, 60);
+		expect(await fs.readdir(state.root)).toEqual(["original.mp4"]);
 	});
 
 	it("allows only the creating window and original source to release its preview", async () => {

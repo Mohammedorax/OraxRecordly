@@ -395,7 +395,7 @@ interface Window {
 			startSeconds?: number,
 			quality?: 540 | 720,
 		) => Promise<{ success: boolean; path?: string; error?: string }>;
-		releasePreviewProxy: (sourcePath: string) => Promise<void>;
+		releasePreviewProxy: (sourcePath: string, start?: number) => Promise<void>;
 		readLocalFile: (
 			filePath: string,
 		) => Promise<{ success: boolean; data?: Uint8Array; error?: string }>;

@@ -1,7 +1,13 @@
-export const PREVIEW_WINDOW_SECONDS = 120;
+export const PREVIEW_WINDOW_SECONDS = 30;
 export const MAX_PREVIEW_SOURCE_SECONDS = 24 * 60 * 60;
 
 export type ProxyQuality = 540 | 720;
+
+// Captions, keystrokes and simple annotations are DOM layers above the
+// preview. Unknown and privacy-sensitive effects must stay on the compositor.
+export function needsCompositedAnnotations(regions: readonly { type: string }[]) {
+	return regions.some(({ type }) => type !== "text" && type !== "figure" && type !== "image");
+}
 
 // Only bypass composition when the entire frame can be shown unmodified.
 // In particular a crop or redaction must never expose the original pixels.

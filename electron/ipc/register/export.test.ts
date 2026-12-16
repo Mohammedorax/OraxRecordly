@@ -128,13 +128,20 @@ it("releases only the abandoned renderer's native exports on crash and close", a
 		expect(second.child.kill).not.toHaveBeenCalled();
 		await handlers.get("native-static-layout-export-cancel")!(first.event, "layout");
 		expect(layout.terminating).toBe(false);
+		expect(layout).not.toHaveProperty("discardCheckpoints");
+		const cancelled = { ...layout };
+		nativeStaticLayoutExportSessions.set("cancelled", cancelled);
+		await handlers.get("native-static-layout-export-cancel")!(second.event, "cancelled");
+		expect(cancelled).toMatchObject({ terminating: true, discardCheckpoints: true });
 		second.sender.emit("destroyed");
 		expect(second.child.kill).toHaveBeenCalledOnce();
 		expect(layout.terminating).toBe(true);
+		expect(layout).not.toHaveProperty("discardCheckpoints");
 		expect(nativeVideoExportSessions.size).toBe(0);
 		expect(getActiveExportActivityCount()).toBe(0);
 	} finally {
 		nativeStaticLayoutExportSessions.delete("layout");
+		nativeStaticLayoutExportSessions.delete("cancelled");
 		await cancel(first.event, first.id);
 		await cancel(second.event, second.id);
 	}

@@ -135,9 +135,13 @@ import {
 } from "./videoPlayback/motionSmoothing";
 import { updateOverlayIndicator } from "./videoPlayback/overlayUtils";
 import { PreviewFrameScaler } from "./videoPlayback/previewFrameScaler";
-import { attachPreviewProxy, type PreviewStatus } from "./videoPlayback/previewProxy";
+import { attachPreviewProxy, type PreviewStatus, previewDelay } from "./videoPlayback/previewProxy";
 import { PreviewVideoSource } from "./videoPlayback/previewVideoSource";
-import { canPresentProxyDirectly, previewWindowStart } from "./videoPlayback/proxyPlan";
+import {
+	canPresentProxyDirectly,
+	needsCompositedAnnotations,
+	previewWindowStart,
+} from "./videoPlayback/proxyPlan";
 import { getSceneEffectMetrics } from "./videoPlayback/sceneEffects";
 import {
 	resolvePreviewMotionMode,
@@ -534,6 +538,11 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 		const [proxyStatus, setProxyStatus] = useState<PreviewStatus | null>(null);
 		const [playingProxy, setPlayingProxy] = useState<HTMLVideoElement | null>(null);
 		const directProxyRef = useRef(false);
+		const proxyLayer = useRef<HTMLDivElement | null>(null);
+		const compositeAnnotations = useMemo(
+			() => needsCompositedAnnotations(annotationRegions),
+			[annotationRegions],
+		);
 		const [deferPreview, setDeferPreview] = useState(() => document.hidden);
 		const proxyQuality = previewQuality === "economy" ? 540 : 720;
 		// Explicit 1080p and native selections take priority over a 720p proxy.
@@ -2206,16 +2215,20 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 				return;
 			let release: (() => void) | void;
 			// Ignore intermediate scrub positions rather than spawning a transcoder for each one.
-			const timer = setTimeout(() => {
-				release = attachPreviewProxy(
-					video,
-					videoPath,
-					transport,
-					proxyStart,
-					proxyQuality,
-					setProxyStatus,
-				);
-			}, 350);
+			const timer = setTimeout(
+				() => {
+					release = attachPreviewProxy(
+						video,
+						videoPath,
+						transport,
+						proxyStart,
+						proxyQuality,
+						setProxyStatus,
+						proxyLayer.current,
+					);
+				},
+				previewDelay(video, proxyStart),
+			);
 			return () => {
 				clearTimeout(timer);
 				release?.();
@@ -2308,6 +2321,12 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 				}
 				const adaptive = adaptiveRef.current;
 				const activeVideo = clipPlaybackRef.current?.activeVideo ?? videoRef.current;
+				// A paused 4K seek may decode a long GOP. Leave the GPU to the
+				// decoder until handleSeeked wakes the ticker for the exact frame.
+				if (activeVideo?.seeking && activeVideo.paused && !isPlayingRef.current) {
+					app.ticker.stop();
+					return;
+				}
 				if (adaptive) {
 					const mode = qualityRef.current;
 					const playing = isPlayingRef.current;
@@ -2694,10 +2713,8 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			canPresentProxyDirectly(
 				cropRegion,
 				zoomRegions.length > 0 ||
-					annotationRegions.length > 0 ||
-					autoCaptions.length > 0 ||
+					compositeAnnotations ||
 					(showCursor && cursorTelemetry.length > 0) ||
-					keycastEvents.length > 0 ||
 					clipTransitionWindows.length > 0,
 				borderRadius,
 			)
@@ -2856,6 +2873,11 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 						filter: staticShadow ? "none" : sceneEffects.shadowFilter,
 						visibility: isGap || directProxy ? "hidden" : "visible",
 					}}
+				/>
+				<div
+					ref={proxyLayer}
+					aria-hidden="true"
+					className="pointer-events-none absolute inset-0"
 				/>
 				{/* Only render overlay after PIXI and video are fully initialized */}
 				{pixiReady && videoReady && (

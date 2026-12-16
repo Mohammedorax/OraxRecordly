@@ -22,11 +22,11 @@ const audio = {
 };
 
 describe("preview proxy validation", () => {
-	it("reserves only the active two-minute window", () => {
+	it("bounds the initial transcode and disk reservation to thirty seconds", () => {
 		expect(previewByteLimit(12)).toBeLessThan(17 * 1024 ** 2);
-		expect(previewByteLimit(60)).toBeGreaterThan(previewByteLimit(12));
-		expect(previewByteLimit(120)).toBeLessThanOrEqual(96 * 1024 ** 2);
-		for (const duration of [0, -1, NaN, Infinity, 121]) {
+		expect(previewByteLimit(30)).toBeGreaterThan(previewByteLimit(12));
+		expect(previewByteLimit(30)).toBeLessThan(30 * 1024 ** 2);
+		for (const duration of [0, -1, NaN, Infinity, 31]) {
 			expect(() => previewByteLimit(duration)).toThrow(RangeError);
 		}
 	});

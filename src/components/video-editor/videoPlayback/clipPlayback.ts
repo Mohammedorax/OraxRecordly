@@ -77,6 +77,29 @@ export function createClipPlayback({
 		return durationMs;
 	};
 
+	const readMediaTime = () => {
+		if (!activeClip || video.seeking) return;
+		// Reaching the end of a temporary window is not the end of a clip.
+		// Continue on the original until the next window is ready.
+		const sourceSeconds =
+			video === original
+				? video.currentTime
+				: video.ended
+					? proxyEnd
+					: Math.min(proxyEnd, proxyStart + video.currentTime);
+		timeMs =
+			video.ended && video === original
+				? activeClip.endMs
+				: Math.min(
+						activeClip.endMs,
+						Math.max(
+							activeClip.startMs,
+							activeClip.startMs +
+								(sourceSeconds * 1000 - getClipSourceStartMs(activeClip)) /
+									activeClip.speed,
+						),
+					);
+	};
 	const pause = () => {
 		playRequest++;
 		playing = false;
@@ -84,6 +107,8 @@ export function createClipPlayback({
 		request = null;
 		video.pause();
 		if (video !== original) {
+			// The media clock can advance between the last animation frame and pause.
+			readMediaTime();
 			selectVideo(original);
 			sync(true);
 		}
@@ -185,28 +210,7 @@ export function createClipPlayback({
 		// Follow the media inside footage (buffering must not skip content).
 		// With no clips loaded, elapsed real time is the fallback clock.
 		if (!activeClip) timeMs += now - lastTick;
-		else if (!video.seeking) {
-			// Reaching the end of a temporary window is not the end of a clip.
-			// Continue on the original until the next window is ready.
-			const sourceSeconds =
-				video === original
-					? video.currentTime
-					: video.ended
-						? proxyEnd
-						: Math.min(proxyEnd, proxyStart + video.currentTime);
-			timeMs =
-				video.ended && video === original
-					? activeClip.endMs
-					: Math.min(
-							activeClip.endMs,
-							Math.max(
-								activeClip.startMs,
-								activeClip.startMs +
-									(sourceSeconds * 1000 - getClipSourceStartMs(activeClip)) /
-										activeClip.speed,
-							),
-						);
-		}
+		else readMediaTime();
 		timeMs = Math.min(duration(), timeMs);
 		lastTick = now;
 		sync();

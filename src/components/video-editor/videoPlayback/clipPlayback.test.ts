@@ -142,8 +142,11 @@ describe("clip timeline playback", () => {
 		proxy.currentTime = 5;
 		advance(3000);
 		expect(onTime).toHaveBeenLastCalledWith(125, 125);
+		// Media keeps advancing when the UI misses an animation frame.
+		proxy.currentTime = 5.25;
 		playback.pause();
-		expect(video.currentTime).toBeCloseTo(125);
+		expect(video.currentTime).toBeCloseTo(125.25);
+		expect(onTime).toHaveBeenLastCalledWith(125.25, 125.25);
 		await playback.play();
 		playback.seek(20);
 		expect(playback.activeVideo).toBe(video);

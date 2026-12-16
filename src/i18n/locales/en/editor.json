@@ -555,7 +555,7 @@
 		"keep": "Close this panel and reopen Export to save again before leaving the editor.",
 		"confirmDiscard": "Confirm discard",
 		"storageError": "Could not update the saved queue. Check your settings before the next run.",
-		"recovery": "After restart, run the queue manually and choose where to save each file. Rendering starts from the beginning.",
+		"recovery": "After restart, run the queue and choose a destination. Long software exports with a static layout can reuse completed parts for 24 hours if the source and settings are unchanged. Canceling clears checkpoints.",
 		"temporary": "Queues for unsaved projects or projects without a valid ID are temporary."
 	}
 }

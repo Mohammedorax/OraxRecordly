@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { attachPreviewProxy } from "./previewProxy";
-import { canPresentProxyDirectly } from "./proxyPlan";
+import { canPresentProxyDirectly, needsCompositedAnnotations } from "./proxyPlan";
 
 it("keeps cropped, masked or annotated footage on the compositor", () => {
 	const full = { x: 0, y: 0, width: 1, height: 1 };
@@ -10,6 +10,11 @@ it("keeps cropped, masked or annotated footage on the compositor", () => {
 	expect(canPresentProxyDirectly({ ...full, height: 0.99 }, false, 0)).toBe(false);
 	expect(canPresentProxyDirectly(full, true, 0)).toBe(false);
 	expect(canPresentProxyDirectly(full, false, 8)).toBe(false);
+	expect(
+		needsCompositedAnnotations([{ type: "text" }, { type: "image" }, { type: "figure" }]),
+	).toBe(false);
+	expect(needsCompositedAnnotations([{ type: "text" }, { type: "blur" }])).toBe(true);
+	expect(needsCompositedAnnotations([{ type: "unknown" }])).toBe(true);
 });
 
 const url = "http://127.0.0.1:34117/video?i=token";
@@ -55,6 +60,32 @@ afterEach(() => {
 });
 
 describe("temporary preview lifecycle", () => {
+	it("prepares one adjacent file only during playback and reuses it at the boundary", async () => {
+		const { original, proxy, api, transport } = fixture();
+		const layer = { append: vi.fn() } as unknown as HTMLElement;
+		Object.assign(original, { duration: 81 });
+		Object.assign(proxy, { duration: 30, paused: true, currentTime: 3 });
+		const first = attachPreviewProxy(original, url, transport, 0, 720, undefined, layer);
+		await vi.waitFor(() => expect(layer.append).toHaveBeenCalledOnce());
+		proxy.dispatchEvent(new Event("loadeddata"));
+		proxy.dispatchEvent(new Event("timeupdate"));
+		expect(api.createPreviewProxy).toHaveBeenCalledOnce();
+		Object.assign(proxy, { paused: false });
+		proxy.dispatchEvent(new Event("timeupdate"));
+		proxy.dispatchEvent(new Event("timeupdate"));
+		expect(api.createPreviewProxy).toHaveBeenLastCalledWith("/tmp/real recording.mp4", 30, 720);
+		Object.assign(proxy, { currentTime: 30 });
+		first?.();
+		const second = attachPreviewProxy(original, url, transport, 30, 720, undefined, layer);
+		await vi.waitFor(() => expect(layer.append).toHaveBeenCalledTimes(2));
+		expect(api.createPreviewProxy).toHaveBeenCalledTimes(2);
+		expect(api.releasePreviewProxy).toHaveBeenCalledExactlyOnceWith(
+			"/tmp/real recording.mp4",
+			0,
+		);
+		second?.();
+		expect(api.releasePreviewProxy).toHaveBeenLastCalledWith("/tmp/real recording.mp4", 30);
+	});
 	it("uses the playhead window and economy tier for a long clip", async () => {
 		const { original, proxy, api, transport, setProxy } = fixture();
 		Object.assign(original, { duration: 3607, videoWidth: 2560, videoHeight: 1440 });
@@ -84,7 +115,10 @@ describe("temporary preview lifecycle", () => {
 		expect(original.src).toBe(url);
 		expect(proxy.removeAttribute).toHaveBeenCalledWith("src");
 		expect(proxy.remove).toHaveBeenCalledOnce();
-		expect(api.releasePreviewProxy).toHaveBeenCalledExactlyOnceWith("/tmp/real recording.mp4");
+		expect(api.releasePreviewProxy).toHaveBeenCalledExactlyOnceWith(
+			"/tmp/real recording.mp4",
+			0,
+		);
 	});
 
 	it("ignores a late proxy after changing projects", async () => {

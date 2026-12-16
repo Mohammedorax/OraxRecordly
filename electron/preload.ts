@@ -228,8 +228,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	},
 	createPreviewProxy: (sourcePath: string, startSeconds?: number, quality?: 540 | 720) =>
 		ipcRenderer.invoke("create-preview-proxy", sourcePath, startSeconds, quality),
-	releasePreviewProxy: (sourcePath: string) =>
-		ipcRenderer.invoke("release-preview-proxy", sourcePath),
+	releasePreviewProxy: (sourcePath: string, start = 0) =>
+		ipcRenderer.invoke("release-preview-proxy", sourcePath, start),
 	readLocalFile: (filePath: string) => {
 		return ipcRenderer.invoke("read-local-file", filePath);
 	},

@@ -2689,7 +2689,8 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 	const getCaptureDrops = useCallback(() => {
 		// Query the existing track only. A cloned stream or second decoder
 		// would compete with the recorder on exactly the devices that struggle.
-		const track = screenStream.current?.getVideoTracks()[0] as
+		const track = (stream.current?.getVideoTracks()[0] ??
+			screenStream.current?.getVideoTracks()[0]) as
 			| (MediaStreamTrack & { stats?: { discardedFrames?: number } })
 			| undefined;
 		const count = track?.stats?.discardedFrames;

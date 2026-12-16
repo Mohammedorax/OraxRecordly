@@ -75,6 +75,12 @@ export function EditorShell(props: Props) {
 	} = props;
 	const library = useRecordingLibrary(project, timeline, ui, appearance);
 	const isRecordingActive = useRecordingActivity();
+	// Stopping the Pixi ticker alone leaves the decoder, project audio and
+	// timeline clock running. Pause the transport before it can compete with
+	// capture or feed the editor's sound back into system audio.
+	useEffect(() => {
+		if (isRecordingActive && ui.isPlaying) ui.videoPlaybackRef.current?.pause();
+	}, [isRecordingActive, ui.isPlaying, ui.videoPlaybackRef]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: Changing the active inspector closes the Videos view.
 	useEffect(() => {
 		library.setOpen(false);

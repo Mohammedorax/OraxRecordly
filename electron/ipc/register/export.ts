@@ -47,6 +47,7 @@ import {
 	settleNativeVideoExportWriteFrameRequest,
 } from "../export/native-video";
 import { moveExportedTempFile, saveExportBuffer } from "../export/publishExport";
+import { pruneRenderCheckpoints } from "../export/renderCheckpoints";
 import { validateExport } from "../export/validateExport";
 import { getFfmpegBinaryPath } from "../ffmpeg/binary";
 import {
@@ -283,6 +284,7 @@ async function registerRendererExportPath(
 }
 
 export function registerExportHandlers() {
+	void pruneRenderCheckpoints(app.getPath("userData")).catch(() => undefined);
 	ipcMain.on("cancel-export-save", ({ sender }) => {
 		exportSaveControllers.get(sender)?.abort();
 		exportSaveControllers.delete(sender);
@@ -542,7 +544,10 @@ export function registerExportHandlers() {
 
 	ipcMain.handle("native-static-layout-export-cancel", async (event, sessionId: string) => {
 		const session = nativeStaticLayoutExportSessions.get(sessionId);
-		if (session?.sender === event.sender) cancelStaticLayoutExport(session);
+		if (session?.sender === event.sender) {
+			session.discardCheckpoints = true;
+			cancelStaticLayoutExport(session);
+		}
 		return { success: true };
 	});
 

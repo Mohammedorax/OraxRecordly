@@ -2,6 +2,7 @@ import { cacheBudgetMiB } from "@/lib/performancePreferences";
 import { WAVEFORM_DEFAULT_PEAK_COUNT } from "../../timeline/core/constants";
 import type { AudioPeaksData } from "../../timeline/core/timelineTypes";
 import { getAudioResourceCacheScope, getAudioResourceVersionKey } from "../audioResourceVersion";
+import { streamWaveform } from "./streamWaveform";
 import WorkerConstructor from "./waveform.worker?worker";
 import { VersionedWaveformCache } from "./waveformCache";
 
@@ -125,7 +126,33 @@ export class WaveformGenerator {
 						throw new Error(`Failed to load media: ${response.status}`);
 					}
 
-					const arrayBuffer = await response.arrayBuffer();
+					const bytes = Number(response.headers?.get("content-length"));
+					if (
+						bytes >= 16 * 1024 ** 2 &&
+						/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(url)
+					) {
+						await response.body?.cancel();
+						try {
+							const result = await streamWaveform(
+								url,
+								peakCount,
+								MAX_WAVEFORM_PEAKS,
+								controller.signal,
+							);
+							controller.signal.throwIfAborted();
+							this.peaksCache.setIfCurrent(cacheScope, cacheKey, result);
+							return result;
+						} catch (error) {
+							// Do not fall back to allocating an entire multi-gigabyte movie.
+							controller.signal.throwIfAborted();
+							if (bytes > 64 * 1024 ** 2) throw error;
+						}
+					}
+					const body = response.bodyUsed
+						? await fetch(url, { signal: controller.signal })
+						: response;
+					if (!body.ok) throw new Error(`Failed to load media: ${body.status}`);
+					const arrayBuffer = await body.arrayBuffer();
 					controller.signal.throwIfAborted();
 					this.audioContext ??= new AudioContext();
 					const decoded = await this.audioContext.decodeAudioData(arrayBuffer);

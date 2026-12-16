@@ -9,6 +9,18 @@ import {
 
 export type PreviewStatus = "preparing" | "active" | "fallback";
 
+type PendingPreview = {
+	source: string;
+	start: number;
+	quality: ProxyQuality;
+	build: ReturnType<Window["electronAPI"]["createPreviewProxy"]>;
+	expiry?: ReturnType<typeof setTimeout>;
+};
+const ahead = new WeakMap<HTMLVideoElement, PendingPreview>();
+export function previewDelay(video: HTMLVideoElement, start: number) {
+	return ahead.get(video)?.start === start ? 0 : start === 0 ? 80 : 350;
+}
+
 /** The compressed preview is a disposable playback resource. Never replace the
  * original element's URL, even briefly, as it also supplies project metadata. */
 export function attachPreviewProxy(
@@ -18,6 +30,7 @@ export function attachPreviewProxy(
 	start = 0,
 	quality: ProxyQuality = 720,
 	status?: (value: PreviewStatus) => void,
+	layer?: HTMLElement | null,
 ) {
 	const api = window.electronAPI;
 	const size = proxySize(original.videoWidth, original.videoHeight, quality);
@@ -36,6 +49,20 @@ export function attachPreviewProxy(
 	if (!/\.(mp4|mov)$/i.test(source) || /^(https?:|blob:|data:)/i.test(source))
 		return status?.("fallback");
 	const duration = Math.min(PREVIEW_WINDOW_SECONDS, original.duration - start);
+	const next = start + PREVIEW_WINDOW_SECONDS;
+	const discardAhead = (job: PendingPreview) => {
+		if (ahead.get(original) !== job) return;
+		ahead.delete(original);
+		clearTimeout(job.expiry);
+		void api.releasePreviewProxy(job.source, job.start).catch(() => undefined);
+	};
+	const cached = ahead.get(original);
+	const reusable =
+		cached && cached.source === source && cached.start === start && cached.quality === quality;
+	if (reusable) {
+		clearTimeout(cached.expiry);
+		ahead.delete(original);
+	} else if (cached) discardAhead(cached);
 	status?.("preparing");
 	let released = false;
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -45,6 +72,29 @@ export function attachPreviewProxy(
 	proxy.className = "pointer-events-none absolute left-0 top-0 h-px w-px opacity-0";
 	proxy.setAttribute("aria-hidden", "true");
 	proxy.dataset.previewProxyMedia = "true";
+	// Do not decode or allocate a second video element. Only prepare a file
+	// after playback has actually advanced and the current conversion is done.
+	const prefetch = () => {
+		if (
+			released ||
+			document.hidden ||
+			proxy.paused ||
+			proxy.seeking ||
+			proxy.currentTime < 1 ||
+			next >= original.duration ||
+			ahead.has(original)
+		)
+			return;
+		proxy.removeEventListener("timeupdate", prefetch);
+		const build = api
+			.createPreviewProxy(source, next, quality)
+			.catch(() => ({ success: false }));
+		const job: PendingPreview = { source, start: next, quality, build };
+		ahead.set(original, job);
+		void build.then((result) => {
+			if (!result.success) discardAhead(job);
+		});
+	};
 
 	const release = () => {
 		if (released) return;
@@ -52,12 +102,19 @@ export function attachPreviewProxy(
 		clearTimeout(timer);
 		proxy.removeEventListener("error", fail);
 		proxy.removeEventListener("loadeddata", ready);
+		proxy.removeEventListener("timeupdate", prefetch);
+		const pending = ahead.get(original);
+		if (pending) {
+			if (!document.hidden && (proxy.ended || proxy.currentTime >= duration - 0.15))
+				pending.expiry = setTimeout(() => discardAhead(pending), 2000);
+			else discardAhead(pending);
+		}
 		transport.setProxy(null);
 		proxy.pause();
 		proxy.removeAttribute("src");
 		proxy.load();
 		proxy.remove();
-		void api.releasePreviewProxy(source).catch(() => undefined);
+		void api.releasePreviewProxy(source, start).catch(() => undefined);
 	};
 	const fail = () => {
 		if (released) return;
@@ -77,11 +134,14 @@ export function attachPreviewProxy(
 			return;
 		}
 		transport.setProxy(proxy, start, duration);
+		if (next < original.duration) proxy.addEventListener("timeupdate", prefetch);
 		status?.("active");
 	};
 
 	const prepare = async () => {
-		const result = await api.createPreviewProxy(source, start, quality);
+		const result = await (reusable
+			? cached.build
+			: api.createPreviewProxy(source, start, quality));
 		if (released) return;
 		if (!result.success || !result.path) return fail();
 		timer = setTimeout(fail, 30_000);
@@ -90,7 +150,8 @@ export function attachPreviewProxy(
 		if (/^https?:/i.test(previewUrl)) proxy.crossOrigin = "anonymous";
 		proxy.addEventListener("loadeddata", ready, { once: true });
 		proxy.addEventListener("error", fail);
-		original.after(proxy);
+		if (layer) layer.append(proxy);
+		else original.after(proxy);
 		proxy.src = previewUrl;
 	};
 	void prepare().catch(fail);
