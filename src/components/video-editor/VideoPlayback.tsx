@@ -7,6 +7,7 @@ import {
 	useCallback,
 	useEffect,
 	useImperativeHandle,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -120,7 +121,10 @@ import {
 	preloadCursorAssets,
 } from "./videoPlayback/cursorRenderer";
 import { clampFocusToStage as clampFocusToStageUtil } from "./videoPlayback/focusUtils";
-import { layoutVideoContent as layoutVideoContentUtil } from "./videoPlayback/layoutUtils";
+import {
+	layoutVideoContent as layoutVideoContentUtil,
+	scalePreviewBorderRadius,
+} from "./videoPlayback/layoutUtils";
 import { clamp01 } from "./videoPlayback/mathUtils";
 import {
 	createSpringState,
@@ -133,7 +137,7 @@ import { updateOverlayIndicator } from "./videoPlayback/overlayUtils";
 import { PreviewFrameScaler } from "./videoPlayback/previewFrameScaler";
 import { attachPreviewProxy, type PreviewStatus } from "./videoPlayback/previewProxy";
 import { PreviewVideoSource } from "./videoPlayback/previewVideoSource";
-import { previewWindowStart } from "./videoPlayback/proxyPlan";
+import { canPresentProxyDirectly, previewWindowStart } from "./videoPlayback/proxyPlan";
 import { getSceneEffectMetrics } from "./videoPlayback/sceneEffects";
 import {
 	resolvePreviewMotionMode,
@@ -528,6 +532,8 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 		const t = useScopedT("editor");
 		const { previewQuality, previewProxy, limitBackground } = usePerformancePreferences();
 		const [proxyStatus, setProxyStatus] = useState<PreviewStatus | null>(null);
+		const [playingProxy, setPlayingProxy] = useState<HTMLVideoElement | null>(null);
+		const directProxyRef = useRef(false);
 		const [deferPreview, setDeferPreview] = useState(() => document.hidden);
 		const proxyQuality = previewQuality === "economy" ? 540 : 720;
 		// Explicit 1080p and native selections take priority over a 720p proxy.
@@ -765,7 +771,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			const app = appRef.current;
 			if (!app?.ticker) return;
 			previewTickerRestartPendingRef.current = true;
-			if (suspendRenderingRef.current || document.hidden) return;
+			if (suspendRenderingRef.current || document.hidden || directProxyRef.current) return;
 			if (!app.ticker.started) {
 				app.ticker.start();
 			}
@@ -2115,6 +2121,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 					activeVideo.removeEventListener("seeked", handleSeeked);
 					activeVideo.removeEventListener("seeking", handleSeeking);
 					activeVideo = next;
+					setPlayingProxy(next === video ? null : next);
 					activeVideo.addEventListener("seeked", handleSeeked);
 					activeVideo.addEventListener("seeking", handleSeeking);
 					if (next === video) delete video.dataset.previewProxy;
@@ -2162,6 +2169,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			return () => {
 				transport.dispose();
 				scaler.dispose();
+				setPlayingProxy(null);
 				scalerRef.current = null;
 				adaptiveRef.current = null;
 				video.removeEventListener("seeked", handleSeeked);
@@ -2304,7 +2312,12 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 					const mode = qualityRef.current;
 					const playing = isPlayingRef.current;
 					if (mode === "auto" && playing && !document.hidden && !activeVideo?.seeking) {
-						adaptive.sample(performance.now(), 60, activeVideo);
+						adaptive.sample(
+							performance.now(),
+							60,
+							activeVideo,
+							activeVideo?.dataset.previewProxyMedia === "true",
+						);
 					} else {
 						adaptive.resetSample();
 					}
@@ -2670,6 +2683,60 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 		// Overscan blurred wallpaper layers so the browser never samples transparent
 		// pixels beyond the preview bounds, which otherwise looks like a vignette.
 		const backgroundBlurOverscan = sceneEffects.backgroundOverscanPx;
+		const directProxy =
+			playingProxy &&
+			isPlaying &&
+			!isGap &&
+			!suspendRendering &&
+			allowProxy &&
+			annotationRecordingRect.width > 0 &&
+			annotationRecordingRect.height > 0 &&
+			canPresentProxyDirectly(
+				cropRegion,
+				zoomRegions.length > 0 ||
+					annotationRegions.length > 0 ||
+					autoCaptions.length > 0 ||
+					(showCursor && cursorTelemetry.length > 0) ||
+					keycastEvents.length > 0 ||
+					clipTransitionWindows.length > 0,
+				borderRadius,
+			)
+				? playingProxy
+				: null;
+		useLayoutEffect(() => {
+			if (!directProxy || !directProxy.isConnected) return;
+			// The transport has its own clock. Let Chromium present plain clips
+			// without a GPU readback, texture upload or Pixi render on each tick.
+			const originalStyle = directProxy.style.cssText;
+			Object.assign(directProxy.style, {
+				left: `${annotationRecordingRect.x}px`,
+				top: `${annotationRecordingRect.y}px`,
+				width: `${annotationRecordingRect.width}px`,
+				height: `${annotationRecordingRect.height}px`,
+				opacity: "1",
+				objectFit: "fill",
+			});
+			directProxyRef.current = true;
+			appRef.current?.ticker.stop();
+			return () => {
+				directProxy.style.cssText = originalStyle;
+				directProxyRef.current = false;
+				scalerRef.current?.invalidate();
+				startPreviewTicker();
+			};
+		}, [annotationRecordingRect, directProxy, startPreviewTicker]);
+		// Avoid three full-canvas blur passes per frame for a stationary recording.
+		// Keep the exact alpha-based shadow on pause and during camera movement.
+		const staticShadow =
+			isPlaying &&
+			!isGap &&
+			!suspendRendering &&
+			previewQuality !== "full" &&
+			previewQuality !== "balanced" &&
+			zoomRegions.length === 0 &&
+			sceneEffects.playbackShadow !== "none" &&
+			annotationRecordingRect.width > 0 &&
+			annotationRecordingRect.height > 0;
 		const nativeAspectRatio = (() => {
 			const locked = lockedVideoDimensionsRef.current;
 			if (locked) {
@@ -2764,12 +2831,30 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 						}}
 					/>
 				)}
+				{staticShadow && (
+					<div
+						aria-hidden="true"
+						className="pointer-events-none absolute"
+						style={{
+							left: annotationRecordingRect.x,
+							top: annotationRecordingRect.y,
+							width: annotationRecordingRect.width,
+							height: annotationRecordingRect.height,
+							borderRadius: scalePreviewBorderRadius(
+								annotationRecordingRect.width,
+								annotationRecordingRect.height,
+								borderRadius,
+							),
+							boxShadow: sceneEffects.playbackShadow,
+						}}
+					/>
+				)}
 				<div
 					ref={containerRef}
 					className="absolute inset-0"
 					style={{
-						filter: sceneEffects.shadowFilter,
-						visibility: isGap ? "hidden" : "visible",
+						filter: staticShadow ? "none" : sceneEffects.shadowFilter,
+						visibility: isGap || directProxy ? "hidden" : "visible",
 					}}
 				/>
 				{/* Only render overlay after PIXI and video are fully initialized */}

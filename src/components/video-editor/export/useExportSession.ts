@@ -1,19 +1,44 @@
 import { useCallback, useRef, useState } from "react";
-import type { ExportProgress, ExportSettings } from "@/lib/exporter";
+import { loadAppSetting, saveAppSetting } from "@/lib/appSettings";
+import type { ExportProgress } from "@/lib/exporter";
 import { resolveSavingExportProgress } from "../exportProgressState";
 import type { PendingExportSave } from "./exportPersistence";
-import { updateProjectQueue } from "./exportQueue";
+import {
+	EXPORT_QUEUE_KEY,
+	restoreProjectQueues,
+	savedQueueId,
+	serializeProjectQueues,
+	updateProjectQueue,
+} from "./exportQueue";
 
 export type CancelableExporter = { cancel(): void };
 
-export function useExportSession(projectPath: string | null = null, source: string | null = null) {
+export function useExportSession(
+	projectPath: string | null = null,
+	source: string | null = null,
+	projectId?: string | null,
+) {
 	const [isExporting, setIsExporting] = useState(false);
-	const scope = JSON.stringify([projectPath, source]);
-	const [queues, setQueues] = useState<ReadonlyMap<string, ExportSettings[]>>(() => new Map());
+	const scope = savedQueueId(projectId) ?? JSON.stringify([projectPath, source]);
+	const [queues, setQueues] = useState(() =>
+		restoreProjectQueues(loadAppSetting(EXPORT_QUEUE_KEY)),
+	);
+	const latestQueues = useRef(queues);
+	const [queueStorageError, setQueueStorageError] = useState(false);
+	const pendingQueueCompletion = useRef<(() => void) | null>(null);
 	const queue = queues.get(scope) ?? [];
 	const setQueue = useCallback(
 		(change: Parameters<typeof updateProjectQueue>[2]) => {
-			setQueues((current) => updateProjectQueue(current, scope, change));
+			const next = updateProjectQueue(latestQueues.current, scope, change);
+			if (next === latestQueues.current) return;
+			latestQueues.current = next;
+			setQueues(next);
+			// Persist in the user action, not a React state updater or render.
+			if (savedQueueId(scope)) {
+				setQueueStorageError(
+					!saveAppSetting(EXPORT_QUEUE_KEY, serializeProjectQueues(next)),
+				);
+			}
 		},
 		[scope],
 	);
@@ -39,6 +64,8 @@ export function useExportSession(projectPath: string | null = null, source: stri
 		if (exportRunActiveRef.current || !pendingExportSaveRef.current) return;
 		const pendingSave = pendingExportSaveRef.current;
 		pendingExportSaveRef.current = null;
+		pendingQueueCompletion.current?.();
+		pendingQueueCompletion.current = null;
 		setHasPendingExportSave(false);
 		setExportError(null);
 		setExportProgress(null);
@@ -55,6 +82,9 @@ export function useExportSession(projectPath: string | null = null, source: stri
 
 	return {
 		queue,
+		queueStorageError,
+		queueHasSavedId: Boolean(savedQueueId(scope)),
+		pendingQueueCompletion,
 		setQueue,
 		runningQueue,
 		isExporting,

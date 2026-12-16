@@ -3,11 +3,86 @@ import type { ExportSettings } from "@/lib/exporter/types";
 import {
 	addExportVariant,
 	MAX_EXPORT_VARIANTS,
+	restoreProjectQueues,
 	runExportVariants,
+	savedQueueId,
+	serializeProjectQueues,
 	updateProjectQueue,
 } from "./exportQueue";
 
 const jobs: ExportSettings[] = [{ format: "mp4" }, { format: "gif" }];
+describe("durable export settings", () => {
+	const id = "6d4cb693-2d15-4434-87ff-f3e892601a3f";
+	const mp4 = {
+		format: "mp4",
+		quality: "good",
+		encodingMode: "balanced",
+		pipelineModel: "modern",
+		backendPreference: "auto",
+		mp4FrameRate: 30,
+		alwaysAskExportLocation: false,
+	} as const;
+	const gif = {
+		format: "gif",
+		gifConfig: { loop: true, width: 640, height: 360, frameRate: 20, sizePreset: "medium" },
+	} as const;
+	it("restores settings only, always prompting for destination and excluding paths", () => {
+		const input = {
+			...mp4,
+			tempFilePath: "D:/private.mp4",
+			captionSidecar: { text: "secret" },
+			arrayBuffer: [1, 2],
+		};
+		const raw = JSON.stringify(
+			serializeProjectQueues(
+				new Map([
+					[id, [input, gif]],
+					["C:/recording.mp4", [input]],
+				]),
+			),
+		);
+		expect(raw).not.toMatch(/private|secret|recording|arrayBuffer/);
+		const restored = restoreProjectQueues(JSON.parse(raw));
+		expect(restored.size).toBe(1);
+		expect(restored.get(id)).toMatchObject([
+			{ ...mp4, alwaysAskExportLocation: true },
+			{ ...gif, alwaysAskExportLocation: true },
+		]);
+	});
+	it("rejects corrupt settings, unsafe GIF dimensions and arbitrary project identifiers", () => {
+		expect(savedQueueId("C:/private.mp4")).toBeNull();
+		for (const data of [
+			null,
+			{},
+			["bad"],
+			[
+				[
+					id,
+					[
+						null,
+						{},
+						{ ...mp4, mp4FrameRate: 0 },
+						{ ...gif, gifConfig: { ...gif.gifConfig, width: 50000 } },
+						{ ...mp4, backendPreference: "D:/path" },
+					],
+				],
+			],
+		]) {
+			expect(restoreProjectQueues(data).size).toBe(0);
+		}
+	});
+	it("bounds project count, forgets removed queues and stores at most eight variants", () => {
+		const queues = Array.from({ length: 30 }, (_, i) => [
+			i.toString().padStart(8, "0") + id.slice(8),
+			Array(30).fill(mp4),
+		]);
+		const result = restoreProjectQueues(queues);
+		expect(result.size).toBe(24);
+		expect(result.get("00000029" + id.slice(8))).toHaveLength(8);
+		const removed = updateProjectQueue(result, "00000029" + id.slice(8), []);
+		expect(restoreProjectQueues(serializeProjectQueues(removed)).size).toBe(23);
+	});
+});
 describe("sequential exports", () => {
 	it("keeps independent queues when an earlier project finishes after a switch", () => {
 		const first = updateProjectQueue(new Map(), "first", jobs);

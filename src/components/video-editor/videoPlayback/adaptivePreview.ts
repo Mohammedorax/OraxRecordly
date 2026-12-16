@@ -52,7 +52,13 @@ export class AdaptivePreview {
 		this.mediaSample = null;
 	}
 
-	sample(now: number, targetFps: number, video?: HTMLVideoElement | null) {
+	sample(now: number, targetFps: number, video?: HTMLVideoElement | null, proxy = false) {
+		// Rendering above proxy resolution adds fill cost without restoring detail.
+		const bestLevel = proxy ? levels.indexOf("performance") : 0;
+		if (this.level < bestLevel) {
+			this.level = bestLevel;
+			this.resetSample();
+		}
 		this.frames.push(now);
 		if (now - this.lastEvaluation < 500) return;
 		this.lastEvaluation = now;
@@ -114,7 +120,11 @@ export class AdaptivePreview {
 			this.level < levels.length - 1
 		) {
 			this.level++;
-		} else if (this.fastSince !== null && now - this.fastSince >= 10000 && this.level > 0) {
+		} else if (
+			this.fastSince !== null &&
+			now - this.fastSince >= 10000 &&
+			this.level > bestLevel
+		) {
 			this.level--;
 		} else {
 			return;

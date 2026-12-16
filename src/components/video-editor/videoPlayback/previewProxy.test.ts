@@ -1,5 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { attachPreviewProxy } from "./previewProxy";
+import { canPresentProxyDirectly } from "./proxyPlan";
+
+it("keeps cropped, masked or annotated footage on the compositor", () => {
+	const full = { x: 0, y: 0, width: 1, height: 1 };
+	expect(canPresentProxyDirectly(full, false, 0)).toBe(true);
+	expect(canPresentProxyDirectly(undefined, false, 0)).toBe(true);
+	expect(canPresentProxyDirectly({ ...full, x: 0.01 }, false, 0)).toBe(false);
+	expect(canPresentProxyDirectly({ ...full, height: 0.99 }, false, 0)).toBe(false);
+	expect(canPresentProxyDirectly(full, true, 0)).toBe(false);
+	expect(canPresentProxyDirectly(full, false, 8)).toBe(false);
+});
 
 const url = "http://127.0.0.1:34117/video?i=token";
 

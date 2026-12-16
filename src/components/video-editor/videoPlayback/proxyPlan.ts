@@ -3,6 +3,20 @@ export const MAX_PREVIEW_SOURCE_SECONDS = 24 * 60 * 60;
 
 export type ProxyQuality = 540 | 720;
 
+// Only bypass composition when the entire frame can be shown unmodified.
+// In particular a crop or redaction must never expose the original pixels.
+export function canPresentProxyDirectly(
+	crop: { x: number; y: number; width: number; height: number } | undefined,
+	hasOverlays: boolean,
+	radius: number,
+) {
+	return (
+		!hasOverlays &&
+		radius === 0 &&
+		(!crop || (crop.x === 0 && crop.y === 0 && crop.width === 1 && crop.height === 1))
+	);
+}
+
 /** Preserve exact sample geometry, including portrait and ultrawide clips.
  * YUV420 requires even dimensions. Avoid near-matches that distort overlays. */
 export function proxySize(width: number, height: number, quality: ProxyQuality) {

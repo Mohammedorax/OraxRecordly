@@ -139,6 +139,7 @@ export default function VideoEditor() {
 	const exportSession = useExportSession(
 		project.currentProjectPath,
 		videoSourcePath ?? videoPath,
+		project.currentProjectPath ? project.lastSavedSnapshot?.projectId : null,
 	);
 	const { exporterRef, exportRunIdRef, pendingExportSaveRef } = exportSession;
 	useEffect(() => {

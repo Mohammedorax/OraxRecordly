@@ -2,6 +2,15 @@ import { describe, expect, it } from "vitest";
 import { getSceneEffectMetrics } from "./sceneEffects";
 
 describe("getSceneEffectMetrics", () => {
+	it("provides a stationary shadow without a live canvas filter", () => {
+		const metrics = getSceneEffectMetrics({
+			viewportWidth: 640,
+			shadowIntensity: 0.5,
+			backgroundBlur: 0,
+		});
+		expect(metrics.playbackShadow).toContain("0 6px 48px rgba(0,0,0,0.35)");
+		expect(metrics.shadowFilter).toContain("drop-shadow(0 6px 24px");
+	});
 	it("keeps blur proportional between preview and export widths", () => {
 		const preview = getSceneEffectMetrics({
 			viewportWidth: 640,
@@ -45,5 +54,6 @@ describe("getSceneEffectMetrics", () => {
 		expect(metrics.backgroundBlurPx).toBe(0);
 		expect(metrics.backgroundOverscanPx).toBe(0);
 		expect(metrics.shadowFilter).toBe("none");
+		expect(metrics.playbackShadow).toBe("none");
 	});
 });

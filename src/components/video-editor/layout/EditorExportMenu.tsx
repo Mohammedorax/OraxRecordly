@@ -518,8 +518,27 @@ export function EditorExportMenu(props: Props) {
 											{t("editor.exportQueue.add", "Add settings")}
 										</Button>
 									</div>
+									{exportSession.queueStorageError && (
+										<p role="alert" className="text-xs text-danger">
+											{t(
+												"editor.exportQueue.storageError",
+												"Could not update the saved queue. Check your settings before the next run.",
+											)}
+										</p>
+									)}
 									{queue.length > 0 && (
 										<>
+											<p className="text-xs text-muted-foreground">
+												{exportSession.queueHasSavedId
+													? t(
+															"editor.exportQueue.recovery",
+															"After restart, run the queue manually and choose where to save each file. Rendering starts from the beginning.",
+														)
+													: t(
+															"editor.exportQueue.temporary",
+															"This queue is temporary until the project has a saved ID.",
+														)}
+											</p>
 											<p className="text-xs text-muted-foreground">
 												{t(
 													"editor.exportQueue.hint",

@@ -553,6 +553,9 @@
 		"pending": "The rendered file is ready. Save it again without re-rendering.",
 		"discardWarning": "Discarding this file requires rendering it again.",
 		"keep": "Close this panel and reopen Export to save again before leaving the editor.",
-		"confirmDiscard": "Confirm discard"
+		"confirmDiscard": "Confirm discard",
+		"storageError": "Could not update the saved queue. Check your settings before the next run.",
+		"recovery": "After restart, run the queue manually and choose where to save each file. Rendering starts from the beginning.",
+		"temporary": "Queues for unsaved projects or projects without a valid ID are temporary."
 	}
 }

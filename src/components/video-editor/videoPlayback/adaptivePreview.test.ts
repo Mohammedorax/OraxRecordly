@@ -2,6 +2,13 @@ import { describe, expect, it } from "vitest";
 import { AdaptivePreview, previewResolution } from "./adaptivePreview";
 
 describe("adaptive preview", () => {
+	it("bounds automatic rendering to the proxy and allows upgrades on the original", () => {
+		const preview = new AdaptivePreview(1920, 1080);
+		for (let i = 0; i < 900; i++) preview.sample(i * 16, 60, null, true);
+		expect(preview.quality).toBe("performance");
+		for (let i = 900; i < 2000; i++) preview.sample(i * 16, 60);
+		expect(preview.quality).not.toBe("performance");
+	});
 	it("caps only the backing buffer and handles portrait and ultrawide frames", () => {
 		expect(previewResolution(3840, 2160, 1, "full")).toBe(1);
 		expect(previewResolution(1920, 1080, 2, "balanced")).toBe(1);

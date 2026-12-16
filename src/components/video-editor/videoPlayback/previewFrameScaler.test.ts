@@ -43,9 +43,10 @@ describe("preview frame scaling", () => {
 		callback();
 		callback();
 		expect(proxy.requestVideoFrameCallback).toHaveBeenCalledTimes(3);
-		expect(drawImage).toHaveBeenCalledTimes(1);
+		const upload = vi.spyOn(sprite.texture.source, "update");
+		expect(drawImage).not.toHaveBeenCalled();
 		scaler.update("performance");
-		expect(drawImage).toHaveBeenCalledTimes(2);
+		expect(upload).toHaveBeenCalledTimes(1);
 		proxy.paused = true;
 		callback();
 		expect(proxy.requestVideoFrameCallback).toHaveBeenCalledTimes(3);
@@ -62,7 +63,14 @@ describe("preview frame scaling", () => {
 		const proxy = { ...video, videoWidth: 1280, videoHeight: 720 };
 		scaler.setInput(proxy as unknown as HTMLVideoElement);
 		scaler.update("full");
-		expect(drawImage).toHaveBeenCalledWith(proxy, 0, 0, 1280, 720);
+		expect(drawImage).not.toHaveBeenCalled();
+		expect(sprite.texture.source.resource).toBe(proxy);
+		expect(sprite.texture.source.uploadMethodId).toBe("video");
+		expect(sprite.texture.source.pixelWidth).toBe(1280);
+		const direct = sprite.texture;
+		scaler.update("economy");
+		expect(sprite.texture).toBe(direct);
+		expect(drawImage).not.toHaveBeenCalled();
 		expect([sprite.texture.width, sprite.texture.height]).toEqual([3840, 2160]);
 		scaler.setInput(video as unknown as HTMLVideoElement);
 		expect(proxy.cancelVideoFrameCallback).toHaveBeenCalledWith(42);

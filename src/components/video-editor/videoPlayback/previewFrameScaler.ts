@@ -1,5 +1,21 @@
-import { CanvasSource, Rectangle, type Sprite, Texture, type VideoSource } from "pixi.js";
+import {
+	CanvasSource,
+	Rectangle,
+	type Sprite,
+	Texture,
+	TextureSource,
+	type VideoSource,
+} from "pixi.js";
 import { type PreviewQuality, previewResolution } from "./adaptivePreview";
+
+// The transport owns the proxy. Pixi's VideoSource.destroy() clears the URL
+// and stops playback, which would break a quality change or a subsequent play.
+class BorrowedVideoSource extends TextureSource<HTMLVideoElement> {
+	override uploadMethodId = "video";
+	get isValid() {
+		return this.resource?.readyState >= 2 && this.resource.videoWidth > 0;
+	}
+}
 
 /** Downsample before uploading a large video to Pixi. The sprite keeps its
  * original logical dimensions, so cropping, annotations and camera transforms
@@ -59,9 +75,12 @@ export class PreviewFrameScaler {
 
 	update(quality: Exclude<PreviewQuality, "auto">, onProxyFailure?: () => void) {
 		const video = this.input;
-		const scale = previewResolution(video.videoWidth, video.videoHeight, 1, quality);
-		// A proxy always goes through the staging canvas, including at native
-		// proxy resolution. The texture's geometry stays in original pixels.
+		// FFmpeg already bounds proxy dimensions. A downgrade only has to lower
+		// the stage resolution, never copy the decoded frame through another canvas.
+		const scale =
+			video === this.video
+				? previewResolution(video.videoWidth, video.videoHeight, 1, quality)
+				: 1;
 		if ((video === this.video && scale >= 1) || this.failed) {
 			this.restore();
 			return;
@@ -70,7 +89,29 @@ export class PreviewFrameScaler {
 		const width = Math.round(video.videoWidth * scale);
 		const height = Math.round(video.videoHeight * scale);
 		try {
-			if (
+			if (video !== this.video) {
+				if (
+					this.scaled?.source.resource !== video ||
+					this.scaled.orig.width !== this.video.videoWidth ||
+					this.scaled.orig.height !== this.video.videoHeight
+				) {
+					const texture = new Texture({
+						source: new BorrowedVideoSource({
+							resource: video,
+							width,
+							height,
+							resolution: 1,
+						}),
+						orig: new Rectangle(0, 0, this.video.videoWidth, this.video.videoHeight),
+					});
+					this.source.autoUpdate = false;
+					this.sprite.texture = texture;
+					this.scaled?.destroy(true);
+					this.scaled = texture;
+					this.context = null;
+					this.dirty = true;
+				}
+			} else if (
 				!this.context ||
 				this.context.canvas.width !== width ||
 				this.context.canvas.height !== height ||
@@ -95,7 +136,7 @@ export class PreviewFrameScaler {
 			}
 			const supportsFrames = typeof video.requestVideoFrameCallback === "function";
 			if (this.dirty || !supportsFrames) {
-				this.context.drawImage(video, 0, 0, width, height);
+				this.context?.drawImage(video, 0, 0, width, height);
 				this.scaled.source.update();
 				this.dirty = false;
 			}

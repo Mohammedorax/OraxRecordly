@@ -103,6 +103,39 @@ function createRunner(getAvailableDiskSpace = vi.fn(), smokeOutputPath: string |
 afterEach(() => vi.unstubAllGlobals());
 
 describe("editor export lifecycle", () => {
+	it("restores a saved project's queue after a restart but never auto-runs or stores paths", () => {
+		let stored: unknown;
+		const api = {
+			getAppSetting: vi.fn(() => stored),
+			setAppSetting: vi.fn((_key: string, value: unknown) => {
+				stored = structuredClone(value);
+				return true;
+			}),
+			finalizeExportedVideo: vi.fn(),
+		};
+		vi.stubGlobal("window", { electronAPI: api });
+		vi.stubGlobal("electronAPI", api);
+		const id = "d6f23c05-b3db-45ac-9d16-bfe7ac087ca1";
+		const job: ExportSettings = {
+			format: "gif",
+			gifConfig: {
+				frameRate: 20,
+				loop: false,
+				width: 640,
+				height: 360,
+				sizePreset: "medium",
+			},
+		};
+		useExportSession(null, "private.mp4").setQueue([job]);
+		expect(api.setAppSetting).not.toHaveBeenCalled();
+		useExportSession("private.recordly", "private.mp4", id).setQueue([job]);
+		expect(JSON.stringify(stored)).not.toContain("private");
+		const restored = useExportSession("renamed.recordly", "private.mp4", id);
+		expect(restored.queue).toMatchObject([{ ...job, alwaysAskExportLocation: true }]);
+		expect(api.finalizeExportedVideo).not.toHaveBeenCalled();
+		restored.setQueue([]);
+		expect(useExportSession("renamed.recordly", "private.mp4", id).queue).toEqual([]);
+	});
 	it("keeps a completed render on IPC rejection and blocks new renders until it is handled", async () => {
 		const { handleExport, exportSession, finalizeExportedVideo } = createRunner();
 		finalizeExportedVideo.mockRejectedValueOnce(new Error("Storage disconnected"));

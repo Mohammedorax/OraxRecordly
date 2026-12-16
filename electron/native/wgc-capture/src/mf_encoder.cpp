@@ -193,7 +193,9 @@ bool MFEncoder::initialize(const std::wstring& outputPath, int width, int height
     const int ySize = width_ * height_;
     const int uvSize = (width_ / 2) * (height_ / 2) * 2;
     nv12Buffer_.resize(ySize + uvSize);
-    lastFrameBuffer_.clear();
+    // Allocate both buffers before capture. Only a successful sample establishes
+    // a previous frame, as indicated by lastSampleTimeHns_.
+    lastFrameBuffer_.resize(ySize + uvSize);
     firstSampleTimeHns_ = -1;
     lastSampleTimeHns_ = -1;
 
@@ -256,13 +258,15 @@ bool MFEncoder::writeFrame(ID3D11Texture2D* texture, int64_t timestampHns) {
     int64_t normalizedTimestampHns = 0;
     normalizeWriteTimestampHnsLocked(timestampHns, normalizedTimestampHns);
 
-    if (!lastFrameBuffer_.empty() && !extendLastFrameToLocked(normalizedTimestampHns, kMaxBackfillFrames)) {
+    if (lastSampleTimeHns_ >= 0 && !extendLastFrameToLocked(normalizedTimestampHns, kMaxBackfillFrames)) {
         return false;
     }
 
     bool wroteSample = writeNv12SampleLocked(nv12Buffer_, normalizedTimestampHns);
     if (wroteSample) {
-        lastFrameBuffer_ = nv12Buffer_;
+        // The sample owns its copy. Reuse the older frame as scratch space
+        // instead of copying another 12 MiB on every 4K frame.
+        lastFrameBuffer_.swap(nv12Buffer_);
         lastSampleTimeHns_ = normalizedTimestampHns;
     }
     return wroteSample;
@@ -361,16 +365,16 @@ bool MFEncoder::writeNv12SampleLocked(const std::vector<uint8_t>& frameBuffer, i
     if (FAILED(hr)) return false;
 
     std::memcpy(bufferData, frameBuffer.data(), bufferSize);
-    buffer->Unlock();
-    buffer->SetCurrentLength(bufferSize);
+    if (FAILED(buffer->Unlock())) return false;
+    if (FAILED(buffer->SetCurrentLength(bufferSize))) return false;
 
     ComPtr<IMFSample> sample;
     hr = MFCreateSample(&sample);
     if (FAILED(hr)) return false;
 
-    sample->AddBuffer(buffer.Get());
-    sample->SetSampleTime(timestampHns);
-    sample->SetSampleDuration(frameDurationHns);
+    if (FAILED(sample->AddBuffer(buffer.Get()))) return false;
+    if (FAILED(sample->SetSampleTime(timestampHns))) return false;
+    if (FAILED(sample->SetSampleDuration(frameDurationHns))) return false;
 
     hr = sinkWriter_->WriteSample(streamIndex_, sample.Get());
     if (FAILED(hr)) {

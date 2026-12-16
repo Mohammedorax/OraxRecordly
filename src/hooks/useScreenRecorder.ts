@@ -8,6 +8,7 @@ import { getEffectiveRecordingDurationMs } from "@/lib/mediaTiming";
 import { loadRecordingLimits } from "@/lib/recordingLimits";
 import { createBrowserRecordingWriter } from "./browserRecordingWriter";
 import { monitorCaptureSpace } from "./captureSpaceMonitor";
+import { prepareCaptureTrack } from "./prepareCaptureTrack";
 import {
 	getVideoExtensionForMimeType,
 	isWebmMimeType,
@@ -2274,6 +2275,16 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			}
 
 			checkBrowserStart();
+			await prepareCaptureTrack(
+				videoTrack,
+				preparedStart.platform === "win32" && stream.current.getAudioTracks().length > 0,
+			);
+			checkBrowserStart();
+			if (videoTrack.readyState === "ended") {
+				throw new Error(
+					t("recording.mediaStreamUnavailable", "Media stream is not available."),
+				);
+			}
 			let {
 				width = DEFAULT_WIDTH,
 				height = DEFAULT_HEIGHT,

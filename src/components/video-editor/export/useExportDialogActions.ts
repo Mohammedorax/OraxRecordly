@@ -146,7 +146,13 @@ export function useExportDialogActions({
 					},
 					() => revision?.current === start,
 					(done) => {
-						session.setQueue((jobs) => jobs.filter((job) => job !== done));
+						const remove = () =>
+							session.setQueue((jobs) => jobs.filter((job) => job !== done));
+						// A pending temp belongs to this session only. Keep its settings
+						// across restarts until a retry succeeds or the user discards it.
+						if (session.pendingExportSaveRef.current)
+							session.pendingQueueCompletion.current = remove;
+						else remove();
 					},
 				)
 					.then((result) => {
@@ -265,6 +271,8 @@ export function useExportDialogActions({
 				format: pendingSave.fileName.toLowerCase().endsWith(".gif") ? "gif" : "mp4",
 			});
 			session.pendingExportSaveRef.current = null;
+			session.pendingQueueCompletion.current?.();
+			session.pendingQueueCompletion.current = null;
 			session.setHasPendingExportSave(false);
 			session.setExportError(null);
 			session.setExportedFilePath(saveResult.path);
