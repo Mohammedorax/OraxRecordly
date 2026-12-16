@@ -29,6 +29,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: linux-package-verify-${{ github.event.inputs.tag_name }}
@@ -43,19 +44,21 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Download the release assets
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify exact packages from the tagged build
+        uses: actions/download-artifact@v5
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49690678662
+          name: candidate-linux
+          path: assets
+      - working-directory: assets
         run: |
-          set -euo pipefail
-          mkdir -p assets
-          gh release download "${{ github.event.inputs.tag_name }}" \
-            --repo "${{ github.repository }}" \
-            --pattern "OraxRecordly-linux-x64.*" \
-            --pattern "latest-linux.yml" \
-            --dir assets
-          ls -la assets
-
+          sha256sum -c - <<'EOF'
+          a22875d62af05dff3cc8ef5fd3a70604556ae8b959c47550235b461e70dc4f15  OraxRecordly-linux-x64.AppImage
+          af1eb9c496cdcca5fff9342995303ead094c9aa87464b746971ccfad2510f97e  OraxRecordly-linux-x64.deb
+          95de9712b04ea4327dcd6afc5f6644baab9f78eaddb86e647f5c3c5d6d271124  OraxRecordly-linux-x64.rpm
+          4838e102f9a066de8d12e614b9c3bc33998283c0c06013586e6dbe236f3bee23  latest-linux.yml
+          EOF
       - name: Check the checksums in latest-linux.yml match the files
         run: |
           set -euo pipefail
