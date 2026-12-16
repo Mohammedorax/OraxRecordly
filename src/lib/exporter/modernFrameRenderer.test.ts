@@ -223,6 +223,35 @@ it("bypasses blur annotation compositing during gaps and clears stale composite 
 });
 
 describe("ModernFrameRenderer Pixi lifecycle", () => {
+	it("detects black footage behind a bright label and restores it even on readback failure", () => {
+		const renderer = createRenderer();
+		const label = { visible: true };
+		const pixels = vi.fn(() => ({
+			pixels: new Uint8Array([label.visible ? 255 : 0, 0, 0, 255]),
+		}));
+		Object.assign(renderer, {
+			recordingLabelSprite: label,
+			app: { stage: {}, renderer: { extract: { pixels } } },
+		});
+		expect(renderer.sampleCompositeLuma()).toBe(0);
+		expect(label.visible).toBe(true);
+		pixels.mockImplementationOnce(() => {
+			throw new Error("context lost");
+		});
+		expect(renderer.sampleCompositeLuma()).toBeNull();
+		expect(label.visible).toBe(true);
+	});
+
+	it("renders subsequent frames without recursion after disabling filters", () => {
+		const render = vi.fn();
+		const renderer = Object.assign(createRenderer(), {
+			app: { render },
+			filtersDisabled: true,
+			sanitizeStageTextures: vi.fn(),
+		});
+		(renderer as unknown as { renderStage(): void }).renderStage();
+		expect(render).toHaveBeenCalledOnce();
+	});
 	it("continues to the next backend when failed-init cleanup would throw", async () => {
 		pixiApplicationInstancesMock.length = 0;
 		pixiInitializationErrorsMock.length = 0;

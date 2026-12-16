@@ -1588,7 +1588,12 @@ export class FrameRenderer {
 			return null;
 		}
 
+		// A bright label alone can hide a failed video texture and prevent
+		// recovery through the legacy exporter. Only omit it from this probe.
+		const label = this.recordingLabelSprite;
+		const visible = label?.visible;
 		try {
+			if (label) label.visible = false;
 			const { pixels } = app.renderer.extract.pixels(app.stage);
 			if (!pixels || pixels.length === 0) {
 				return null;
@@ -1606,6 +1611,8 @@ export class FrameRenderer {
 			return count > 0 ? total / count : null;
 		} catch {
 			return null;
+		} finally {
+			if (label && visible !== undefined) label.visible = visible;
 		}
 	}
 
@@ -2551,7 +2558,7 @@ export class FrameRenderer {
 
 		this.sanitizeStageTextures();
 		if (this.filtersDisabled) {
-			this.renderStage();
+			this.app.render();
 			return;
 		}
 
