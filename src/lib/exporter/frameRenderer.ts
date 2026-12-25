@@ -1155,12 +1155,9 @@ export class FrameRenderer {
 			return;
 		}
 
-		// For a fixed labelled layout, avoid feeding a short-lived VideoFrame
-		// to a second GPU renderer when the modern renderer has already failed.
-		const useCanvas =
-			Boolean(this.config.recordingLabelText?.trim()) &&
-			!this.config.zoomRegions.length &&
-			!this.config.cursorTelemetry?.length;
+		// Keep the video layer identical with and without a label. For fixed layouts,
+		// draw the VideoFrame directly instead of uploading it to a second renderer.
+		const useCanvas = !this.config.zoomRegions.length && !this.config.cursorTelemetry?.length;
 		if (useCanvas && !this.staticVideoLayer) {
 			const canvas = document.createElement("canvas");
 			canvas.width = this.config.width;
