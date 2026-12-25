@@ -96,7 +96,7 @@ jobs:
           set -euo pipefail
           sha256sum --check SHA256SUMS.txt
           repo="$GITHUB_REPOSITORY"
-          target=30d9dd07b279d9d95bc8c5fb7a2fb746f120e395
+          target=7a2e2b652af6c391aa20496e76ab4e401095b061
           test "$(gh api repos/$repo/commits/main --jq .sha)" = "$target"
           test "$(gh api repos/$repo/releases/latest --jq .tag_name)" = v1.18.1
           gh release create v1.18.2 --repo "$repo" --target "$target" --draft --title "OraxRecordly 1.18.2" --notes "Improved capture pacing and preview under load. Fixed blank frames in labelled exports. Windows and Linux update feeds included. Unsigned macOS builds require manual installation." ./*
