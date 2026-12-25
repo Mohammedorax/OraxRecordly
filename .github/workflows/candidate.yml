@@ -1,9 +1,7 @@
 name: Validate complete desktop release
 on:
   push:
-    branches: ['codex/recordly-1.17']
-    tags: ['v*']
-  workflow_dispatch:
+    branches: ['codex/publish-1.18.2']
 permissions:
   contents: read
   actions: read
@@ -76,7 +74,7 @@ jobs:
           path: packages/SHA256SUMS.txt
           if-no-files-found: error
   draft:
-    if: github.ref_type == 'tag' && github.event_name == 'push' && github.repository == 'Mohammedorax/OraxRecordly'
+    if: github.ref == 'refs/heads/codex/publish-1.18.2' && github.event_name == 'push' && github.repository == 'Mohammedorax/OraxRecordly'
     needs: [source, quality, electron, apple, verify, upgrade]
     runs-on: ubuntu-latest
     permissions:
@@ -97,4 +95,21 @@ jobs:
         run: |
           set -euo pipefail
           sha256sum --check SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes --title "OraxRecordly ${GITHUB_REF_NAME#v}" ./*
+          repo="$GITHUB_REPOSITORY"
+          target=30d9dd07b279d9d95bc8c5fb7a2fb746f120e395
+          test "$(gh api repos/$repo/commits/main --jq .sha)" = "$target"
+          test "$(gh api repos/$repo/releases/latest --jq .tag_name)" = v1.18.1
+          gh release create v1.18.2 --repo "$repo" --target "$target" --draft --title "OraxRecordly 1.18.2" --notes "Improved capture pacing and preview under load. Fixed blank frames in labelled exports. Windows and Linux update feeds included. Unsigned macOS builds require manual installation." ./*
+          gh release download v1.18.2 --repo "$repo" --dir ../download
+          (cd ../download && sha256sum --check ../packages/SHA256SUMS.txt)
+          gh release edit v1.18.2 --repo "$repo" --draft=false --latest
+          test "$(gh api repos/$repo/releases/latest --jq .tag_name)" = v1.18.2
+          for file in *; do
+            curl --retry 5 --retry-all-errors -fsSL "https://github.com/$repo/releases/download/v1.18.2/$file" -o ../check
+            cmp "$file" ../check
+            echo "Confirmed public download $file"
+          done
+          for feed in latest.yml latest-linux.yml; do
+            curl --retry 5 --retry-all-errors -fsSL "https://github.com/$repo/releases/latest/download/$feed" -o ../check
+            cmp "$feed" ../check
+          done
