@@ -1,0 +1,68 @@
+name: Check public OraxRecordly updates
+on:
+  push:
+    branches: ['codex/check-public-1182']
+permissions:
+  contents: read
+jobs:
+  feeds:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Confirm public package URLs and sizes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view v1.18.2 --json publishedAt,tagName,isDraft,isPrerelease,assets > "$RUNNER_TEMP/meta.json"
+          node <<'NODE'
+          const data=require(process.env.RUNNER_TEMP+'/meta.json')
+          const assert=require('node:assert/strict')
+          assert(!data.isDraft && !data.isPrerelease && data.tagName==='v1.18.2')
+          console.log('PUBLIC_DATE',data.publishedAt)
+          for(const a of data.assets){
+            assert.equal(a.url,'https://github.com/Mohammedorax/OraxRecordly/releases/download/v1.18.2/'+a.name)
+            assert(a.size>0 && a.state==='uploaded')
+            console.log('PUBLIC_SIZE',a.name,a.size)
+          }
+          NODE
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check 1.18.1 detection and download with electron-updater
+        run: |
+          node <<'NODE'
+          const {GitHubProvider}=require("electron-updater/out/providers/GitHubProvider")
+          const assert=require("node:assert/strict")
+          const semver=require('semver')
+          const {createHash}=require("node:crypto")
+          const executor={async request(o){
+            const url=o.protocol+"//"+o.hostname+o.path
+            const r=await fetch(url,{headers:o.headers})
+            assert.equal(r.status,200,url)
+            return r.text()
+          }}
+          async function check(){
+            for(const platform of ['win32','linux']){
+              const currentVersion=new semver.SemVer('1.18.1')
+              const provider=new GitHubProvider({owner:'Mohammedorax',repo:'OraxRecordly',provider:'github'},{currentVersion,allowPrerelease:false,fullChangelog:false},{platform,executor})
+              const info=await provider.getLatestVersion()
+              assert.equal(info.version,'1.18.2')
+              assert(semver.gt(info.version,currentVersion))
+              const file=provider.resolveFiles(info).find(f=>f.url.pathname.endsWith(platform==='win32'?'.exe':'.AppImage'))
+              assert(file)
+              const response=await fetch(file.url)
+              assert.equal(response.status,200)
+              const hash=createHash('sha512')
+              let bytes=0
+              for await(const chunk of response.body){hash.update(chunk);bytes+=chunk.length}
+              assert.equal(bytes,file.info.size)
+              assert.equal(hash.digest('base64'),file.info.sha512)
+              console.log('UPDATE_OK',platform,currentVersion.version,info.version,file.url.href,bytes)
+            }
+          }
+          check().catch(e=>{console.error(e);process.exitCode=1})
+          NODE
