@@ -25,6 +25,36 @@ export function getRecordingLabelFontSize(height: number): number {
 	);
 }
 
+function labelGeometry(height: number) {
+	const fontSize = getRecordingLabelFontSize(height);
+	const paddingY = Math.round(fontSize * 0.42);
+	const margin = Math.round(Math.max(16, height * 0.03));
+	const boxHeight = Math.ceil(fontSize + paddingY * 2);
+	return { fontSize, margin, boxHeight, y: Math.max(0, height - margin - boxHeight) };
+}
+
+// Read the pixels being handed to the encoder. Re-rendering the scene for a
+// diagnostic can yield a different picture on a software graphics adapter.
+export function sampleVideoAboveLabel(canvas: HTMLCanvasElement) {
+	const height = labelGeometry(canvas.height).y;
+	if (!height || !canvas.width) return null;
+	try {
+		const probe = document.createElement("canvas");
+		probe.width = 32;
+		probe.height = 18;
+		const ctx = probe.getContext("2d", { willReadFrequently: true });
+		if (!ctx) return null;
+		ctx.drawImage(canvas, 0, 0, canvas.width, height, 0, 0, 32, 18);
+		const { data } = ctx.getImageData(0, 0, 32, 18);
+		let sum = 0;
+		for (let i = 0; i < data.length; i += 4)
+			sum += data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
+		return data.length ? (sum * 4) / data.length : null;
+	} catch {
+		return null;
+	}
+}
+
 export function paintRecordingLabel(
 	context: CanvasRenderingContext2D,
 	options: RecordingLabelPaintOptions,
@@ -34,10 +64,8 @@ export function paintRecordingLabel(
 		return;
 	}
 
-	const fontSize = getRecordingLabelFontSize(options.height);
+	const { fontSize, margin, boxHeight, y } = labelGeometry(options.height);
 	const paddingX = Math.round(fontSize * 0.75);
-	const paddingY = Math.round(fontSize * 0.42);
-	const margin = Math.round(Math.max(16, options.height * 0.03));
 
 	context.save();
 	context.font = `600 ${fontSize}px ${LABEL_FONT_STACK}`;
@@ -45,9 +73,7 @@ export function paintRecordingLabel(
 	const textWidth = context.measureText(text).width;
 
 	const boxWidth = Math.ceil(textWidth + paddingX * 2);
-	const boxHeight = Math.ceil(fontSize + paddingY * 2);
 	const x = margin;
-	const y = Math.max(0, options.height - margin - boxHeight);
 
 	context.beginPath();
 	context.roundRect(x, y, boxWidth, boxHeight, Math.round(fontSize * 0.5));

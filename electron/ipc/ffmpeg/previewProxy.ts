@@ -203,6 +203,8 @@ export async function preparePreviewProxy(
 				"-1",
 				"-map_chapters",
 				"-1",
+				"-filter_threads",
+				"1",
 				"-vf",
 				`scale=${source.size.width}:${source.size.height}:flags=fast_bilinear`,
 				"-vsync",
@@ -213,11 +215,11 @@ export async function preparePreviewProxy(
 				"-c:v",
 				"libx264",
 				"-preset",
-				"veryfast",
+				"superfast",
 				// Short-lived previews prioritize decoder latency over compression.
 				// Avoid B-frame reorder buffers on playback and after every seek.
 				"-tune",
-				"fastdecode",
+				"fastdecode,zerolatency",
 				"-bf",
 				"0",
 				"-threads",

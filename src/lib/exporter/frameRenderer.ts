@@ -46,7 +46,7 @@ import {
 	type MotionBlurState,
 } from "@/components/video-editor/videoPlayback/zoomTransform";
 import { getAssetPath, getExportableVideoUrl, getRenderableAssetUrl } from "@/lib/assetPath";
-import { drawSquircleOnGraphics } from "@/lib/geometry/squircle";
+import { drawSquircleOnCanvas, drawSquircleOnGraphics } from "@/lib/geometry/squircle";
 import {
 	type KeycastKeystroke,
 	type KeycastSettings,
@@ -73,7 +73,7 @@ import { renderAnnotations } from "./annotationRenderer";
 import { renderCaptions } from "./captionRenderer";
 import { ForwardFrameSource } from "./forwardFrameSource";
 import { resolveMediaElementSource } from "./localMediaSource";
-import { paintRecordingLabel } from "./recordingLabel";
+import { paintRecordingLabel, sampleVideoAboveLabel } from "./recordingLabel";
 
 interface FrameRenderConfig {
 	/** Output frame rate; used to capture a dissolve's outgoing frame one frame early. */
@@ -233,6 +233,7 @@ export class FrameRenderer {
 	private cursorContainer: Container | null = null;
 	private videoSprite: Sprite | null = null;
 	private videoTextureSource: VideoTextureSource | null = null;
+	private staticVideoLayer: CanvasRenderingContext2D | null = null;
 	private backgroundSprite: HTMLCanvasElement | null = null;
 	private maskGraphics: Graphics | null = null;
 	private zoomBlurFilter: ZoomBlurFilter | null = null;
@@ -1154,8 +1155,21 @@ export class FrameRenderer {
 			return;
 		}
 
-		// Create or update video sprite from VideoFrame
-		if (!this.videoSprite) {
+		// For a fixed labelled layout, avoid feeding a short-lived VideoFrame
+		// to a second GPU renderer when the modern renderer has already failed.
+		const useCanvas =
+			Boolean(this.config.recordingLabelText?.trim()) &&
+			!this.config.zoomRegions.length &&
+			!this.config.cursorTelemetry?.length;
+		if (useCanvas && !this.staticVideoLayer) {
+			const canvas = document.createElement("canvas");
+			canvas.width = this.config.width;
+			canvas.height = this.config.height;
+			this.staticVideoLayer = canvas.getContext("2d", { willReadFrequently: true });
+		}
+		if (this.staticVideoLayer) {
+			if (!this.layoutCache) this.updateLayout();
+		} else if (!this.videoSprite) {
 			const texture = Texture.from(videoFrame as unknown as PixiTextureInput);
 			this.videoSprite = new Sprite(texture);
 			this.videoTextureSource = texture.source as unknown as VideoTextureSource;
@@ -1171,7 +1185,7 @@ export class FrameRenderer {
 		}
 
 		// Apply layout
-		this.updateLayout();
+		if (!this.staticVideoLayer) this.updateLayout();
 		const layoutCache = this.layoutCache;
 		if (!layoutCache) {
 			return;
@@ -1224,11 +1238,40 @@ export class FrameRenderer {
 			frameTimeMs: timeMs,
 		});
 
-		// Render the PixiJS stage to its canvas (video only, transparent background)
-		this.app.renderer.render(this.app.stage);
-
-		// Composite with shadows to final output canvas
-		this.compositeWithShadows();
+		if (this.staticVideoLayer) {
+			const ctx = this.staticVideoLayer;
+			const { x, y, width, height, sourceCrop } = layoutCache.maskRect;
+			ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+			ctx.save();
+			try {
+				ctx.beginPath();
+				drawSquircleOnCanvas(ctx, {
+					x,
+					y,
+					width,
+					height,
+					radius: scalePreviewBorderRadius(width, height, this.config.borderRadius ?? 0),
+				});
+				ctx.clip();
+				ctx.drawImage(
+					videoFrame,
+					sourceCrop.x * videoFrame.displayWidth,
+					sourceCrop.y * videoFrame.displayHeight,
+					sourceCrop.width * videoFrame.displayWidth,
+					sourceCrop.height * videoFrame.displayHeight,
+					x,
+					y,
+					width,
+					height,
+				);
+			} finally {
+				ctx.restore();
+			}
+			this.compositeWithShadows(ctx.canvas);
+		} else {
+			this.app.renderer.render(this.app.stage);
+			this.compositeWithShadows();
+		}
 
 		// Draw device frame overlay on top of video content
 
@@ -1328,6 +1371,7 @@ export class FrameRenderer {
 		if (!ctx) {
 			return null;
 		}
+		if (this.config.recordingLabelText?.trim()) return sampleVideoAboveLabel(ctx.canvas);
 
 		try {
 			const probe = document.createElement("canvas");
@@ -1452,7 +1496,13 @@ export class FrameRenderer {
 	}
 
 	private updateLayout(): void {
-		if (!this.app || !this.videoSprite || !this.maskGraphics || !this.videoContainer) return;
+		if (
+			!this.app ||
+			(!this.videoSprite && !this.staticVideoLayer) ||
+			!this.maskGraphics ||
+			!this.videoContainer
+		)
+			return;
 
 		const {
 			width,
@@ -1474,8 +1524,8 @@ export class FrameRenderer {
 			videoHeight,
 		});
 
-		this.videoSprite.scale.set(layout.scale);
-		this.videoSprite.position.set(layout.spriteX, layout.spriteY);
+		this.videoSprite?.scale.set(layout.scale);
+		this.videoSprite?.position.set(layout.spriteX, layout.spriteY);
 
 		this.videoContainer.position.set(0, 0);
 
@@ -1597,10 +1647,10 @@ export class FrameRenderer {
 		);
 	}
 
-	private compositeWithShadows(): void {
+	private compositeWithShadows(layer?: HTMLCanvasElement): void {
 		if (!this.compositeCanvas || !this.compositeCtx || !this.app) return;
 
-		const videoCanvas = this.app.canvas as HTMLCanvasElement;
+		const videoCanvas = layer ?? (this.app.canvas as HTMLCanvasElement);
 		const ctx = this.compositeCtx;
 		const w = this.compositeCanvas.width;
 		const h = this.compositeCanvas.height;
@@ -1689,6 +1739,7 @@ export class FrameRenderer {
 		this.shadowCanvas = null;
 		this.shadowCtx = null;
 		this.compositeCanvas = null;
+		this.staticVideoLayer = null;
 		this.compositeCtx = null;
 		this.backgroundCtx = null;
 		this.closeBackgroundDecodedFrame();

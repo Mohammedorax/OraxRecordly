@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { prepareCaptureTrack } from "./prepareCaptureTrack";
 
-function fixture(settleWindowsAudio = false) {
+function fixture(settleWindowsAudio = false, handoff = false) {
 	vi.useFakeTimers();
 	const track = Object.assign(new EventTarget(), { readyState: "live", stop: vi.fn() });
 	const probe = {
@@ -18,7 +18,11 @@ function fixture(settleWindowsAudio = false) {
 			constructor(public tracks: MediaStreamTrack[]) {}
 		},
 	);
-	const done = prepareCaptureTrack(track as unknown as MediaStreamTrack, settleWindowsAudio);
+	const done = prepareCaptureTrack(
+		track as unknown as MediaStreamTrack,
+		settleWindowsAudio,
+		handoff,
+	);
 	return { track, probe, done };
 }
 
@@ -28,6 +32,25 @@ afterEach(() => {
 });
 
 describe("browser recording startup", () => {
+	it.each([
+		"stop",
+		"timeout",
+		"ended",
+	])("keeps the probe across startup and releases once on %s", async (event) => {
+		const { track, probe, done } = fixture(true, true);
+		probe.onloadeddata?.();
+		await vi.advanceTimersByTimeAsync(1600);
+		const release = await done;
+		expect(probe.srcObject).not.toBeNull();
+		if (event === "stop") release?.();
+		if (event === "ended") track.dispatchEvent(new Event("ended"));
+		if (event === "timeout") await vi.advanceTimersByTimeAsync(2000);
+		expect(probe.srcObject).toBeNull();
+		release?.();
+		expect(probe.pause).toHaveBeenCalledOnce();
+		expect(track.stop).not.toHaveBeenCalled();
+		expect(vi.getTimerCount()).toBe(0);
+	});
 	it.each([
 		"ended",
 		"settled",

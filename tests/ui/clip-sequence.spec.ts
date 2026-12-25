@@ -82,6 +82,17 @@ test("left trimming keeps both gutter edges at one timestamp and can reveal foot
 	await dragLeftEdge(page, second, -restorePixels);
 	await expect.poll(async () => Math.abs((await spanFor(second)).end - 6000)).toBeLessThan(12);
 	await expect(second).toHaveAttribute("data-start-ms", String(cut));
+	// The media span updates before auto-fit moves the gutter back to the
+	// midpoint. Clicking the old screen position would seek inside clip two.
+	await expect
+		.poll(async () => {
+			const [a, b] = await Promise.all(
+				[first, second].map((clip) => clip.locator(".timeline-block").boundingBox()),
+			);
+			if (!a || !b) return Number.POSITIVE_INFINITY;
+			return Math.abs((a.x + a.width + b.x) / 2 - (row.x + (row.width * cut) / 6000));
+		})
+		.toBeLessThan(3);
 	const restored = (await second.locator(".timeline-block").boundingBox())!;
 	await page.mouse.click(restored.x - 2, row.y - 8);
 	await expect.poll(() => sourceTime(page)).toBeCloseTo(cut / 1000, 1);

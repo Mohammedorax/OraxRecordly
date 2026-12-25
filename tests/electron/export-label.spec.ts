@@ -70,7 +70,10 @@ async function frameLuma(
 	return total / bytes.length;
 }
 
-async function exportWithLabel(label: boolean): Promise<{ outputPath: string; kept: string }> {
+async function exportWithLabel(
+	label: boolean,
+	forceFallback = false,
+): Promise<{ outputPath: string; kept: string }> {
 	const workDirectory = await fs.realpath(
 		await fs.mkdtemp(path.join(os.tmpdir(), `recordly-label-${label ? "on" : "off"}-`)),
 	);
@@ -82,11 +85,19 @@ async function exportWithLabel(label: boolean): Promise<{ outputPath: string; ke
 		env: {
 			RECORDLY_SMOKE_EXPORT_INPUT: videoPath,
 			RECORDLY_SMOKE_EXPORT_LABEL: label ? "1" : "0",
+			...(forceFallback ? { RECORDLY_SMOKE_EXPORT_FAIL_RENDERER: "1" } : {}),
 		},
 	});
 
 	try {
 		expect(run.report.success, JSON.stringify(run.report)).toBe(true);
+		if (forceFallback) expect(run.report.pipelineModel).toBe("legacy");
+		console.log(
+			"LABEL_PIPELINE",
+			label,
+			run.report.pipelineModel,
+			run.report.metrics?.sampledLuma,
+		);
 		await fs.copyFile(run.outputPath, outputPath);
 		return { outputPath, kept: workDirectory };
 	} finally {
@@ -115,20 +126,31 @@ test.describe("clip label in the exported file", () => {
 					`labelledWhole=${labelledWhole.toFixed(1)} plainWhole=${plainWhole.toFixed(1)}`,
 			);
 
-			// A machine whose renderer draws nothing would make this meaningless; the
-			// export still succeeded, which is all that can be asserted there.
-			if (plainWhole < 5) {
-				console.warn(
-					"[label] This machine renders black frames; the label check is skipped.",
-				);
-				return;
-			}
+			// The known test pattern is bright. A blank reference must fail too.
+			expect(plainWhole).toBeGreaterThan(50);
 
 			// The pill darkens the corner the label lives in...
 			expect(plainCorner - labelledCorner).toBeGreaterThan(10);
 			// ...while the rest of the picture is the same frame: the label must not
 			// change the output in any other way.
 			expect(Math.abs(labelledWhole - plainWhole)).toBeLessThan(12);
+			const fallback = await exportWithLabel(true, true);
+			try {
+				for (const time of [0, 0.5, 1.5]) {
+					const reference = await frameLuma(plain.outputPath, time);
+					expect(reference).toBeGreaterThan(50);
+					for (const file of [labelled.outputPath, fallback.outputPath]) {
+						expect(Math.abs((await frameLuma(file, time)) - reference)).toBeLessThan(
+							12,
+						);
+					}
+				}
+				expect(
+					plainCorner - (await frameLuma(fallback.outputPath, probeSeconds, region)),
+				).toBeGreaterThan(10);
+			} finally {
+				await fs.rm(fallback.kept, { recursive: true, force: true });
+			}
 		} finally {
 			for (const directory of [labelled.kept, plain.kept]) {
 				await fs.rm(directory, { recursive: true, force: true }).catch(() => undefined);

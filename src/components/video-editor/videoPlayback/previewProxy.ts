@@ -13,6 +13,8 @@ type PendingPreview = {
 	source: string;
 	start: number;
 	quality: ProxyQuality;
+	adaptive: boolean;
+	renderedQuality: ProxyQuality;
 	build: ReturnType<Window["electronAPI"]["createPreviewProxy"]>;
 	expiry?: ReturnType<typeof setTimeout>;
 };
@@ -31,6 +33,7 @@ export function attachPreviewProxy(
 	quality: ProxyQuality = 720,
 	status?: (value: PreviewStatus) => void,
 	layer?: HTMLElement | null,
+	adaptive = false,
 ) {
 	const api = window.electronAPI;
 	const size = proxySize(original.videoWidth, original.videoHeight, quality);
@@ -58,7 +61,16 @@ export function attachPreviewProxy(
 	};
 	const cached = ahead.get(original);
 	const reusable =
-		cached && cached.source === source && cached.start === start && cached.quality === quality;
+		cached &&
+		cached.source === source &&
+		cached.start === start &&
+		cached.quality === quality &&
+		cached.adaptive === adaptive;
+	const renderedQuality = reusable ? cached.renderedQuality : quality;
+	const expectedSize =
+		renderedQuality === quality
+			? size
+			: proxySize(original.videoWidth, original.videoHeight, renderedQuality);
 	if (reusable) {
 		clearTimeout(cached.expiry);
 		ahead.delete(original);
@@ -80,16 +92,37 @@ export function attachPreviewProxy(
 			document.hidden ||
 			proxy.paused ||
 			proxy.seeking ||
-			proxy.currentTime < 1 ||
+			proxy.currentTime < (adaptive ? 2 : 1) ||
 			next >= original.duration ||
 			ahead.has(original)
 		)
 			return;
 		proxy.removeEventListener("timeupdate", prefetch);
+		// Never swap an active decoder mid-window. Use a smaller *next*
+		// preview on overload and require a healthy window before recovering.
+		let nextQuality = quality;
+		if (adaptive && quality === 720 && proxy.getVideoPlaybackQuality) {
+			const { totalVideoFrames: total, droppedVideoFrames: drops } =
+				proxy.getVideoPlaybackQuality();
+			const overloaded = total >= 30 && drops >= total * 0.1;
+			const recovering = renderedQuality === 540 && (total < 30 || drops > total * 0.02);
+			if (
+				(overloaded || recovering) &&
+				proxySize(original.videoWidth, original.videoHeight, 540)
+			)
+				nextQuality = 540;
+		}
 		const build = api
-			.createPreviewProxy(source, next, quality)
+			.createPreviewProxy(source, next, nextQuality)
 			.catch(() => ({ success: false }));
-		const job: PendingPreview = { source, start: next, quality, build };
+		const job: PendingPreview = {
+			source,
+			start: next,
+			quality,
+			adaptive,
+			renderedQuality: nextQuality,
+			build,
+		};
 		ahead.set(original, job);
 		void build.then((result) => {
 			if (!result.success) discardAhead(job);
@@ -125,8 +158,9 @@ export function attachPreviewProxy(
 		if (released) return;
 		clearTimeout(timer);
 		if (
-			proxy.videoWidth !== size.width ||
-			proxy.videoHeight !== size.height ||
+			!expectedSize ||
+			proxy.videoWidth !== expectedSize.width ||
+			proxy.videoHeight !== expectedSize.height ||
 			!Number.isFinite(proxy.duration) ||
 			Math.abs(duration - proxy.duration) > 0.05
 		) {

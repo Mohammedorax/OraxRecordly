@@ -89,7 +89,7 @@ import {
 import { ForwardFrameSource } from "./forwardFrameSource";
 import { KeycastOverlayLayer } from "./keycastLayer";
 import { resolveMediaElementSource } from "./localMediaSource";
-import { paintRecordingLabel } from "./recordingLabel";
+import { paintRecordingLabel, sampleVideoAboveLabel } from "./recordingLabel";
 import { getShadowFilterPadding, VIDEO_SHADOW_LAYER_PROFILES } from "./shadowProfile";
 import type { ExportRenderBackend } from "./types";
 
@@ -676,6 +676,8 @@ export class FrameRenderer {
 					{
 						...baseOptions,
 						preference: backend,
+						preserveDrawingBuffer:
+							backend === "webgl" && Boolean(this.config.recordingLabelText?.trim()),
 					},
 					PIXI_RENDERER_INIT_TIMEOUT_MS,
 					backend,
@@ -1591,6 +1593,10 @@ export class FrameRenderer {
 		// A bright label alone can hide a failed video texture and prevent
 		// recovery through the legacy exporter. Only omit it from this probe.
 		const label = this.recordingLabelSprite;
+		if (label && app.canvas) {
+			const actual = sampleVideoAboveLabel(this.getCanvas());
+			if (actual !== null) return actual;
+		}
 		const visible = label?.visible;
 		try {
 			if (label) label.visible = false;

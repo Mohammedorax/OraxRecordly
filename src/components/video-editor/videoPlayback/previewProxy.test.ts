@@ -10,6 +10,9 @@ it("keeps cropped, masked or annotated footage on the compositor", () => {
 	expect(canPresentProxyDirectly({ ...full, height: 0.99 }, false, 0)).toBe(false);
 	expect(canPresentProxyDirectly(full, true, 0)).toBe(false);
 	expect(canPresentProxyDirectly(full, false, 8)).toBe(false);
+	expect(canPresentProxyDirectly(full, false, 8, true)).toBe(true);
+	expect(canPresentProxyDirectly(full, true, 8, true)).toBe(false);
+	expect(canPresentProxyDirectly({ ...full, x: 0.1 }, false, 8, true)).toBe(false);
 	expect(
 		needsCompositedAnnotations([{ type: "text" }, { type: "image" }, { type: "figure" }]),
 	).toBe(false);
@@ -60,6 +63,35 @@ afterEach(() => {
 });
 
 describe("temporary preview lifecycle", () => {
+	it("adapts only the following window under pressure and restores detail after recovery", async () => {
+		const { original, proxy, api, transport, setProxy } = fixture();
+		Object.assign(original, { duration: 91 });
+		const quality = { totalVideoFrames: 100, droppedVideoFrames: 21 };
+		Object.assign(proxy, {
+			duration: 30,
+			paused: false,
+			currentTime: 2.5,
+			getVideoPlaybackQuality: () => quality,
+		});
+		const first = attachPreviewProxy(original, url, transport, 0, 720, undefined, null, true);
+		await vi.waitFor(() => expect(original.after).toHaveBeenCalledOnce());
+		proxy.dispatchEvent(new Event("loadeddata"));
+		proxy.dispatchEvent(new Event("timeupdate"));
+		expect(api.createPreviewProxy).toHaveBeenLastCalledWith("/tmp/real recording.mp4", 30, 540);
+		expect(setProxy).toHaveBeenLastCalledWith(proxy, 0, 30);
+		Object.assign(proxy, { currentTime: 30 });
+		first?.();
+		Object.assign(proxy, { currentTime: 3, videoWidth: 960, videoHeight: 540 });
+		quality.droppedVideoFrames = 1;
+		const second = attachPreviewProxy(original, url, transport, 30, 720, undefined, null, true);
+		await vi.waitFor(() => expect(original.after).toHaveBeenCalledTimes(2));
+		proxy.dispatchEvent(new Event("loadeddata"));
+		expect(setProxy).toHaveBeenLastCalledWith(proxy, 30, 30);
+		proxy.dispatchEvent(new Event("timeupdate"));
+		expect(api.createPreviewProxy).toHaveBeenLastCalledWith("/tmp/real recording.mp4", 60, 720);
+		expect(api.createPreviewProxy).toHaveBeenCalledTimes(3);
+		second?.();
+	});
 	it("prepares one adjacent file only during playback and reuses it at the boundary", async () => {
 		const { original, proxy, api, transport } = fixture();
 		const layer = { append: vi.fn() } as unknown as HTMLElement;

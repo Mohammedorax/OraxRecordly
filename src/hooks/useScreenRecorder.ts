@@ -7,6 +7,7 @@ import { checkCaptureDiskSpace } from "@/lib/diskSpaceGuard";
 import { getEffectiveRecordingDurationMs } from "@/lib/mediaTiming";
 import { loadRecordingLimits } from "@/lib/recordingLimits";
 import { createBrowserRecordingWriter } from "./browserRecordingWriter";
+import { capturePacing } from "./capturePacing";
 import { monitorCaptureSpace } from "./captureSpaceMonitor";
 import { prepareCaptureTrack } from "./prepareCaptureTrack";
 import {
@@ -447,6 +448,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 	const clearCaptureRegion = useCallback(() => setCaptureRegion(null), []);
 	const mediaRecorder = useRef<MediaRecorder | null>(null);
 	const removeBrowserVideoEndedListener = useRef<(() => void) | null>(null);
+	const releaseCaptureProbe = useRef<(() => void) | undefined>(undefined);
 	const capturedBytes = useRef(0);
 	const availableCaptureBytes = useRef<number | null>(null);
 	const stream = useRef<MediaStream | null>(null);
@@ -685,6 +687,8 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 	};
 
 	const cleanupCapturedMedia = useCallback(() => {
+		releaseCaptureProbe.current?.();
+		releaseCaptureProbe.current = undefined;
 		removeBrowserVideoEndedListener.current?.();
 		removeBrowserVideoEndedListener.current = null;
 
@@ -2275,9 +2279,10 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			}
 
 			checkBrowserStart();
-			await prepareCaptureTrack(
+			releaseCaptureProbe.current = await prepareCaptureTrack(
 				videoTrack,
 				preparedStart.platform === "win32" && stream.current.getAudioTracks().length > 0,
+				true,
 			);
 			checkBrowserStart();
 			if (videoTrack.readyState === "ended") {
@@ -2323,6 +2328,14 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 			const timestamp = recordingSessionTimestamp.current ?? Date.now();
 			const recordedChunks: Blob[] = [];
 			let writer: ReturnType<typeof createBrowserRecordingWriter> | undefined;
+			const samplePressure =
+				preparedStart.platform === "win32"
+					? capturePacing(
+							videoTrack,
+							Math.min(TARGET_FRAME_RATE, frameRate),
+							RECORDER_TIMESLICE_MS,
+						)
+					: undefined;
 			let receivedData = false;
 			discardBrowserCapture.current = async () => writer?.discard();
 			recorder.ondataavailable = (event) => {
@@ -2343,6 +2356,7 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 					},
 				);
 				writer.write(event.data);
+				samplePressure?.(recorder.state === "recording");
 			};
 			recorder.onstop = async () => {
 				if (mediaRecorder.current !== recorder) return;

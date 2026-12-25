@@ -2225,6 +2225,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 						proxyQuality,
 						setProxyStatus,
 						proxyLayer.current,
+						previewQuality === "auto",
 					);
 				},
 				previewDelay(video, proxyStart),
@@ -2244,6 +2245,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			allowProxy,
 			proxyStart,
 			proxyQuality,
+			previewQuality,
 			deferPreview,
 			suspendRendering,
 		]);
@@ -2702,6 +2704,27 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 		// Overscan blurred wallpaper layers so the browser never samples transparent
 		// pixels beyond the preview bounds, which otherwise looks like a vignette.
 		const backgroundBlurOverscan = sceneEffects.backgroundOverscanPx;
+		// Reuse the compositor's exact corner path, only when Chromium accepts
+		// the complete mask. Crops, zoom and redactions still require Pixi.
+		const previewClip = useMemo(() => {
+			const width = annotationRecordingRect.width;
+			const height = annotationRecordingRect.height;
+			if (!playingProxy || !borderRadius || width <= 0 || height <= 0) return "";
+			const path = getSquircleSvgPath({
+				x: 0,
+				y: 0,
+				width,
+				height,
+				radius: scalePreviewBorderRadius(width, height, borderRadius),
+			});
+			const clip = `path('${path}')`;
+			return path && CSS.supports("clip-path", clip) ? clip : "";
+		}, [
+			playingProxy,
+			borderRadius,
+			annotationRecordingRect.width,
+			annotationRecordingRect.height,
+		]);
 		const directProxy =
 			playingProxy &&
 			isPlaying &&
@@ -2717,6 +2740,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 					(showCursor && cursorTelemetry.length > 0) ||
 					clipTransitionWindows.length > 0,
 				borderRadius,
+				Boolean(previewClip),
 			)
 				? playingProxy
 				: null;
@@ -2732,6 +2756,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 				height: `${annotationRecordingRect.height}px`,
 				opacity: "1",
 				objectFit: "fill",
+				clipPath: previewClip || "none",
 			});
 			directProxyRef.current = true;
 			appRef.current?.ticker.stop();
@@ -2741,7 +2766,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 				scalerRef.current?.invalidate();
 				startPreviewTicker();
 			};
-		}, [annotationRecordingRect, directProxy, startPreviewTicker]);
+		}, [annotationRecordingRect, directProxy, previewClip, startPreviewTicker]);
 		// Avoid three full-canvas blur passes per frame for a stationary recording.
 		// Keep the exact alpha-based shadow on pause and during camera movement.
 		const staticShadow =

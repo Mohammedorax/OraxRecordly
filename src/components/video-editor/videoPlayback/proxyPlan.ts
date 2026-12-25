@@ -15,10 +15,11 @@ export function canPresentProxyDirectly(
 	crop: { x: number; y: number; width: number; height: number } | undefined,
 	hasOverlays: boolean,
 	radius: number,
+	hasExactClip = false,
 ) {
 	return (
 		!hasOverlays &&
-		radius === 0 &&
+		(radius === 0 || (radius > 0 && Number.isFinite(radius) && hasExactClip)) &&
 		(!crop || (crop.x === 0 && crop.y === 0 && crop.width === 1 && crop.height === 1))
 	);
 }
