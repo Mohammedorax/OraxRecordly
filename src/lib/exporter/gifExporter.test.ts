@@ -5,6 +5,7 @@ import {
 	calculateOutputDimensions,
 	getGifRepeat,
 } from "./gifExporter";
+import { gifDelayMs } from "./gifFrameQueue";
 import { GIF_SIZE_PRESETS, GifSizePreset } from "./types";
 
 /**
@@ -12,7 +13,7 @@ import { GIF_SIZE_PRESETS, GifSizePreset } from "./types";
  *
  * *For any* GIF export configuration, when loop is enabled the output GIF SHALL
  * have a loop count of 0 (infinite), and when loop is disabled the output GIF
- * SHALL have a loop count of 1 (play once).
+ * SHALL omit the loop extension (play once).
  *
  * **Validates: Requirements 3.2, 3.3**
  *
@@ -22,9 +23,9 @@ describe("GIF Exporter", () => {
 	describe("Property 2: Loop Encoding Correctness", () => {
 		/**
 		 * Test the loop configuration mapping logic.
-		 * In gif.js: repeat=0 means infinite loop, repeat=1 means play once (no loop)
+		 * In gif.js: repeat=0 means infinite loop, repeat=-1 means play once (no loop)
 		 */
-		it("should map loop=true to repeat=0 (infinite) and loop=false to repeat=1 (once)", () => {
+		it("should map loop=true to repeat=0 (infinite) and loop=false to repeat=-1 (once)", () => {
 			fc.assert(
 				fc.property(fc.boolean(), (loopEnabled: boolean) => {
 					const repeat = getGifRepeat(loopEnabled);
@@ -33,19 +34,19 @@ describe("GIF Exporter", () => {
 						// When loop is enabled, repeat should be 0 (infinite loop)
 						expect(repeat).toBe(0);
 					} else {
-						// When loop is disabled, repeat should be 1 (play once)
-						expect(repeat).toBe(1);
+						// When loop is disabled, repeat should be -1 (play once)
+						expect(repeat).toBe(-1);
 					}
 				}),
 				{ numRuns: 100 },
 			);
 		});
 
-		it("should always produce valid repeat values (0 or 1)", () => {
+		it("should always produce valid repeat values (0 or -1)", () => {
 			fc.assert(
 				fc.property(fc.boolean(), (loopEnabled: boolean) => {
 					const repeat = getGifRepeat(loopEnabled);
-					expect([0, 1]).toContain(repeat);
+					expect([0, -1]).toContain(repeat);
 				}),
 				{ numRuns: 100 },
 			);
@@ -387,15 +388,15 @@ describe("Property 5: Valid GIF Output (Configuration)", () => {
 				fc.boolean(),
 				(frameRate: number, width: number, height: number, loop: boolean) => {
 					// Validate frame delay calculation (gif.js uses milliseconds)
-					const frameDelay = Math.round(1000 / frameRate);
+					const frameDelay = gifDelayMs(0, frameRate);
 
 					// Frame delay should be positive and reasonable
 					expect(frameDelay).toBeGreaterThan(0);
 					expect(frameDelay).toBeLessThanOrEqual(100); // 10fps = 100ms delay
 
 					// Loop configuration
-					const repeat = loop ? 0 : 1;
-					expect([0, 1]).toContain(repeat);
+					const repeat = getGifRepeat(loop);
+					expect([0, -1]).toContain(repeat);
 
 					// Dimensions should be positive
 					expect(width).toBeGreaterThan(0);
@@ -406,20 +407,15 @@ describe("Property 5: Valid GIF Output (Configuration)", () => {
 		);
 	});
 
-	it("should calculate correct frame delays for each frame rate", () => {
-		const expectedDelays: Record<number, number> = {
-			10: 100, // 1000ms / 10fps = 100ms
-			15: 67, // 1000ms / 15fps ≈ 67ms
-			20: 50, // 1000ms / 20fps = 50ms
-			25: 40, // 1000ms / 25fps = 40ms
-			30: 33, // 1000ms / 30fps ≈ 33ms
-		};
-
-		for (const [fps, expectedDelay] of Object.entries(expectedDelays)) {
-			const frameRate = Number(fps);
-			const actualDelay = Math.round(1000 / frameRate);
-			expect(actualDelay).toBe(expectedDelay);
+	it.each([10, 15, 20, 25, 30])("keeps cumulative time within 5 ms at %i fps", (fps) => {
+		let elapsed = 0;
+		for (let i = 0; i < fps * 10; i++) {
+			const delay = gifDelayMs(i, fps);
+			expect(delay % 10).toBe(0);
+			elapsed += delay;
+			expect(Math.abs(elapsed - ((i + 1) * 1000) / fps)).toBeLessThanOrEqual(5);
 		}
+		expect(elapsed).toBe(10000);
 	});
 });
 

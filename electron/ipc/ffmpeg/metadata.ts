@@ -18,6 +18,7 @@ export interface NativeVideoMetadataProbe {
 	hasAudio: boolean;
 	audioCodec?: string;
 	audioSampleRate?: number;
+	untaggedHdYuv?: boolean;
 }
 
 export function parseFfmpegDurationSeconds(value: string): number | null {
@@ -86,7 +87,13 @@ export function parseNativeVideoMetadataProbeOutput(
 	const audioCodecMatch = audioLine?.match(/Audio:\s*([^,\r\n]+)/i);
 	const audioSampleRateMatch = audioLine?.match(/,\s*([0-9]+)\s*Hz\b/i);
 
+	// Match the browser's HD fallback only for unambiguously untagged
+	// YUV. Leave explicit matrix/range declarations to the decoder.
+	const untaggedHdYuv =
+		Math.max(width, height) >= 1280 &&
+		/,\s*(?:yuv420p|nv12)(?:\(progressive\))?,\s*\d+x\d+/i.test(videoLine);
 	return {
+		untaggedHdYuv,
 		width,
 		height,
 		duration,

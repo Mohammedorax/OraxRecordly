@@ -4,6 +4,10 @@ project(gpu-export-probe LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+add_executable(recordly-decode-load src/decode-load.cpp)
+target_compile_options(recordly-decode-load PRIVATE /EHsc /W4 /utf-8)
+target_link_libraries(recordly-decode-load PRIVATE pdh)
+
 add_executable(gpu-export-probe
   src/main.cpp
 )

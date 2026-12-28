@@ -13,7 +13,7 @@
 
 export interface TimeUpdateThrottleOptions {
 	/** Minimum time between two updates that reach the consumer. */
-	minIntervalMs?: number;
+	minIntervalMs?: number | (() => number);
 	/** Updates smaller than this are ignored unless the interval has passed. */
 	minDeltaMs?: number;
 	onUpdate: (timeMs: number) => void;
@@ -34,6 +34,18 @@ export interface TimeUpdateThrottle {
 
 const DEFAULT_MIN_INTERVAL_MS = 33;
 const DEFAULT_MIN_DELTA_MS = 0;
+
+/** The viewport bounds the timeline width. At the slower cadence the
+ * playhead must still move less than half a CSS pixel between samples. */
+export function playheadIntervalMs(sourcePixels: number, visibleMs: number, viewportWidth: number) {
+	const interval = DEFAULT_MIN_INTERVAL_MS * 2;
+	return sourcePixels >= 3840 * 2160 &&
+		viewportWidth > 0 &&
+		Number.isFinite(visibleMs) &&
+		visibleMs > interval * viewportWidth * 2
+		? interval
+		: DEFAULT_MIN_INTERVAL_MS;
+}
 
 export function createTimeUpdateThrottle(options: TimeUpdateThrottleOptions): TimeUpdateThrottle {
 	const minIntervalMs = options.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS;
@@ -64,13 +76,13 @@ export function createTimeUpdateThrottle(options: TimeUpdateThrottleOptions): Ti
 		options.onUpdate(timeMs);
 	};
 
-	const armTrailing = () => {
+	const armTrailing = (interval: number) => {
 		if (pendingHandle !== null) {
 			return;
 		}
 
 		const elapsed = now() - lastSentAt;
-		const delay = Math.max(0, minIntervalMs - elapsed);
+		const delay = Math.max(0, interval - elapsed);
 		pendingHandle = schedule(() => {
 			pendingHandle = null;
 			if (pending !== null) {
@@ -85,15 +97,16 @@ export function createTimeUpdateThrottle(options: TimeUpdateThrottleOptions): Ti
 				return;
 			}
 
+			const interval = typeof minIntervalMs === "function" ? minIntervalMs() : minIntervalMs;
 			const elapsed = now() - lastSentAt;
 			const moved = lastSentValue === null || Math.abs(timeMs - lastSentValue) >= minDeltaMs;
-			if (elapsed >= minIntervalMs && moved) {
+			if (elapsed >= interval && moved) {
 				send(timeMs);
 				return;
 			}
 
 			pending = timeMs;
-			armTrailing();
+			armTrailing(interval);
 		},
 		flush() {
 			if (pending !== null) {

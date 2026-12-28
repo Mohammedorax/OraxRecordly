@@ -3,6 +3,7 @@ import path from "node:path";
 import { app, ipcMain, type WebContents } from "electron";
 import { PREVIEW_WINDOW_SECONDS } from "../../../src/components/video-editor/videoPlayback/proxyPlan";
 import { USER_DATA_PATH } from "../../appPaths";
+import { canPrepareAdaptivePreview, watchAdaptiveConversion } from "../../exportScheduling";
 import { getFfmpegBinaryPath, getFfprobeBinaryPath } from "../ffmpeg/binary";
 import { preparePreviewProxy } from "../ffmpeg/previewProxy";
 import { resolveApprovedLocalMediaPath } from "../project/manager";
@@ -43,6 +44,7 @@ async function cleanAbandonedPreviews() {
 }
 
 export function registerPreviewProxyHandlers() {
+	ipcMain.handle("can-prepare-adaptive-preview", () => canPrepareAdaptivePreview());
 	// Adjacent windows use separate slots. Never let a renderer queue unbounded
 	// transcodes or cancel another window's active playback.
 	type Job = { source: string; start: number; release: () => Promise<void> };
@@ -58,7 +60,13 @@ export function registerPreviewProxyHandlers() {
 	});
 	ipcMain.handle(
 		"create-preview-proxy",
-		async ({ sender }, source: string, startSeconds = 0, quality: 540 | 720 = 720) => {
+		async (
+			{ sender },
+			source: string,
+			startSeconds = 0,
+			quality: 540 | 720 = 720,
+			speculative = false,
+		) => {
 			const candidate = normalizeVideoSourcePath(source);
 			if (!candidate || !path.isAbsolute(candidate) || /^(?:\\\\|\/\/)/.test(candidate)) {
 				return { success: false, error: "unsupported" };
@@ -84,15 +92,22 @@ export function registerPreviewProxyHandlers() {
 				const job = await ready;
 				if (!job || controller.signal.aborted) return;
 				const output = path.join(job.dir, filename);
-				await preparePreviewProxy(
-					job.input,
-					output,
-					{ ffmpeg: getFfmpegBinaryPath(), ffprobe: getFfprobeBinaryPath() },
-					controller,
-					startSeconds,
-					quality,
-				);
-				return output;
+				const stopWatching =
+					speculative === true ? watchAdaptiveConversion(controller) : undefined;
+				try {
+					if (controller.signal.aborted) return;
+					await preparePreviewProxy(
+						job.input,
+						output,
+						{ ffmpeg: getFfmpegBinaryPath(), ffprobe: getFfprobeBinaryPath() },
+						controller,
+						startSeconds,
+						quality,
+					);
+					return output;
+				} finally {
+					stopWatching?.();
+				}
 			})();
 			const release = async () => {
 				if (jobs.get(sender)?.release !== release) return;

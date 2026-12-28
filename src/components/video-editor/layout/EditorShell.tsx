@@ -324,7 +324,9 @@ export function EditorShell(props: Props) {
 						// Recording shares the GPU and CPU with the capture encoder, so the
 						// preview stops drawing while a recording runs.
 						suspendRendering={
-							exportStatus.shouldSuspendPreviewRendering || isRecordingActive
+							exportStatus.shouldSuspendPreviewRendering ||
+							(exportSession.isExporting && !ui.isPlaying) ||
+							isRecordingActive
 						}
 						appearance={appearance}
 						timeline={timeline}

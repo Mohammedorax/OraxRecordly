@@ -24,6 +24,9 @@ const bundledDir = path.join(
 );
 const bundledExePath = path.join(bundledDir, "recordly-gpu-export.exe");
 const helperId = "recordly-gpu-export";
+const sensor = "recordly-decode-load";
+const sensorName = `${sensor}.exe`;
+const sensorPath = path.join(bundledDir, sensorName);
 const generatorArch = process.arch === "arm64" ? "ARM64" : "x64";
 
 if (process.platform !== "win32") {
@@ -102,6 +105,17 @@ if (!cmake) {
 			);
 			process.exit(1);
 		}
+		const check = verifyNativeHelperManifest({
+			projectRoot,
+			helperId: sensor,
+			sourceDir,
+			binaryPath: sensorPath,
+			binaryName: sensorName,
+		});
+		if (!check.ok) {
+			console.error(formatNativeHelperManifestWarning("build-windows-gpu-export", check));
+			process.exit(1);
+		}
 		console.log(`[build-windows-gpu-export] Using bundled helper: ${bundledExePath}`);
 		process.exit(0);
 	}
@@ -166,5 +180,13 @@ const manifestPath = updateNativeHelperManifest({
 	sourceDir,
 	binaryPath: bundledExePath,
 	binaryName: "recordly-gpu-export.exe",
+});
+copyFileSync(path.join(buildDir, "Release", sensorName), sensorPath);
+updateNativeHelperManifest({
+	projectRoot,
+	helperId: sensor,
+	sourceDir,
+	binaryPath: sensorPath,
+	binaryName: sensorName,
 });
 console.log(`[build-windows-gpu-export] Updated helper manifest: ${manifestPath}`);

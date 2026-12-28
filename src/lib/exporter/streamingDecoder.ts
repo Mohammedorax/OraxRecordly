@@ -53,6 +53,7 @@ export class StreamingVideoDecoder {
 	private demuxer: WebDemuxer | null = null;
 	private decoder: VideoDecoder | null = null;
 	private cancelled = false;
+	private readonly lifetime = new AbortController();
 	private metadata: DecodedVideoInfo | null = null;
 	private pendingFrames: VideoFrame[] = [];
 	private readonly maxDecodeQueue: number;
@@ -189,6 +190,7 @@ export class StreamingVideoDecoder {
 			demuxer: this.demuxer,
 			metadata: this.metadata,
 			pendingFrames: this.pendingFrames,
+			signal: this.lifetime.signal,
 			maxDecodeQueue: this.maxDecodeQueue,
 			maxPendingFrames: this.maxPendingFrames,
 			get cancelled() {
@@ -259,6 +261,7 @@ export class StreamingVideoDecoder {
 
 	cancel(): void {
 		this.cancelled = true;
+		this.lifetime.abort();
 	}
 
 	getDemuxer() {
@@ -266,7 +269,7 @@ export class StreamingVideoDecoder {
 	}
 
 	destroy(): void {
-		this.cancelled = true;
+		this.cancel();
 
 		if (this.decoder) {
 			try {

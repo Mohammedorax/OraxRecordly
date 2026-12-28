@@ -5,6 +5,7 @@ import {
 	getTimelineDurationMs,
 	sortClipRegions,
 } from "../types";
+import { PreviewRecovery } from "./previewRecovery";
 
 /** The playhead may stop at the timeline end; that is not a black gap. */
 export function findPreviewClipAtTimelineTime(
@@ -30,6 +31,8 @@ export function createClipPlayback({
 	onError,
 	onSourceSeek,
 	onVideoChange,
+	canRecoverDrift,
+	isDecodeBusy,
 }: {
 	video: HTMLVideoElement;
 	getClips: () => ClipRegion[];
@@ -38,7 +41,10 @@ export function createClipPlayback({
 	onError: (error: unknown) => void;
 	onSourceSeek?: (reason: "cut" | "seek") => void;
 	onVideoChange?: (video: HTMLVideoElement) => void;
+	canRecoverDrift?: () => boolean;
+	isDecodeBusy?: () => boolean;
 }) {
+	const recovery = new PreviewRecovery();
 	let video = original;
 	let proxy: HTMLVideoElement | null = null;
 	let proxyStart = 0;
@@ -49,6 +55,7 @@ export function createClipPlayback({
 		if (video === next) return;
 		playRequest++;
 		video.pause();
+		recovery.rebase();
 		video = next;
 		if (video !== original) {
 			video.volume = original.volume;
@@ -106,6 +113,8 @@ export function createClipPlayback({
 		if (request !== null) cancelAnimationFrame(request);
 		request = null;
 		video.pause();
+		if (recovery.rate !== 1) video.playbackRate = 1;
+		recovery.reset();
 		if (video !== original) {
 			// The media clock can advance between the last animation frame and pause.
 			readMediaTime();
@@ -114,12 +123,25 @@ export function createClipPlayback({
 		}
 		onPlaying(false);
 	};
+	// A throttled animation clock can leave the original parked for a second
+	// after a window ends. Use the decoder event without scheduling another tick.
+	const onWindowEnd = (event: Event) => {
+		if (!playing || video !== proxy || event.currentTarget !== video || !video.ended) return;
+		readMediaTime();
+		if (timeMs >= duration()) pause();
+		else sync();
+	};
 	const setProxy = (next: HTMLVideoElement | null, start = 0, duration = next?.duration ?? 0) => {
+		// Snapshot the old clock before replacing its window offset. Preparing a
+		// future segment must not seek or restart the current decoder.
+		if (playing) readMediaTime();
+		proxy?.removeEventListener?.("ended", onWindowEnd);
 		proxy = next;
+		proxy?.addEventListener?.("ended", onWindowEnd);
 		proxyStart = start;
 		proxyEnd = start + duration;
 		if (!playing || (!next && video === original)) return;
-		sync(true);
+		sync();
 	};
 	const playSource = () => {
 		const request = ++playRequest;
@@ -163,11 +185,13 @@ export function createClipPlayback({
 			selectVideo(nextVideo);
 			seek = true;
 		}
+		if (clip !== activeClip) recovery.reset();
 		if (clip && sourceMs !== null) {
 			try {
 				// Do not repeatedly reconfigure the media pipeline on every tick.
 				if (seek || clip !== activeClip) enablePitchPreservingPlayback(video);
-				if (video.playbackRate !== clip.speed) video.playbackRate = clip.speed;
+				const rate = clip.speed === 1 ? recovery.rate : clip.speed;
+				if (video.playbackRate !== rate) video.playbackRate = rate;
 			} catch (error) {
 				pause();
 				onError(error);
@@ -212,6 +236,11 @@ export function createClipPlayback({
 		if (!activeClip) timeMs += now - lastTick;
 		else readMediaTime();
 		timeMs = Math.min(duration(), timeMs);
+		if (canRecoverDrift) {
+			if (activeClip?.speed !== 1 || !canRecoverDrift()) recovery.reset();
+			else if (video.seeking || video.paused) recovery.rebase();
+			else recovery.update(now, timeMs, video, isDecodeBusy?.());
+		}
 		lastTick = now;
 		sync();
 		if (!playing) return;
@@ -237,11 +266,13 @@ export function createClipPlayback({
 		},
 		pause,
 		seek: (seconds: number) => {
+			recovery.reset();
 			timeMs = Math.max(0, Math.min(duration(), seconds * 1000));
 			lastTick = performance.now();
 			sync(true);
 		},
 		refresh: () => {
+			recovery.reset();
 			regions = undefined;
 			timeMs = Math.min(timeMs, duration());
 			sync(true);
@@ -249,6 +280,7 @@ export function createClipPlayback({
 		dispose: () => {
 			// Never seek the original during teardown. React may have already
 			// assigned the next project's URL to that same element.
+			proxy?.removeEventListener?.("ended", onWindowEnd);
 			proxy = null;
 			selectVideo(original);
 			pause();

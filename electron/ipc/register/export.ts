@@ -7,6 +7,7 @@ import type { SaveDialogOptions, WebContents } from "electron";
 import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from "electron";
 import { HIDDEN_WINDOW_OPTIONS } from "../../childProcess";
 import { acquireExportActivity, releaseExportActivity } from "../../exportPowerGuard";
+import { followPreviewPriority } from "../../exportScheduling";
 import { ensureExportDirectory, resolveAvailableExportPath } from "../export/exportDirectory";
 import {
 	assertExportStreamOwner,
@@ -335,6 +336,7 @@ export function registerExportHandlers() {
 					...HIDDEN_WINDOW_OPTIONS,
 					stdio: ["pipe", "ignore", "pipe"],
 				}) as ChildProcessByStdio<Writable, null, Readable>;
+				if (encoderName === "libx264") followPreviewPriority(ffmpegProcess);
 				// For rawvideo, frames are a fixed RGBA size. For h264-stream, chunks are variable.
 				const inputByteSize =
 					inputMode === "rawvideo"

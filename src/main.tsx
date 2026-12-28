@@ -5,6 +5,7 @@ import { getInitialLocale, I18nProvider } from "./contexts/I18nContext.tsx";
 import { ThemeProvider } from "./contexts/ThemeContext.tsx";
 import { getLocaleDirection } from "./i18n/config";
 import { installPreloadBridgeGuard } from "./lib/preloadBridgeGuard";
+import { registerSmokeRoot } from "./lib/smokeExportShutdown";
 import "./index.css";
 
 // A renderer can come up without the preload bridge (Electron's sandbox
@@ -20,7 +21,11 @@ const initialLocale = getInitialLocale();
 document.documentElement.lang = initialLocale;
 document.documentElement.dir = getLocaleDirection(initialLocale);
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
+const root = ReactDOM.createRoot(document.getElementById("root")!);
+if (new URLSearchParams(window.location.search).get("smokeExport") === "1") {
+	registerSmokeRoot(() => root.unmount());
+}
+root.render(
 	<React.StrictMode>
 		<ThemeProvider>
 			<I18nProvider>

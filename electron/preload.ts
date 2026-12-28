@@ -226,8 +226,13 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	listAssetDirectory: (relativeDir: string) => {
 		return ipcRenderer.invoke("list-asset-directory", relativeDir);
 	},
-	createPreviewProxy: (sourcePath: string, startSeconds?: number, quality?: 540 | 720) =>
-		ipcRenderer.invoke("create-preview-proxy", sourcePath, startSeconds, quality),
+	canPrepareAdaptivePreview: () => ipcRenderer.invoke("can-prepare-adaptive-preview"),
+	createPreviewProxy: (
+		sourcePath: string,
+		startSeconds?: number,
+		quality?: 540 | 720,
+		speculative?: boolean,
+	) => ipcRenderer.invoke("create-preview-proxy", sourcePath, startSeconds, quality, speculative),
 	releasePreviewProxy: (sourcePath: string, start = 0) =>
 		ipcRenderer.invoke("release-preview-proxy", sourcePath, start),
 	readLocalFile: (filePath: string) => {
@@ -1398,6 +1403,13 @@ contextBridge.exposeInMainWorld("electronAPI", {
 		return ipcRenderer.invoke("set-ui-language", language) as Promise<{
 			success: boolean;
 		}>;
+	},
+	setEditorPreviewPlaying: (playing: boolean) =>
+		ipcRenderer.send("editor-preview-playing", playing),
+	onEditorDecodePressure: (callback: (busy: boolean) => void) => {
+		const listener = (_event: Electron.IpcRendererEvent, busy: boolean) => callback(busy);
+		ipcRenderer.on("editor-decode-pressure", listener);
+		return () => ipcRenderer.removeListener("editor-decode-pressure", listener);
 	},
 	setEditorExportActivity: (running: boolean, pending: boolean) => {
 		ipcRenderer.send("editor-export-activity", running, pending);

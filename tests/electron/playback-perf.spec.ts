@@ -170,7 +170,7 @@ test("preview playback keeps frame pacing on a 4K source", async () => {
 			.locator('button[title="Play" i], button[aria-label="Play" i], button[title*="تشغيل"]')
 			.first();
 		if (await playButton.count()) {
-			await playButton.click({ timeout: 10_000 }).catch(() => undefined);
+			await playButton.click({ timeout: 10_000 });
 		} else {
 			await page.keyboard.press("Space");
 		}
@@ -182,6 +182,16 @@ test("preview playback keeps frame pacing on a 4K source", async () => {
 					useProxy ? "video[data-preview-proxy-media]" : "video",
 				);
 				if (!video) throw new Error("Missing preview video");
+				const { electronAPI } = window as Window & {
+					electronAPI?: {
+						getPerformanceSnapshot(): Promise<{
+							cpuPercent: number;
+							memoryMiB: number;
+						}>;
+					};
+				};
+				if (!electronAPI) throw new Error("Missing performance bridge");
+				await electronAPI.getPerformanceSnapshot();
 				const initial = video.getVideoPlaybackQuality();
 				const initialTime = video.currentTime;
 				const intervals: number[] = [];
@@ -206,19 +216,22 @@ test("preview playback keeps frame pacing on a 4K source", async () => {
 					sorted.length === 0
 						? 0
 						: sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))];
+				const elapsedMs = performance.now() - startedAt;
 				const final = video.getVideoPlaybackQuality();
 				return {
+					direct: getComputedStyle(video).opacity === "1",
 					mediaFrames: final.totalVideoFrames - initial.totalVideoFrames,
 					mediaDrops: final.droppedVideoFrames - initial.droppedVideoFrames,
 					advanced: video.currentTime - initialTime,
 					frames: intervals.length,
-					elapsedMs: performance.now() - startedAt,
+					elapsedMs,
 					p50: percentile(0.5),
 					p95: percentile(0.95),
 					worst: sorted.length ? sorted[sorted.length - 1] : 0,
 					dropped: intervals.filter((value) => value >= droppedFrameMs).length,
 					// Confirms the measurement happened while the preview was really playing.
 					playingVideoTime: video.currentTime,
+					metrics: await electronAPI.getPerformanceSnapshot(),
 				};
 			},
 			{ seconds: PLAYBACK_SECONDS, droppedFrameMs: DROPPED_FRAME_MS, useProxy },
@@ -227,6 +240,7 @@ test("preview playback keeps frame pacing on a 4K source", async () => {
 		const fps = result.elapsedMs > 0 ? (result.frames / result.elapsedMs) * 1000 : 0;
 		console.log(
 			`PLAYBACK_PERF fps=${fps.toFixed(1)} p50=${result.p50.toFixed(1)}ms ` +
+				`direct=${result.direct} cpu=${result.metrics.cpuPercent}% workingSet=${result.metrics.memoryMiB}MiB ` +
 				`proxy=${useProxy} decoderDrops=${result.mediaDrops}/${result.mediaFrames} advanced=${result.advanced.toFixed(2)}s ` +
 				`p95=${result.p95.toFixed(1)}ms worst=${result.worst.toFixed(1)}ms ` +
 				`dropped=${result.dropped}/${result.frames} videoTime=${result.playingVideoTime.toFixed(2)}s`,
@@ -263,8 +277,27 @@ test("preview playback keeps frame pacing on a 4K source", async () => {
 			).toBeGreaterThanOrEqual(30);
 		}
 
+		if (!useProxy && result.direct) {
+			await page.keyboard.press("Space");
+			await page.waitForFunction(
+				() => {
+					const video = document.querySelector("video");
+					const canvas = document.querySelector("canvas");
+					return (
+						video?.paused &&
+						getComputedStyle(video).opacity === "0" &&
+						canvas &&
+						getComputedStyle(canvas).visibility === "visible"
+					);
+				},
+				undefined,
+				{ polling: 100, timeout: 10_000 },
+			);
+		}
+
 		if (fps < MIN_MEASURABLE_FPS) {
-			console.warn(
+			test.skip(
+				true,
 				"[playback-perf] This environment presents fewer than " +
 					`${MIN_MEASURABLE_FPS} frames per second (measured ${fps.toFixed(1)}), so the ` +
 					"pacing budget is not asserted here; the numbers above are for comparison.",

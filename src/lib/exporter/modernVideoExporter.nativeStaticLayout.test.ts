@@ -435,10 +435,31 @@ describe("ModernVideoExporter native static-layout eligibility", () => {
 		);
 	});
 
-	it("materializes uploaded data-url image backgrounds for native static-layout", async () => {
+	it("declines static layout instead of substituting a white background", async () => {
+		const exporter = createExporter({ wallpaper: "/wallpapers/tahoe-light.jpg" });
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => new Response(null, { status: 404 })),
+		);
+		await expect(exporter.resolveNativeStaticLayoutBackground()).resolves.toBeNull();
+	});
+	it.each([
+		"uploaded",
+		"bundled",
+	])("materializes %s image backgrounds for native static-layout", async (kind) => {
 		const jpegBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
 		const dataUrl = `data:image/jpeg;base64,${Buffer.from(jpegBytes).toString("base64")}`;
-		const exporter = createExporter({ wallpaper: dataUrl });
+		const exporter = createExporter({
+			wallpaper: kind === "uploaded" ? dataUrl : "/wallpapers/tahoe-light.jpg",
+		});
+		if (kind === "bundled")
+			vi.stubGlobal(
+				"fetch",
+				vi.fn(
+					async () =>
+						new Response(jpegBytes, { headers: { "Content-Type": "image/jpeg" } }),
+				),
+			);
 		const electronAPI = window.electronAPI as typeof window.electronAPI & {
 			openExportStream: ReturnType<typeof vi.fn>;
 			writeExportStreamChunk: ReturnType<typeof vi.fn>;

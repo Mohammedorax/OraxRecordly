@@ -1,4 +1,3 @@
-import GIF from "gif.js";
 import type {
 	AnnotationRegion,
 	AutoCaptionSettings,
@@ -17,6 +16,7 @@ import type {
 import type { KeycastKeystroke, KeycastSettings } from "@/lib/keycast/keycastModel";
 import type { ClipTransitionSettings } from "@/lib/transitions/clipTransitions";
 import { FrameRenderer } from "./frameRenderer";
+import { GifFrameQueue } from "./gifFrameQueue";
 import { calculateOutputDimensions } from "./outputDimensions";
 import { StreamingVideoDecoder } from "./streamingDecoder";
 import type { ExportProgress, ExportResult, GifFrameRate, GifSizePreset } from "./types";
@@ -97,8 +97,8 @@ interface GifExporterConfig {
 	onProgress?: (progress: ExportProgress) => void;
 }
 
-export function getGifRepeat(loop: boolean): 0 | 1 {
-	return loop ? 0 : 1;
+export function getGifRepeat(loop: boolean): 0 | -1 {
+	return loop ? 0 : -1;
 }
 
 export function buildGifFrameRendererConfig(
@@ -171,7 +171,7 @@ export class GifExporter {
 	private config: GifExporterConfig;
 	private streamingDecoder: StreamingVideoDecoder | null = null;
 	private renderer: FrameRenderer | null = null;
-	private gif: GIF | null = null;
+	private gif: GifFrameQueue | null = null;
 	private cancelled = false;
 	private exportStartTimeMs = 0;
 	private progressSampleStartTimeMs = 0;
@@ -203,23 +203,14 @@ export class GifExporter {
 			await this.renderer.initialize();
 
 			// Initialize GIF encoder
-			// Loop: 0 = infinite loop, 1 = play once (no loop)
-			const repeat = getGifRepeat(this.config.loop);
-			const cores = navigator.hardwareConcurrency || 4;
-			const WORKER_COUNT = Math.max(1, Math.min(8, cores - 1));
-
-			this.gif = new GIF({
-				workers: WORKER_COUNT,
-				quality: 10,
-				width: this.config.width,
-				height: this.config.height,
-				workerScript: GIF_WORKER_URL,
-				repeat,
-				background: "#000000",
-				transparent: null,
-				dither: "FloydSteinberg",
-			});
-
+			const gif = new GifFrameQueue(
+				GIF_WORKER_URL,
+				this.config.width,
+				this.config.height,
+				getGifRepeat(this.config.loop),
+				this.config.frameRate,
+			);
+			this.gif = gif;
 			// Calculate effective duration and frame count (excluding trim regions)
 			const effectiveDuration = this.streamingDecoder.getEffectiveDuration(
 				this.config.trimRegions,
@@ -228,14 +219,10 @@ export class GifExporter {
 			);
 			const totalFrames = Math.ceil(effectiveDuration * this.config.frameRate);
 
-			// Calculate frame delay in milliseconds (gif.js uses ms)
-			const frameDelay = Math.round(1000 / this.config.frameRate);
-
 			console.log("[GifExporter] Original duration:", videoInfo.duration, "s");
 			console.log("[GifExporter] Effective duration:", effectiveDuration, "s");
 			console.log("[GifExporter] Total frames to export:", totalFrames);
 			console.log("[GifExporter] Frame rate:", this.config.frameRate, "FPS");
-			console.log("[GifExporter] Frame delay:", frameDelay, "ms");
 			console.log("[GifExporter] Loop:", this.config.loop ? "infinite" : "once");
 			console.log("[GifExporter] Using streaming decode (web-demuxer + VideoDecoder)");
 
@@ -262,7 +249,7 @@ export class GifExporter {
 						frameIndex * frameDurationUs,
 					);
 
-					this.addRenderedGifFrame(frameDelay);
+					await gif.add(this.renderer!.getCanvas());
 					frameIndex++;
 					this.reportProgress(frameIndex, totalFrames);
 				},
@@ -285,35 +272,33 @@ export class GifExporter {
 				});
 			}
 
-			// Render the GIF
-			const blob = await new Promise<Blob | null>((resolve) => {
-				this.gif!.on("finished", (blob: Blob) => {
-					resolve(blob);
-				});
-				this.gif!.on("abort", () => resolve(null));
-
-				// Track rendering progress
-				this.gif!.on("progress", (progress: number) => {
-					if (this.config.onProgress) {
-						this.config.onProgress({
-							currentFrame: totalFrames,
-							totalFrames,
-							percentage: 100,
-							estimatedTimeRemaining: 0,
-							phase: "finalizing",
-							renderFps: this.lastRenderFps,
-							renderProgress: Math.round(progress * 100),
-						});
-					}
-				});
-
-				// gif.js doesn't have a typed 'error' event, but we can catch errors in the try/catch
-				this.gif!.render();
-			});
-
-			if (!blob || this.cancelled) return { success: false, error: "Export cancelled" };
-			return { success: true, blob };
+			const finalizing = this.getNowMs();
+			const blob = await gif.finish((renderProgress) =>
+				this.config.onProgress?.({
+					currentFrame: frameIndex,
+					totalFrames: frameIndex,
+					percentage: 100,
+					estimatedTimeRemaining: 0,
+					phase: "finalizing",
+					renderFps: this.lastRenderFps,
+					renderProgress,
+				}),
+			);
+			if (this.cancelled) return { success: false, error: "Export cancelled" };
+			const now = this.getNowMs();
+			return {
+				success: true,
+				blob,
+				metrics: {
+					totalElapsedMs: now - this.exportStartTimeMs,
+					finalizationMs: now - finalizing,
+					frameCount: frameIndex,
+					effectiveDurationSec: effectiveDuration,
+					encoderName: "gif.js",
+				},
+			};
 		} catch (error) {
+			if (this.cancelled) return { success: false, error: "Export cancelled" };
 			console.error("GIF Export error:", error);
 			return {
 				success: false,
@@ -322,11 +307,6 @@ export class GifExporter {
 		} finally {
 			this.cleanup();
 		}
-	}
-
-	private addRenderedGifFrame(frameDelay: number) {
-		const canvas = this.renderer!.getCanvas();
-		this.gif!.addFrame(canvas, { delay: frameDelay, copy: true });
 	}
 
 	private reportProgress(currentFrame: number, totalFrames: number) {
@@ -391,6 +371,7 @@ export class GifExporter {
 			this.renderer = null;
 		}
 
+		this.gif?.abort();
 		this.gif = null;
 	}
 }

@@ -47,7 +47,7 @@ test("editor stays responsive while editing", async () => {
 			RECORDLY_USER_DATA_DIR: userDataDirectory,
 			RECORDLY_TEST_RECORDINGS_DIR: recordingsDirectory,
 		},
-		stdio: ["ignore", "pipe", "pipe"],
+		stdio: "ignore",
 	});
 
 	let browser: Awaited<ReturnType<typeof chromium.connectOverCDP>> | null = null;
@@ -98,18 +98,34 @@ test("editor stays responsive while editing", async () => {
 			}
 			return performance.now();
 		});
-		// Add zooms and split the clip through the editor's own toolbar buttons.
-		for (let step = 0; step < EDIT_STEPS; step += 1) {
-			const addZoom = page.locator('button[title*="zoom" i], button[title*="تكبير"]').first();
-			const split = page.locator('button[title*="split" i], button[title*="تقسيم"]').first();
-			if (await split.count()) {
-				await split.click({ timeout: 5_000 }).catch(() => undefined);
-			}
-			if (await addZoom.count()) {
-				await addZoom.click({ timeout: 5_000 }).catch(() => undefined);
-			}
+		// Each measured command must change the timeline. Undo between trials
+		// so even a short fixture has space for the next split or zoom.
+		const clips = page.locator('[data-variant="clip"]');
+		const zooms = page.locator('[data-variant="zoom"]');
+		const zoomRow = page.locator('[data-timeline-row="row-zoom"]');
+		const clipRow = page.locator('[data-timeline-row="row-clip"]');
+		const split = page.getByRole("button", { name: /^(Split Clip|تقسيم المقطع) \(C\)$/ });
+		const latencies: number[] = [];
+		for (let step = 0; step < EDIT_STEPS; step++) {
+			const isSplit = step % 2 === 0;
+			const items = isSplit ? clips : zooms;
+			const before = await items.count();
+			const box = await clips.first().locator(".timeline-block").boundingBox();
+			const row = await clipRow.boundingBox();
+			if (!box || !row) throw new Error("Missing timeline");
+			const x = box.x + Math.min(200, box.width / 2);
+			if (isSplit) await page.mouse.click(x, row.y - 8);
+			else await zoomRow.hover({ position: { x: x - row.x, y: 12 } });
+			const start = performance.now();
+			if (isSplit) await split.click();
+			else await zoomRow.click({ position: { x: x - row.x, y: 12 } });
+			await expect(items).toHaveCount(before + 1);
+			latencies.push(performance.now() - start);
+			await page.keyboard.press("ControlOrMeta+z");
+			await expect(items).toHaveCount(before);
 			await page.waitForTimeout(120);
 		}
+		console.log("EDIT_LATENCY_MS", latencies.map(Math.round));
 		const elapsedMs = (await page.evaluate(() => performance.now())) - measureStart;
 
 		const perf = await page.evaluate(() => {
@@ -132,6 +148,7 @@ test("editor stays responsive while editing", async () => {
 				`totalBlockingMs=${Math.round(perf.totalBlockingMs)} fps=${fps.toFixed(1)}`,
 		);
 
+		expect(perf.frames).toBeGreaterThan(0);
 		expect(perf.longestTaskMs).toBeLessThan(MAX_SINGLE_LONG_TASK_MS);
 	} finally {
 		await browser?.close().catch(() => undefined);

@@ -27,6 +27,7 @@ interface StreamingDecodeContext {
 	demuxer: WebDemuxer;
 	decoder: VideoDecoder | null;
 	readonly cancelled: boolean;
+	readonly signal?: AbortSignal;
 	readonly metadata: DecodedVideoInfo;
 	pendingFrames: VideoFrame[];
 	readonly maxDecodeQueue: number;
@@ -51,6 +52,7 @@ export async function decodeVideoStream(
 	}
 
 	const decoderConfig = await context.demuxer.getDecoderConfig("video");
+	if (context.cancelled) return;
 	const codec = context.metadata.codec.toLowerCase();
 	const shouldPreferSoftwareDecode = codec.includes("av01") || codec.includes("av1");
 	const effectiveVideoDuration = getEffectiveVideoStreamDurationSeconds({
@@ -105,6 +107,7 @@ export async function decodeVideoStream(
 	let frameResolve: ((frame: VideoFrame | null) => void) | null = null;
 	let decodeError: Error | null = null;
 	let decodeDone = false;
+	let stopped = false;
 	let firstDecodedFrameTimestampUs: number | null = null;
 	let decodedFrameTimelineOffsetUs = 0;
 	let submittedChunkCount = 0;
@@ -135,6 +138,10 @@ export async function decodeVideoStream(
 
 	context.decoder = new VideoDecoder({
 		output: (frame: VideoFrame) => {
+			if (stopped) {
+				frame.close();
+				return;
+			}
 			if (frameResolve) {
 				const resolve = frameResolve;
 				frameResolve = null;
@@ -191,13 +198,28 @@ export async function decodeVideoStream(
 				(context.metadata.streamStartTime ?? context.metadata.mediaStartTime ?? 0),
 		) + 0.5;
 	const reader = context.demuxer.read("video", 0, readEndSec).getReader();
+	// Cancellation must wake both a stalled reader and a consumer waiting
+	// for a decoder callback that will never arrive after destroy().
+	const stopReading = () => {
+		if (stopped) return;
+		stopped = true;
+		notifyBackpressureProgress();
+		frameResolve?.(null);
+		frameResolve = null;
+		try {
+			void Promise.resolve(reader.cancel()).catch(() => undefined);
+		} catch {
+			/* already closed */
+		}
+	};
+	context.signal?.addEventListener("abort", stopReading, { once: true });
 
 	// Feed chunks to decoder in background with backpressure
 	const feedPromise = (async () => {
 		try {
-			while (!context.cancelled && !decodeError) {
+			while (!stopped && !context.cancelled && !decodeError) {
 				const { done, value: chunk } = await reader.read();
-				if (done || !chunk) break;
+				if (stopped || done || !chunk) break;
 
 				if (!loggedSteadyStateBackpressure && exportFrameIndex >= startupFrameBudget) {
 					loggedSteadyStateBackpressure = true;
@@ -217,6 +239,7 @@ export async function decodeVideoStream(
 
 				// Backpressure on both decode queue and decoded frame backlog.
 				while (
+					!stopped &&
 					!decodeError &&
 					context.decoder!.state === "configured" &&
 					(context.decoder!.decodeQueueSize > decodeQueueLimit ||
@@ -225,7 +248,7 @@ export async function decodeVideoStream(
 				) {
 					await waitForBackpressureProgress();
 				}
-				if (context.cancelled || decodeError) break;
+				if (stopped || context.cancelled || decodeError) break;
 				if (context.decoder!.state !== "configured") {
 					recordFirstDecodeError(
 						new DOMException(
@@ -242,7 +265,7 @@ export async function decodeVideoStream(
 				submittedChunkCount++;
 			}
 
-			if (!context.cancelled && context.decoder!.state === "configured") {
+			if (!stopped && !context.cancelled && context.decoder!.state === "configured") {
 				await context.decoder!.flush();
 			}
 		} catch (e) {
@@ -287,151 +310,150 @@ export async function decodeVideoStream(
 		return true;
 	};
 
-	while (!context.cancelled && segmentIdx < segments.length) {
-		const frame = await getNextFrame();
-		if (!frame) break;
-
-		if (firstDecodedFrameTimestampUs === null) {
-			firstDecodedFrameTimestampUs = frame.timestamp;
-			decodedFrameTimelineOffsetUs = getDecodedFrameTimelineOffsetUs(
-				firstDecodedFrameTimestampUs,
-				context.metadata,
-			);
-		}
-
-		const normalizedFrameTimeSec = Math.max(
-			0,
-			(frame.timestamp - firstDecodedFrameTimestampUs + decodedFrameTimelineOffsetUs) /
-				1_000_000,
-		);
-		const frameTimeSec: number =
-			lastDecodedFrameSec === null
-				? normalizedFrameTimeSec
-				: Math.max(lastDecodedFrameSec, normalizedFrameTimeSec);
-		lastDecodedFrameSec = frameTimeSec;
-
-		// Finalize completed segments before handling this frame.
-		while (
-			segmentIdx < segments.length &&
-			frameTimeSec >= segments[segmentIdx].endSec - epsilonSec
-		) {
-			const segment = segments[segmentIdx];
-			while (!context.cancelled && (await emitHeldFrameForTarget(segment))) {
-				// Keep emitting remaining output frames for this segment from the last known frame.
-			}
-
-			segmentIdx++;
-			segmentFrameIndex = 0;
-		}
-
-		if (segmentIdx >= segments.length) {
-			frame.close();
-			continue;
-		}
-
-		const currentSegment = segments[segmentIdx];
-
-		// Keep the nearest pre-roll frame for cuts between source frames.
-		if (frameTimeSec < currentSegment.startSec - epsilonSec) {
-			heldFrame?.close();
-			heldFrame = frame;
-			heldFrameSec = frameTimeSec;
-			continue;
-		}
-
-		if (!heldFrame) {
-			heldFrame = frame;
-			heldFrameSec = frameTimeSec;
-			continue;
-		}
-
-		// Any target timestamp before this midpoint is closer to heldFrame than current frame.
-		const handoffBoundarySec = (heldFrameSec + frameTimeSec) / 2;
-		while (!context.cancelled) {
-			const segmentFrameCount = segmentOutputFrameCounts[segmentIdx];
-			if (segmentFrameIndex >= segmentFrameCount) {
-				break;
-			}
-
-			const sourceTimeSec = segmentSourceTime(
-				currentSegment,
-				segmentFrameIndex,
-				targetFrameRate,
-			);
-			if (sourceTimeSec > handoffBoundarySec) {
-				break;
-			}
-
-			await emitHeldFrameForTarget(currentSegment);
-		}
-
-		heldFrame.close();
-		heldFrame = frame;
-		heldFrameSec = frameTimeSec;
-	}
-
-	// Flush remaining output frames for the last decoded frame.
-	if (!decodeError && heldFrame && segmentIdx < segments.length) {
-		while (!context.cancelled && segmentIdx < segments.length) {
-			const segment = segments[segmentIdx];
-			if (heldFrameSec < segment.startSec - epsilonSec) {
-				break;
-			}
-
-			while (!context.cancelled && (await emitHeldFrameForTarget(segment))) {
-				// Keep emitting output frames for the active segment.
-			}
-
-			segmentIdx++;
-			segmentFrameIndex = 0;
-			if (
-				segmentIdx < segments.length &&
-				heldFrameSec < segments[segmentIdx].startSec - epsilonSec
-			) {
-				break;
-			}
-		}
-		heldFrame.close();
-		heldFrame = null;
-	} else if (heldFrame) {
-		heldFrame.close();
-		heldFrame = null;
-	}
-
-	// Drain leftover decoded frames
-	while (!decodeDone && !decodeError) {
-		const frame = await getNextFrame();
-		if (!frame) break;
-		frame.close();
-	}
-
+	let current: VideoFrame | null = null;
 	try {
-		reader.cancel();
-	} catch {
-		/* already closed */
-	}
-	await feedPromise;
-	for (const f of pendingFrames) f.close();
-	pendingFrames.length = 0;
+		while (!context.cancelled && segmentIdx < segments.length) {
+			const frame = await getNextFrame();
+			if (!frame) break;
+			current = frame;
 
-	if (context.decoder?.state === "configured") {
-		context.decoder.close();
-	}
-	context.decoder = null;
+			if (firstDecodedFrameTimestampUs === null) {
+				firstDecodedFrameTimestampUs = frame.timestamp;
+				decodedFrameTimelineOffsetUs = getDecodedFrameTimelineOffsetUs(
+					firstDecodedFrameTimestampUs,
+					context.metadata,
+				);
+			}
 
-	if (decodeError) {
-		throw decodeError;
-	}
+			const normalizedFrameTimeSec = Math.max(
+				0,
+				(frame.timestamp - firstDecodedFrameTimestampUs + decodedFrameTimelineOffsetUs) /
+					1_000_000,
+			);
+			const frameTimeSec: number =
+				lastDecodedFrameSec === null
+					? normalizedFrameTimeSec
+					: Math.max(lastDecodedFrameSec, normalizedFrameTimeSec);
+			lastDecodedFrameSec = frameTimeSec;
 
-	const requiredEndSec = segments.length > 0 ? segments[segments.length - 1].endSec : 0;
-	if (
-		!context.cancelled &&
-		lastDecodedFrameSec !== null &&
-		requiredEndSec - lastDecodedFrameSec > 1 &&
-		exportFrameIndex < expectedOutputFrames
-	) {
-		throw new Error(
-			`Video decode ended early at ${lastDecodedFrameSec.toFixed(3)}s (needed ${requiredEndSec.toFixed(3)}s; rendered ${exportFrameIndex}/${expectedOutputFrames} frames).`,
-		);
+			// Finalize completed segments before handling this frame.
+			while (
+				segmentIdx < segments.length &&
+				frameTimeSec >= segments[segmentIdx].endSec - epsilonSec
+			) {
+				const segment = segments[segmentIdx];
+				while (!context.cancelled && (await emitHeldFrameForTarget(segment))) {
+					// Keep emitting remaining output frames for this segment from the last known frame.
+				}
+
+				segmentIdx++;
+				segmentFrameIndex = 0;
+			}
+
+			if (segmentIdx >= segments.length) {
+				frame.close();
+				current = null;
+				continue;
+			}
+
+			const currentSegment = segments[segmentIdx];
+
+			// Keep the nearest pre-roll frame for cuts between source frames.
+			if (frameTimeSec < currentSegment.startSec - epsilonSec) {
+				heldFrame?.close();
+				heldFrame = frame;
+				current = null;
+				heldFrameSec = frameTimeSec;
+				continue;
+			}
+
+			if (!heldFrame) {
+				heldFrame = frame;
+				current = null;
+				heldFrameSec = frameTimeSec;
+				continue;
+			}
+
+			// Any target timestamp before this midpoint is closer to heldFrame than current frame.
+			const handoffBoundarySec = (heldFrameSec + frameTimeSec) / 2;
+			while (!context.cancelled) {
+				const segmentFrameCount = segmentOutputFrameCounts[segmentIdx];
+				if (segmentFrameIndex >= segmentFrameCount) {
+					break;
+				}
+
+				const sourceTimeSec = segmentSourceTime(
+					currentSegment,
+					segmentFrameIndex,
+					targetFrameRate,
+				);
+				if (sourceTimeSec > handoffBoundarySec) {
+					break;
+				}
+
+				await emitHeldFrameForTarget(currentSegment);
+			}
+
+			heldFrame.close();
+			heldFrame = frame;
+			current = null;
+			heldFrameSec = frameTimeSec;
+		}
+
+		// Validate actual coverage before resampling can conceal a truncated tail.
+		if (
+			!context.cancelled &&
+			!decodeError &&
+			segmentIdx < segments.length &&
+			expectedOutputFrames > 0
+		) {
+			const end = segments[segments.length - 1].endSec;
+			const coverage = heldFrameSec + (heldFrame?.duration ?? 0) / 1e6;
+			if (!heldFrame || end - coverage > 1)
+				throw new Error(
+					`Video decode ended early at ${coverage.toFixed(3)}s (needed ${end.toFixed(3)}s).`,
+				);
+		}
+		// Flush remaining output frames for the last decoded frame.
+		if (!decodeError && heldFrame && segmentIdx < segments.length) {
+			while (!context.cancelled && segmentIdx < segments.length) {
+				const segment = segments[segmentIdx];
+				if (heldFrameSec < segment.startSec - epsilonSec) {
+					break;
+				}
+
+				while (!context.cancelled && (await emitHeldFrameForTarget(segment))) {
+					// Keep emitting output frames for the active segment.
+				}
+
+				segmentIdx++;
+				segmentFrameIndex = 0;
+				if (
+					segmentIdx < segments.length &&
+					heldFrameSec < segments[segmentIdx].startSec - epsilonSec
+				) {
+					break;
+				}
+			}
+			heldFrame.close();
+			heldFrame = null;
+		} else if (heldFrame) {
+			heldFrame.close();
+			heldFrame = null;
+		}
+
+		// All requested samples have been delivered. Stop the reader instead
+		// of decoding and throwing away the unused tail of each source run.
+		if (decodeError) throw decodeError;
+	} finally {
+		context.signal?.removeEventListener("abort", stopReading);
+		stopReading();
+		current?.close();
+		heldFrame?.close();
+		if (context.decoder?.state === "configured") context.decoder.close();
+		await feedPromise;
+		for (const frame of pendingFrames) frame.close();
+		pendingFrames.length = 0;
+		context.decoder = null;
 	}
 }

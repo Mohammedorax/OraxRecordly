@@ -1,14 +1,18 @@
-import { EventEmitter } from "node:events";
 import { expect, it, vi } from "vitest";
 import { GifExporter } from "./gifExporter";
 
-vi.mock("gif.js", () => ({
-	default: class extends EventEmitter {
-		render() {
-			this.emit("progress", 0.25);
+vi.mock("./gifFrameQueue", () => ({
+	GifFrameQueue: class {
+		resolve?: () => void;
+		async add() {}
+		finish(progress: (n: number) => void) {
+			return new Promise<void>((resolve) => {
+				this.resolve = resolve;
+				progress(25);
+			});
 		}
 		abort() {
-			this.emit("abort");
+			this.resolve?.();
 		}
 	},
 }));

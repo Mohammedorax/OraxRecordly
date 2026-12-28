@@ -6,6 +6,12 @@ export async function installDesktopBridge(
 	platform: "darwin" | "win32" | "linux" = "darwin",
 ) {
 	// Production preview serves only dist. Give its media fixtures the same URLs as Vite dev.
+	await page.route("**/tests/ui/fixtures/recording-thumbnail.jpg", async (route) => {
+		await route.fulfill({
+			contentType: "image/jpeg",
+			body: await readFile(new URL("./fixtures/recording-thumbnail.jpg", import.meta.url)),
+		});
+	});
 	await page.route("**/tests/ui/fixtures/*.mp4", async (route) => {
 		const name = new URL(route.request().url()).pathname.split("/").pop();
 		if (name !== "preview.mp4" && name !== "filmstrip.mp4") return route.fallback();

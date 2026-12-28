@@ -32,6 +32,7 @@ describe("clip timeline playback", () => {
 			{ id: "left", startMs: 0, endMs: 1000, sourceStartMs: 0, speed: 3 },
 			{ id: "right", startMs: 2000, endMs: 4000, sourceStartMs: 6000, speed: 3 },
 		],
+		canRecoverDrift?: () => boolean,
 	) {
 		const video = {
 			duration: 12,
@@ -47,6 +48,7 @@ describe("clip timeline playback", () => {
 		const onSourceSeek = vi.fn();
 		const playback = createClipPlayback({
 			video,
+			canRecoverDrift,
 			getClips: () => clips,
 			onTime,
 			onPlaying,
@@ -55,6 +57,98 @@ describe("clip timeline playback", () => {
 		});
 		return { video, playback, onTime, onPlaying, onError, onSourceSeek };
 	}
+	it("recovers buffering debt without skipping footage or changing the authored speed", async () => {
+		const clips = [{ id: "one", startMs: 0, endMs: 100000, sourceStartMs: 0, speed: 1 }];
+		const { playback, video, onSourceSeek } = setup(clips, () => true);
+		video.duration = 100;
+		let frames = 0;
+		let lost = 0;
+		video.getVideoPlaybackQuality = () => ({
+			totalVideoFrames: frames,
+			droppedVideoFrames: lost,
+			corruptedVideoFrames: 0,
+			creationTime: now,
+		});
+		const step = (delta = video.playbackRate, dropped = 0) => {
+			video.currentTime += delta;
+			frames += 60;
+			lost += dropped;
+			advance(1000);
+		};
+		await playback.play();
+		step();
+		step(0.2);
+		step();
+		step();
+		expect(video.playbackRate).toBe(1);
+		step();
+		expect(video.playbackRate).toBe(1.02);
+		step(1, 12);
+		expect(video.playbackRate).toBe(1);
+		for (let i = 0; i < 45; i++) step();
+		expect(video.playbackRate).toBe(1);
+		expect(video.currentTime).toBeCloseTo(now / 1000, 0);
+		expect(onSourceSeek).not.toHaveBeenCalled();
+		expect(clips[0].speed).toBe(1);
+		step(0);
+		for (let i = 0; i < 3; i++) step();
+		expect(video.playbackRate).toBe(1.02);
+		playback.seek(20);
+		expect(video.playbackRate).toBe(1);
+		step();
+		step(0);
+		for (let i = 0; i < 3; i++) step();
+		playback.pause();
+		expect(video.playbackRate).toBe(1);
+		clips[0].speed = 2;
+		playback.refresh();
+		await playback.play();
+		step(0);
+		for (let i = 0; i < 5; i++) step();
+		expect(video.playbackRate).toBe(2);
+	});
+
+	it("continues after proxy EOF even when no animation callback fires", async () => {
+		const { playback, video } = setup([
+			{ id: "clip", startMs: 0, endMs: 90000, sourceStartMs: 0, speed: 1 },
+		]);
+		video.duration = 90;
+		const proxy = Object.assign(new EventTarget(), setup().video, { ended: false });
+		playback.setProxy(proxy, 30, 30);
+		playback.seek(32);
+		await playback.play();
+		expect(playback.activeVideo).toBe(proxy);
+		proxy.ended = true;
+		proxy.dispatchEvent(new Event("ended"));
+		expect(playback.activeVideo).toBe(video);
+		expect(video.currentTime).toBe(60);
+		expect(video.play).toHaveBeenCalledOnce();
+		playback.dispose();
+		proxy.dispatchEvent(new Event("ended"));
+		expect(video.play).toHaveBeenCalledOnce();
+	});
+
+	it("prepares a future window without restarting the active decoder", async () => {
+		const { playback, video, onSourceSeek } = setup([
+			{ id: "clip", startMs: 0, endMs: 90000, sourceStartMs: 0, speed: 1 },
+		]);
+		video.duration = 90;
+		const proxy = setup().video;
+		await playback.play();
+		video.currentTime = 3.5;
+		playback.setProxy(proxy, 30, 30);
+		expect(video.currentTime).toBe(3.5);
+		expect(video.play).toHaveBeenCalledOnce();
+		expect(onSourceSeek).not.toHaveBeenCalled();
+		video.currentTime = 30.2;
+		advance(30200);
+		expect(playback.activeVideo).toBe(proxy);
+		expect(proxy.currentTime).toBeCloseTo(0.2);
+		proxy.currentTime = 4.3;
+		playback.setProxy(null);
+		expect(video.currentTime).toBeCloseTo(34.3);
+	});
+
 	it("crosses a source cut at the same 2.8s timeline timestamp without playing the removed footage", async () => {
 		const { video, playback, onTime, onSourceSeek } = setup([
 			{ id: "a", startMs: 0, endMs: 2800, sourceStartMs: 0, speed: 1 },

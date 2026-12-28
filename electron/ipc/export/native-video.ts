@@ -25,6 +25,7 @@ import {
 	releaseExportActivity,
 	releaseExportPowerGuard,
 } from "../../exportPowerGuard";
+import { followPreviewPriority } from "../../exportScheduling";
 
 import { getFfmpegBinaryPath, getFfprobeBinaryPath } from "../ffmpeg/binary";
 import type {
@@ -1133,6 +1134,7 @@ async function runFfmpegWithMetrics(
 			...HIDDEN_WINDOW_OPTIONS,
 			stdio: ["ignore", "ignore", "pipe"],
 		});
+		if (args.includes("libx264")) followPreviewPriority(child);
 		if (session) {
 			session.currentProcess = child;
 			if (session.terminating) {
@@ -2531,6 +2533,7 @@ async function prepareNativeStaticLayoutSourceInput(
 			inputPath: options.inputPath,
 			elapsedMs: 0,
 			sourceCodec: metadata.codec,
+			untaggedHdYuv: metadata.untaggedHdYuv,
 			proxyCreated: false,
 		};
 	}
@@ -2562,6 +2565,7 @@ async function prepareNativeStaticLayoutSourceInput(
 		elapsedMs: result.elapsedMs,
 		sourceCodec: metadata.codec,
 		proxyCodec: proxyMetadata.codec,
+		untaggedHdYuv: proxyMetadata.untaggedHdYuv,
 		proxyCreated: true,
 	};
 }
@@ -3279,6 +3283,7 @@ export async function exportNativeStaticLayoutVideo(
 			};
 		}
 		const fullConfig: NativeStaticLayoutExportArgsConfig = {
+			untaggedHdYuv: Boolean(sourceInput.untaggedHdYuv),
 			inputPath: options.inputPath,
 			outputPath: videoOnlyPath,
 			width: options.width,
@@ -3720,6 +3725,7 @@ export async function exportNativeStaticLayoutVideo(
 
 					const outputPath = getStaticLayoutChunkOutputPath(chunkDirectory, chunk.index);
 					const baseConfig: NativeStaticLayoutExportArgsConfig = {
+						untaggedHdYuv: Boolean(sourceInput.untaggedHdYuv),
 						inputPath: options.inputPath,
 						outputPath,
 						width: options.width,

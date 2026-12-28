@@ -1443,6 +1443,14 @@ describe("hasNativeStaticLayoutProgressAdvanced", () => {
 });
 
 describe("parseNativeVideoMetadataProbeOutput", () => {
+	it.each([
+		"yuv420p(tv, smpte170m, progressive), 1920x1080",
+		"yuv420p, 720x480",
+	])("keeps the decoder matrix for %s", (format) => {
+		const result = parseNativeVideoMetadataProbeOutput(`Duration: 00:00:10.50, start: 0.0
+Stream #0:0: Video: h264, ${format}, 30 fps`);
+		expect(result?.untaggedHdYuv).toBe(false);
+	});
 	it("parses FFmpeg input metadata with video and audio streams", () => {
 		const metadata = parseNativeVideoMetadataProbeOutput(`
 Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'recording.mp4':
@@ -1454,6 +1462,7 @@ Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'recording.mp4':
 `);
 
 		expect(metadata).toEqual({
+			untaggedHdYuv: true,
 			width: 1920,
 			height: 1080,
 			duration: 364.25,
@@ -1476,6 +1485,7 @@ Input #0, matroska,webm, from 'recording.webm':
 `);
 
 		expect(metadata).toEqual({
+			untaggedHdYuv: true,
 			width: 1280,
 			height: 720,
 			duration: 10.5,

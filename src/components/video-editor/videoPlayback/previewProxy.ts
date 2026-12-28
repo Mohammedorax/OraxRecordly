@@ -34,6 +34,7 @@ export function attachPreviewProxy(
 	status?: (value: PreviewStatus) => void,
 	layer?: HTMLElement | null,
 	adaptive = false,
+	prefetchNext = true,
 ) {
 	const api = window.electronAPI;
 	const size = proxySize(original.videoWidth, original.videoHeight, quality);
@@ -84,6 +85,7 @@ export function attachPreviewProxy(
 	proxy.className = "pointer-events-none absolute left-0 top-0 h-px w-px opacity-0";
 	proxy.setAttribute("aria-hidden", "true");
 	proxy.dataset.previewProxyMedia = "true";
+	proxy.dataset.previewStart = String(start);
 	// Do not decode or allocate a second video element. Only prepare a file
 	// after playback has actually advanced and the current conversion is done.
 	const prefetch = () => {
@@ -168,14 +170,17 @@ export function attachPreviewProxy(
 			return;
 		}
 		transport.setProxy(proxy, start, duration);
-		if (next < original.duration) proxy.addEventListener("timeupdate", prefetch);
+		if (prefetchNext && next < original.duration)
+			proxy.addEventListener("timeupdate", prefetch);
 		status?.("active");
 	};
 
 	const prepare = async () => {
 		const result = await (reusable
 			? cached.build
-			: api.createPreviewProxy(source, start, quality));
+			: adaptive && !prefetchNext
+				? api.createPreviewProxy(source, start, quality, true)
+				: api.createPreviewProxy(source, start, quality));
 		if (released) return;
 		if (!result.success || !result.path) return fail();
 		timer = setTimeout(fail, 30_000);

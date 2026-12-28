@@ -1,8 +1,10 @@
+import { availableParallelism } from "node:os";
 import {
 	getShadowFilterPadding,
 	VIDEO_SHADOW_LAYER_PROFILES,
 } from "../../src/lib/exporter/shadowProfile";
 import { getSquirclePathPoints } from "../../src/lib/geometry/squircle";
+import { hasLargePreview, limitExportDecode } from "../exportScheduling";
 import { ATEMPO_FILTER_EPSILON, buildAtempoFilters } from "./ffmpeg/filters";
 
 const NATIVE_EXPORT_INPUT_BYTES_PER_PIXEL = 4;
@@ -20,9 +22,15 @@ export const FFMPEG_BT709_VIDEO_COLOR_ARGS = [
 	"tv",
 ] as const;
 
-const FFMPEG_AUTO_TO_VIDEO_RANGE_FILTER = "scale=in_range=auto:out_range=tv:sws_dither=bayer";
+function inputMatrix(config: NativeStaticLayoutExportArgsConfig) {
+	return config.untaggedHdYuv ? ":in_color_matrix=bt709" : "";
+}
+
+const FFMPEG_AUTO_TO_VIDEO_RANGE_FILTER =
+	"scale=in_range=auto:out_range=tv:out_color_matrix=bt709:sws_dither=bayer";
 const FFMPEG_AUTO_TO_FULL_RANGE_FILTER = "scale=in_range=auto:out_range=full";
-const FFMPEG_FULL_TO_VIDEO_RANGE_FILTER = "scale=in_range=full:out_range=tv:sws_dither=bayer";
+const FFMPEG_FULL_TO_VIDEO_RANGE_FILTER =
+	"scale=in_range=full:out_range=tv:out_color_matrix=bt709:sws_dither=bayer";
 
 export type NativeExportEncodingMode = "fast" | "balanced" | "quality";
 
@@ -82,6 +90,7 @@ export type NativeStaticLayoutBackend =
 	| "windows-d3d11-compositor";
 
 export interface NativeStaticLayoutExportArgsConfig {
+	untaggedHdYuv?: boolean;
 	inputPath: string;
 	outputPath: string;
 	width: number;
@@ -142,6 +151,24 @@ export function getPreferredNativeVideoEncoders(platform: NodeJS.Platform): stri
 		default:
 			return ["libx264"];
 	}
+}
+
+// Avoid allocating a full CPU-sized pool at each stage of the same job.
+// Keep the codec preset, rate control and every source frame intact.
+export function softwareExportThreads(cores = availableParallelism(), playing = hasLargePreview()) {
+	// Leave room for decoding, the compositor and interactive work during 4K
+	// playback. Re-evaluate at each chunk boundary, never restart a live codec.
+	const encode = Math.max(1, Math.min(16, Math.floor(playing ? cores / 2 : cores)));
+	return { encode, decode: Math.min(4, encode), filters: Math.min(2, encode) };
+}
+
+function staticLayoutThreads(config: NativeStaticLayoutExportArgsConfig) {
+	const budget = softwareExportThreads();
+	// Limit buffered 4K decoder surfaces independently of encoder parallelism.
+	if (config.width * config.height >= 3840 * 2160) {
+		budget.decode = Math.min(limitExportDecode() ? 1 : 2, budget.decode);
+	}
+	return budget;
 }
 
 function getLibx264ModeArgs(encodingMode: NativeExportEncodingMode): string[] {
@@ -322,7 +349,11 @@ export function buildNativeVideoExportArgs(
 	];
 
 	if (encoder === "libx264") {
-		args.push(...getLibx264ModeArgs(options.encodingMode));
+		args.push(
+			"-threads:v",
+			String(softwareExportThreads().encode),
+			...getLibx264ModeArgs(options.encodingMode),
+		);
 	}
 
 	args.push(
@@ -351,7 +382,7 @@ export function buildNativeCudaOverlayStaticLayoutArgs(
 		"-i",
 		config.inputPath,
 		"-filter_complex",
-		`color=c=${backgroundColor}:s=${config.width}x${config.height}:r=${config.frameRate}:d=${durationSec},format=nv12,setrange=limited,hwupload_cuda[bg];[0:v]scale_cuda=w=${config.contentWidth}:h=${config.contentHeight}:format=nv12:passthrough=0,hwdownload,format=nv12,${FFMPEG_AUTO_TO_VIDEO_RANGE_FILTER},fps=${config.frameRate},hwupload_cuda[fg];[bg][fg]overlay_cuda=${config.offsetX}:${config.offsetY}:shortest=0:repeatlast=1:eof_action=repeat,trim=duration=${durationSec},setpts=PTS-STARTPTS[out]`,
+		`color=c=${backgroundColor}:s=${config.width}x${config.height}:r=${config.frameRate}:d=${durationSec},format=nv12,setrange=limited,hwupload_cuda[bg];[0:v]scale_cuda=w=${config.contentWidth}:h=${config.contentHeight}:format=nv12:passthrough=0,hwdownload,format=nv12,${FFMPEG_AUTO_TO_VIDEO_RANGE_FILTER}${inputMatrix(config)},fps=${config.frameRate},hwupload_cuda[fg];[bg][fg]overlay_cuda=${config.offsetX}:${config.offsetY}:shortest=0:repeatlast=1:eof_action=repeat,trim=duration=${durationSec},setpts=PTS-STARTPTS[out]`,
 		"-map",
 		"[out]",
 		"-an",
@@ -377,10 +408,14 @@ export function buildNativeScalePadStaticLayoutArgs(
 	const args = ["-y", "-hide_banner", "-loglevel", "error"];
 	pushFfmpegTimeSliceArgs(args, config.startSec, config.durationSec);
 	if (backend === "cuda") args.push("-hwaccel", "cuda", "-hwaccel_output_format", "cuda");
+	else {
+		const budget = staticLayoutThreads(config);
+		args.push("-filter_threads", String(budget.filters), "-threads:v", String(budget.decode));
+	}
 	const scale =
 		backend === "cuda"
-			? `scale_cuda=w=${config.contentWidth}:h=${config.contentHeight}:format=nv12:passthrough=0,hwdownload,format=nv12,${FFMPEG_AUTO_TO_VIDEO_RANGE_FILTER}`
-			: `scale=w=${config.contentWidth}:h=${config.contentHeight}:in_range=auto:out_range=tv:sws_dither=bayer`;
+			? `scale_cuda=w=${config.contentWidth}:h=${config.contentHeight}:format=nv12:passthrough=0,hwdownload,format=nv12,${FFMPEG_AUTO_TO_VIDEO_RANGE_FILTER}${inputMatrix(config)}`
+			: `scale=w=${config.contentWidth}:h=${config.contentHeight}${inputMatrix(config)}:in_range=auto:out_range=tv:out_color_matrix=bt709:sws_dither=bayer`;
 	const duration = config.durationSec && formatFfmpegSeconds(config.durationSec * 1000);
 	const tail =
 		backend === "cpu" && duration
@@ -398,6 +433,7 @@ export function buildNativeScalePadStaticLayoutArgs(
 		String(config.frameRate),
 		"-c:v",
 		backend === "cuda" ? "h264_nvenc" : "libx264",
+		...(backend === "cpu" ? ["-threads:v", String(softwareExportThreads().encode)] : []),
 		...(backend === "cuda"
 			? getNvencStaticLayoutModeArgs(config.encodingMode)
 			: getLibx264ModeArgs(config.encodingMode)),
@@ -520,6 +556,15 @@ export function buildNativePrecompositedStaticLayoutArgs(
 	const args = ["-y", "-hide_banner", "-loglevel", "error"];
 	pushFfmpegTimeSliceArgs(args, config.startSec, config.durationSec);
 	if (backend === "cuda") args.push("-hwaccel", "cuda", "-hwaccel_output_format", "cuda");
+	else {
+		const budget = staticLayoutThreads(config);
+		args.push(
+			"-filter_complex_threads",
+			String(budget.filters),
+			"-threads:v",
+			String(budget.decode),
+		);
+	}
 	args.push(
 		"-i",
 		config.inputPath,
@@ -546,10 +591,13 @@ export function buildNativePrecompositedStaticLayoutArgs(
 		);
 	}
 
+	// Match the browser's linear sampling for ordinary previews while keeping
+	// bicubic detail in quality mode. Interpolate chroma at full RGB resolution.
+	const interpolation = config.encodingMode === "quality" ? "bicubic" : "bilinear";
 	const scale =
 		backend === "cuda"
-			? `scale_cuda=w=${config.contentWidth}:h=${config.contentHeight}:format=nv12:passthrough=0,hwdownload,format=nv12,${FFMPEG_AUTO_TO_FULL_RANGE_FILTER}`
-			: `scale=w=${config.contentWidth}:h=${config.contentHeight}:in_range=auto:out_range=full`;
+			? `scale_cuda=w=${config.contentWidth}:h=${config.contentHeight}:format=nv12:passthrough=0,hwdownload,format=nv12,${FFMPEG_AUTO_TO_FULL_RANGE_FILTER}${inputMatrix(config)}`
+			: `scale=w=${config.contentWidth}:h=${config.contentHeight}${inputMatrix(config)}:in_range=auto:out_range=full:flags=${interpolation}+accurate_rnd+full_chroma_int`;
 	const foregroundFilter = `[0:v]${scale},fps=${config.frameRate},format=rgba[fgbase]`;
 	const maskFilter = useMask ? ";[2:v]format=gray[mask];[fgbase][mask]alphamerge[fg]" : "";
 	const foregroundLabel = useMask ? "fg" : "fgbase";
@@ -565,6 +613,7 @@ export function buildNativePrecompositedStaticLayoutArgs(
 		String(config.frameRate),
 		"-c:v",
 		backend === "cuda" ? "h264_nvenc" : "libx264",
+		...(backend === "cpu" ? ["-threads:v", String(softwareExportThreads().encode)] : []),
 		...(backend === "cuda"
 			? getNvencStaticLayoutModeArgs(config.encodingMode)
 			: getLibx264ModeArgs(config.encodingMode)),
@@ -771,8 +820,11 @@ export function buildNativeH264StreamExportArgs(config: {
 		"-an", // audio handled separately by muxNativeVideoExportAudio
 		"-c:v",
 		"copy",
+		// Annex B can omit VUI colour information. Match the WebCodecs MP4
+		// fallback without re-encoding or rewriting the encoder's bitstream.
+		...FFMPEG_BT709_VIDEO_COLOR_ARGS,
 		"-movflags",
-		"+faststart",
+		"+faststart+write_colr",
 		config.outputPath,
 	];
 }

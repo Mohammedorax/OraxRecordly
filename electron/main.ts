@@ -21,6 +21,8 @@ import { readAppSetting } from "./appSettingsStore";
 import { readStartupPreferences, shouldStartMinimizedOnLaunch } from "./autoLaunch";
 import { setCaptureAwake } from "./captureAwake";
 import { showCursor } from "./cursorHider";
+import { watchDecodePressure } from "./decodeLoad";
+import { configureDecodeMonitor } from "./exportScheduling";
 import { getGpuSwitches } from "./gpuSwitches";
 import { recoverAbandonedExportTemps } from "./ipc/export/exportTempJournal";
 import {
@@ -42,6 +44,7 @@ import {
 	shouldGrantDisplayCapture,
 	shouldGrantMediaPermission,
 } from "./permissionPolicy";
+import { bindPreviewAwake, setEditorActivity } from "./previewAwake";
 import { decideRendererCrashRecovery, type RendererCrashRecord } from "./rendererCrashRecovery";
 import { ensurePackagedRendererServer, getPackagedRendererBaseUrl } from "./rendererServer";
 import {
@@ -410,7 +413,7 @@ ipcMain.on("editor-export-activity", (event, running: boolean, pending: boolean)
 	)
 		return;
 	editorExports.set(editor, { running, pending });
-	editor.webContents.setBackgroundThrottling(!running);
+	setEditorActivity(editor, "export", running);
 });
 
 ipcMain.on("set-has-unsaved-changes", (_event, hasChanges: boolean) => {
@@ -1258,6 +1261,7 @@ function createEditorWindowWrapper() {
 		}
 	}
 	const editorWindow = createEditorWindow();
+	if (!IS_SMOKE_EXPORT) bindPreviewAwake(editorWindow);
 	mainWindow = editorWindow;
 	editorHasUnsavedChanges = false;
 
@@ -1458,7 +1462,21 @@ app.on("window-all-closed", () => {
 		return;
 	}
 
-	if (IS_SMOKE_EXPORT || process.platform !== "darwin") {
+	if (IS_SMOKE_EXPORT) {
+		// A closed BrowserWindow can still have a renderer releasing GPU resources.
+		// Keep the GPU process alive until the export renderer exits, with a bound
+		// for Chromium builds that retain a spare renderer.
+		const deadline = performance.now() + 1500;
+		const finish = () => {
+			if (isAppQuitting) return;
+			if (performance.now() < deadline && app.getAppMetrics().some((p) => p.type === "Tab")) {
+				setTimeout(finish, 50);
+				return;
+			}
+			app.quit();
+		};
+		setImmediate(finish);
+	} else if (process.platform !== "darwin") {
 		app.quit();
 	}
 });
@@ -1476,6 +1494,9 @@ app.on("second-instance", () => {
 
 // Register all IPC handlers when app is ready
 app.whenReady().then(async () => {
+	if (process.platform === "win32") {
+		configureDecodeMonitor((update) => watchDecodePressure(app, update));
+	}
 	if (hasSingleInstanceLock) {
 		void recoverAbandonedExportTemps().catch((error) =>
 			console.warn("[export] Could not recover temporary exports", error),

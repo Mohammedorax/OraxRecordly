@@ -3,9 +3,10 @@ import { useEffect, useMemo, useRef } from "react";
 import type { KeycastKeystroke, KeycastSettings } from "@/lib/keycast/keycastModel";
 import type { AspectRatio } from "@/utils/aspectRatioUtils";
 import type { useVideoEditorAudio } from "../audio/useVideoEditorAudio";
-import { createTimeUpdateThrottle } from "../preview/timeUpdateThrottle";
+import { createTimeUpdateThrottle, playheadIntervalMs } from "../preview/timeUpdateThrottle";
 import type { useAppearanceState } from "../state/useAppearanceState";
 import type { useTimelineState } from "../state/useTimelineState";
+import type { TimelineEditorHandle } from "../timeline/TimelineEditor";
 import type { CursorTelemetryPoint, ZoomRegion } from "../types";
 import VideoPlayback, { type VideoPlaybackRef } from "../VideoPlayback";
 
@@ -34,6 +35,7 @@ type Props = {
 	previewVersion: number;
 	aspectRatio: AspectRatio;
 	playbackRef: RefObject<VideoPlaybackRef | null>;
+	timelineRef: RefObject<TimelineEditorHandle | null>;
 	currentTime: number;
 	isPlaying: boolean;
 	previewVolume: number;
@@ -59,6 +61,7 @@ export function EditorVideoPreview({
 	previewVersion,
 	aspectRatio,
 	playbackRef,
+	timelineRef,
 	currentTime,
 	isPlaying,
 	previewVolume,
@@ -80,16 +83,39 @@ export function EditorVideoPreview({
 }: Props) {
 	const setCurrentTimeRef = useRef(setCurrentTime);
 	setCurrentTimeRef.current = setCurrentTime;
+	const plainPlayback = useRef(false);
+	plainPlayback.current =
+		isPlaying &&
+		!suspendRendering &&
+		timeline.clipRegions.length === 1 &&
+		timeline.clipRegions[0].speed === 1 &&
+		!timeline.autoCaptions.length &&
+		!timeline.annotationRegions.length &&
+		!timeline.audioRegions.length &&
+		!audio.previewSourceAudioFallbackPaths.length &&
+		!effectiveZoomRegions.length &&
+		!effectiveKeycastEvents.length &&
+		!(effectiveShowCursor && effectiveCursorTelemetry.length);
 
 	// One throttle for the life of the preview; the setter is read through a ref so
 	// a re-render never rebuilds it.
 	const throttle = useMemo(
 		() =>
 			createTimeUpdateThrottle({
-				minIntervalMs: PLAYHEAD_UPDATE_INTERVAL_MS,
+				minIntervalMs: () => {
+					if (!plainPlayback.current) return PLAYHEAD_UPDATE_INTERVAL_MS;
+					const video = playbackRef.current?.video;
+					const range = timelineRef.current?.getViewRange();
+					if (!video || !range) return PLAYHEAD_UPDATE_INTERVAL_MS;
+					return playheadIntervalMs(
+						video.videoWidth * video.videoHeight,
+						range.end - range.start,
+						window.innerWidth,
+					);
+				},
 				onUpdate: (time) => setCurrentTimeRef.current(time),
 			}),
-		[],
+		[playbackRef, timelineRef],
 	);
 
 	// A pause, a seek or an unmount must land on the exact time, not on the last

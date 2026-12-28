@@ -466,7 +466,7 @@
 		"performance": "Performance · 720p",
 		"economy": "Economy · 540p",
 		"previewProxy": "Speed up 4K previews",
-		"previewProxyHint": "Creates temporary segments up to 720p or 540p for compatible 2K–8K MP4 and MOV clips (8-bit SDR H.264, HEVC or AV1). Exports use the original.",
+		"previewProxyHint": "In Auto, long 4K clips use temporary previews only after sustained playback issues. Creates temporary segments up to 720p or 540p for compatible 2K–8K MP4 and MOV clips (8-bit SDR H.264, HEVC or AV1). Exports use the original.",
 		"limitBackground": "Pause preview and defer thumbnails while the editor is hidden",
 		"reduceMotion": "Reduce interface motion",
 		"saveError": "Unable to save your preferences.",

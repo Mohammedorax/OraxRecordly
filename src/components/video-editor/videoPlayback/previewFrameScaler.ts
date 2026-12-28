@@ -69,6 +69,19 @@ export class PreviewFrameScaler {
 		this.frame = video.requestVideoFrameCallback(onFrame);
 	}
 
+	suspendUploads() {
+		this.stopWatching();
+		this.source.autoUpdate = false;
+	}
+
+	resumeUploads() {
+		this.dirty = true;
+		if (!this.scaled && !this.source.destroyed) {
+			this.source.autoUpdate = true;
+			this.source.update();
+		}
+	}
+
 	invalidate() {
 		this.dirty = true;
 	}

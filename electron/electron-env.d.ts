@@ -390,10 +390,12 @@ interface Window {
 			files?: string[];
 			error?: string;
 		}>;
+		canPrepareAdaptivePreview?: () => Promise<boolean>;
 		createPreviewProxy: (
 			sourcePath: string,
 			startSeconds?: number,
 			quality?: 540 | 720,
+			speculative?: boolean,
 		) => Promise<{ success: boolean; path?: string; error?: string }>;
 		releasePreviewProxy: (sourcePath: string, start?: number) => Promise<void>;
 		readLocalFile: (
@@ -1245,6 +1247,8 @@ interface Window {
 		 * notification-area menu is labelled in that language too.
 		 */
 		setUiLanguage: (language: string) => Promise<{ success: boolean }>;
+		setEditorPreviewPlaying: (playing: boolean) => void;
+		onEditorDecodePressure?: (callback: (busy: boolean) => void) => () => void;
 		setEditorExportActivity: (running: boolean, pending: boolean) => void;
 		setHasUnsavedChanges: (hasChanges: boolean) => void;
 		onRequestSaveBeforeClose: (callback: () => Promise<boolean>) => () => void;

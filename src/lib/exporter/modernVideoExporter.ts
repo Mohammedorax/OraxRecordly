@@ -40,11 +40,7 @@ import type { ClipTransitionSettings } from "@/lib/transitions/clipTransitions";
 /** How many rendered frames the black-export diagnostic samples. */
 const MAX_LUMA_SAMPLES = 8;
 
-import {
-	DEFAULT_WALLPAPER_PATH,
-	DEFAULT_WALLPAPER_RELATIVE_PATH,
-	isVideoWallpaperSource,
-} from "@/lib/wallpapers";
+import { DEFAULT_WALLPAPER_PATH, isVideoWallpaperSource } from "@/lib/wallpapers";
 import { AudioProcessor, isAacAudioEncodingSupported } from "./audioEncoder";
 import {
 	normalizeLightningRuntimePlatform,
@@ -292,7 +288,7 @@ const MEDIA_SOURCE_RETRY_ERROR_TOKENS = [
 ];
 const LIGHTNING_PIPELINE_NAME = "Lightning (Beta)";
 const STATIC_LAYOUT_CHUNK_DURATION_SEC = 120;
-const MISSING_NATIVE_WALLPAPER_FALLBACK_COLOR = "#ffffff";
+
 const NATIVE_STATIC_LAYOUT_MAX_EXTRACTING_PROGRESS = 95;
 const NATIVE_STATIC_LAYOUT_FRAME_COMPLETE_PROGRESS = 96;
 /** Minimum spacing between per-frame `extracting` progress notifications (10/s). */
@@ -1879,15 +1875,15 @@ export class ModernVideoExporter {
 				return { backgroundColor: "#101010", backgroundImagePath: assetPath };
 			}
 
-			const fallbackAssetPath = await this.resolveNativeBundledAssetPath(
-				`/${DEFAULT_WALLPAPER_RELATIVE_PATH}`,
-			);
-			return fallbackAssetPath
-				? { backgroundColor: "#101010", backgroundImagePath: fallbackAssetPath }
-				: {
-						backgroundColor: MISSING_NATIVE_WALLPAPER_FALLBACK_COLOR,
-						backgroundImagePath: null,
-					};
+			// Unpackaged Electron serves assets via the renderer's origin.
+			// Materialize only a bundled filename, never silently replace the artwork.
+			if (/^\/(wallpapers|app-icons)\/[\w .-]+\.(png|jpe?g|bmp)$/i.test(wallpaper)) {
+				const copy = await this.materializeNativeStaticLayoutImageSource(wallpaper);
+				if (copy) return copy;
+			}
+			this.nativeStaticLayoutBackgroundSkipReason =
+				"unsupported-background-image-materialize-failed";
+			return null;
 		}
 
 		const localPath = getLocalFilePath(wallpaper);
@@ -2491,8 +2487,14 @@ export class ModernVideoExporter {
 			return null;
 		}
 
-		const offsetX = Math.round(layout.centerOffsetX);
-		const offsetY = Math.round(layout.centerOffsetY);
+		// Preserve the intended center when 4:2:0 alignment shrinks the frame.
+		// Rounding only the top-left shifts both the mask and chroma edges.
+		const offsetX = Math.round(
+			layout.centerOffsetX + (layout.croppedDisplayWidth - contentWidth) / 2,
+		);
+		const offsetY = Math.round(
+			layout.centerOffsetY + (layout.croppedDisplayHeight - contentHeight) / 2,
+		);
 		const sourceCrop = this.isDefaultCropRegion()
 			? null
 			: this.getNativeStaticLayoutSourceCrop(videoInfo);

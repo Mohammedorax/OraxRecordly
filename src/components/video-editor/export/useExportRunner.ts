@@ -14,6 +14,7 @@ import {
 import { formatExportReport } from "@/lib/exporter/exportReport";
 import { DEFAULT_MP4_CODEC } from "@/lib/exporter/mp4Support";
 import type { ExportPipelineModel, ExportProgress, ExportSettings } from "@/lib/exporter/types";
+import { closeSmokeWindow } from "@/lib/smokeExportShutdown";
 import { buildRecordingLabelText } from "@/utils/recordingLabelUtils";
 import { getRawLibraryNameOverride } from "../dashboard/useRawLibrary";
 import { calculateMp4ExportDimensions, capMp4ShareDimensions } from "../exportDimensions";
@@ -169,6 +170,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 			setExportProgress(null);
 			setExportError(null);
 
+			let closeAfterReport = false;
 			let smokeExportStartedAt: number | null = null;
 			let keepExportDialogOpen = false;
 			let savedPath: string | undefined;
@@ -224,7 +226,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 							availableBytes: diskSpace.availableBytes,
 							error: message,
 						});
-						window.close();
+						closeAfterReport = true;
 					}
 					return;
 				}
@@ -428,7 +430,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 									.catch(() => undefined);
 							}
 							if (smokeExportConfig.enabled) {
-								window.close();
+								closeAfterReport = true;
 								return;
 							}
 						} else {
@@ -441,7 +443,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 									t("export.failedToSaveGif", "Failed to save GIF"),
 							);
 							if (smokeExportConfig.enabled) {
-								window.close();
+								closeAfterReport = true;
 								return;
 							}
 						}
@@ -453,7 +455,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 							result.error || t("export.gifExportFailed", "GIF export failed"),
 						);
 						if (smokeExportConfig.enabled) {
-							window.close();
+							closeAfterReport = true;
 							return;
 						}
 					}
@@ -941,7 +943,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 									.catch(() => undefined);
 							}
 							if (smokeExportConfig.enabled) {
-								window.close();
+								closeAfterReport = true;
 								return;
 							}
 						} else {
@@ -978,7 +980,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 								keepExportDialogOpen = true;
 							}
 							if (smokeExportConfig.enabled) {
-								window.close();
+								closeAfterReport = true;
 								return;
 							}
 						}
@@ -1004,7 +1006,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 						);
 						keepExportDialogOpen = options?.destination !== "share";
 						if (smokeExportConfig.enabled) {
-							window.close();
+							closeAfterReport = true;
 							return;
 						}
 					}
@@ -1037,7 +1039,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 				);
 				keepExportDialogOpen = options?.destination !== "share";
 				if (smokeExportConfig.enabled) {
-					window.close();
+					closeAfterReport = true;
 				}
 			} finally {
 				// Never leave a stuck taskbar progress bar behind.
@@ -1046,6 +1048,7 @@ export function useExportRunner(input: ExportRunnerInput) {
 					exportWasExplicitlyCancelled() && exportRunIdRef.current === exportRunId + 1;
 				const playback = videoPlaybackRef.current;
 				if (
+					!closeAfterReport &&
 					restoreTime !== undefined &&
 					playback?.video === video &&
 					(!exportWasCancelled() || wasExplicitlyCancelled)
@@ -1054,11 +1057,14 @@ export function useExportRunner(input: ExportRunnerInput) {
 					if (wasPlaying) void playback.play().catch(() => undefined);
 				}
 				exportRunActiveRef.current = false;
-				if (!exportWasCancelled() || wasExplicitlyCancelled) {
+				if (closeAfterReport) {
+					exporterRef.current = null;
+					await closeSmokeWindow();
+				} else if (!exportWasCancelled() || wasExplicitlyCancelled) {
 					setIsExporting(false);
 					exporterRef.current = null;
 				}
-				if (!exportWasCancelled()) {
+				if (!closeAfterReport && !exportWasCancelled()) {
 					setShowExportDropdown(keepExportDialogOpen);
 					// Rebuilding the preview costs a WebGL context, shader recompiles,
 					// a video reload and a skeleton flash. Exporting never rebinds the

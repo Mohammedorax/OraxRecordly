@@ -216,6 +216,7 @@ export function EditorPreviewPanel(props: Props) {
 									previewVersion={previewVersion}
 									aspectRatio={aspectRatio}
 									playbackRef={videoPlaybackRef}
+									timelineRef={timelineRef}
 									currentTime={currentTime}
 									isPlaying={isPlaying}
 									previewVolume={previewVolume}

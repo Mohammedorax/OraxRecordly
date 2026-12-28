@@ -34,6 +34,23 @@ afterEach(() => {
 });
 
 describe("preview frame scaling", () => {
+	it("parks native and scaled uploads during direct playback and refreshes on return", () => {
+		const { scaler, video, source, drawImage } = fixture();
+		scaler.suspendUploads();
+		expect(source.autoUpdate).toBe(false);
+		scaler.resumeUploads();
+		expect(source.autoUpdate).toBe(true);
+		expect(source.update).toHaveBeenCalledOnce();
+		scaler.update("performance");
+		scaler.suspendUploads();
+		expect(video.cancelVideoFrameCallback).toHaveBeenCalledWith(42);
+		scaler.resumeUploads();
+		expect(source.autoUpdate).toBe(false);
+		scaler.update("performance");
+		expect(drawImage).toHaveBeenCalledTimes(2);
+		scaler.dispose();
+	});
+
 	it("keeps the next frame requested between draws and ignores stale callbacks", () => {
 		const { scaler, video, drawImage, sprite } = fixture();
 		const proxy = { ...video, videoWidth: 1280, videoHeight: 720, paused: false };

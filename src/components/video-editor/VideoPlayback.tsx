@@ -135,11 +135,13 @@ import {
 } from "./videoPlayback/motionSmoothing";
 import { updateOverlayIndicator } from "./videoPlayback/overlayUtils";
 import { PreviewFrameScaler } from "./videoPlayback/previewFrameScaler";
+import { PreviewPressure, reliefWindow } from "./videoPlayback/previewPressure";
 import { attachPreviewProxy, type PreviewStatus, previewDelay } from "./videoPlayback/previewProxy";
 import { PreviewVideoSource } from "./videoPlayback/previewVideoSource";
 import {
 	canPresentProxyDirectly,
 	needsCompositedAnnotations,
+	PREVIEW_WINDOW_SECONDS,
 	previewWindowStart,
 } from "./videoPlayback/proxyPlan";
 import { getSceneEffectMetrics } from "./videoPlayback/sceneEffects";
@@ -537,7 +539,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 		const { previewQuality, previewProxy, limitBackground } = usePerformancePreferences();
 		const [proxyStatus, setProxyStatus] = useState<PreviewStatus | null>(null);
 		const [playingProxy, setPlayingProxy] = useState<HTMLVideoElement | null>(null);
-		const directProxyRef = useRef(false);
+		const directMediaRef = useRef(false);
 		const proxyLayer = useRef<HTMLDivElement | null>(null);
 		const compositeAnnotations = useMemo(
 			() => needsCompositedAnnotations(annotationRegions),
@@ -552,16 +554,20 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			previewQuality !== "full" &&
 			previewQuality !== "balanced";
 		const qualityRef = useRef(previewQuality);
+		const recoverDriftRef = useRef(false);
+		const decodeBusyRef = useRef(false);
 		const adaptiveRef = useRef<AdaptivePreview | null>(null);
 		const scalerRef = useRef<PreviewFrameScaler | null>(null);
 		const restoreDetailRef = useRef(true);
 		const videoRef = useRef<HTMLVideoElement | null>(null);
 		const previewVideoSourceRef = useRef(new PreviewVideoSource());
+		const [originalMedia, setOriginalMedia] = useState<HTMLVideoElement | null>(null);
 		const attachVideo = useCallback((video: HTMLVideoElement | null) => {
 			// VideoSource.destroy() clears the media URL, so only destroy it when
 			// React detaches the element, never during a layout effect cleanup.
 			previewVideoSourceRef.current.setVideo(video);
 			videoRef.current = video;
+			setOriginalMedia(video);
 		}, []);
 		const previewFrameRef = useRef<HTMLDivElement | null>(null);
 		const containerRef = useRef<HTMLDivElement | null>(null);
@@ -780,7 +786,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			const app = appRef.current;
 			if (!app?.ticker) return;
 			previewTickerRestartPendingRef.current = true;
-			if (suspendRenderingRef.current || document.hidden || directProxyRef.current) return;
+			if (suspendRenderingRef.current || document.hidden || directMediaRef.current) return;
 			if (!app.ticker.started) {
 				app.ticker.start();
 			}
@@ -2126,6 +2132,8 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			let activeVideo = video;
 			const transport = createClipPlayback({
 				video,
+				canRecoverDrift: () => recoverDriftRef.current && !document.hidden,
+				isDecodeBusy: () => decodeBusyRef.current,
 				onVideoChange: (next) => {
 					activeVideo.removeEventListener("seeked", handleSeeked);
 					activeVideo.removeEventListener("seeking", handleSeeking);
@@ -2197,7 +2205,165 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			};
 		}, [autoPlay, onPlayStateChange, onTimeUpdate, pixiReady, startPreviewTicker, videoReady]);
 
-		const proxyStart = previewWindowStart(currentTime);
+		const windowStart = previewWindowStart(currentTime);
+		const playingLargePreview =
+			allowPreviewProxy &&
+			isPlaying &&
+			!isGap &&
+			!suspendRendering &&
+			videoReady &&
+			originalMedia &&
+			originalMedia.videoWidth * originalMedia.videoHeight >= 3840 * 2160;
+		useEffect(() => {
+			if (!playingLargePreview) return;
+			const unsubscribe = window.electronAPI?.onEditorDecodePressure?.((busy) => {
+				decodeBusyRef.current = busy;
+			});
+			const sync = () => window.electronAPI?.setEditorPreviewPlaying?.(!document.hidden);
+			sync();
+			document.addEventListener("visibilitychange", sync);
+			return () => {
+				document.removeEventListener("visibilitychange", sync);
+				unsubscribe?.();
+				decodeBusyRef.current = false;
+				window.electronAPI?.setEditorPreviewPlaying?.(false);
+			};
+		}, [playingLargePreview]);
+		const proxyCooldown = useRef({ path: "", until: 0 });
+		useEffect(() => {
+			recoverDriftRef.current = !!playingLargePreview && previewQuality === "auto";
+		}, [playingLargePreview, previewQuality]);
+		useEffect(() => {
+			if (!playingLargePreview || !playingProxy || previewQuality !== "auto") return;
+			const meter = new PreviewPressure();
+			const timer = setInterval(() => {
+				if (document.hidden || playingProxy.paused || playingProxy.seeking) {
+					meter.reset();
+					return;
+				}
+				const stats = playingProxy.getVideoPlaybackQuality?.();
+				const at = performance.now();
+				if (
+					meter.sample({
+						at,
+						time: playingProxy.currentTime,
+						rate: playingProxy.playbackRate,
+						total: stats?.totalVideoFrames ?? 0,
+						lost: stats?.droppedVideoFrames ?? 0,
+					})
+				) {
+					// A saturated compositor also drops lightweight frames. Avoid
+					// competing with it by transcoding more windows immediately.
+					proxyCooldown.current = { path: videoPath, until: at + 90000 };
+				}
+			}, 1000);
+			return () => clearInterval(timer);
+		}, [playingLargePreview, playingProxy, previewQuality, videoPath]);
+		const demandOnly =
+			allowProxy &&
+			previewQuality === "auto" &&
+			videoReady &&
+			!!originalMedia &&
+			originalMedia.videoWidth * originalMedia.videoHeight >= 3840 * 2160 &&
+			originalMedia.duration > PREVIEW_WINDOW_SECONDS;
+		const [relief, setRelief] = useState<{ path: string; from: number; target: number } | null>(
+			null,
+		);
+		const activeRelief =
+			relief &&
+			relief.path === videoPath &&
+			windowStart >= relief.from &&
+			windowStart <= relief.target
+				? relief
+				: null;
+		const proxyStart = demandOnly ? activeRelief?.target : windowStart;
+		useEffect(() => {
+			if (!demandOnly || !activeRelief) setRelief(null);
+			if (
+				!demandOnly ||
+				activeRelief ||
+				!isPlaying ||
+				!originalMedia ||
+				deferPreview ||
+				suspendRendering ||
+				isGap
+			)
+				return;
+			const pressure = new PreviewPressure();
+			let revision = 0;
+			let retryAt = 0;
+			const reset = () => {
+				revision++;
+				pressure.reset();
+			};
+			originalMedia.addEventListener("seeking", reset);
+			const timer = setInterval(async () => {
+				if (
+					(proxyCooldown.current.path === videoPath &&
+						performance.now() < proxyCooldown.current.until) ||
+					document.hidden ||
+					originalMedia.paused ||
+					originalMedia.seeking
+				) {
+					reset();
+					return;
+				}
+				const time = originalMedia.currentTime;
+				const rate = originalMedia.playbackRate;
+				const stats = originalMedia.getVideoPlaybackQuality?.();
+				if (
+					previewWindowStart(time) !== windowStart ||
+					!pressure.sample(
+						{
+							at: performance.now(),
+							time,
+							rate,
+							total: stats?.totalVideoFrames ?? 0,
+							lost: stats?.droppedVideoFrames ?? 0,
+						},
+						time < 6 * rate,
+					)
+				)
+					return;
+				if (performance.now() < retryAt) return;
+				const sampleRevision = revision;
+				retryAt = performance.now() + 5000;
+				const permitted = await window.electronAPI
+					?.canPrepareAdaptivePreview?.()
+					.catch(() => false);
+				if (
+					permitted === false ||
+					sampleRevision !== revision ||
+					document.hidden ||
+					originalMedia.paused ||
+					originalMedia.seeking ||
+					previewWindowStart(originalMedia.currentTime) !== windowStart
+				)
+					return;
+				const target = reliefWindow(
+					windowStart,
+					originalMedia.currentTime,
+					originalMedia.duration,
+					rate,
+				);
+				if (target !== null) setRelief({ path: videoPath, from: windowStart, target });
+			}, 1000);
+			return () => {
+				reset();
+				clearInterval(timer);
+				originalMedia.removeEventListener("seeking", reset);
+			};
+		}, [
+			activeRelief,
+			demandOnly,
+			originalMedia,
+			isPlaying,
+			isGap,
+			deferPreview,
+			suspendRendering,
+			videoPath,
+			windowStart,
+		]);
 		// biome-ignore lint/correctness/useExhaustiveDependencies: Mirror the transport lifetime above without restarting it when the preference changes.
 		useEffect(() => {
 			const video = videoRef.current;
@@ -2205,6 +2371,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			setProxyStatus(null);
 			if (
 				!allowProxy ||
+				proxyStart === undefined ||
 				!videoReady ||
 				!pixiReady ||
 				!video ||
@@ -2226,6 +2393,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 						setProxyStatus,
 						proxyLayer.current,
 						previewQuality === "auto",
+						!demandOnly,
 					);
 				},
 				previewDelay(video, proxyStart),
@@ -2243,6 +2411,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			videoReady,
 			videoPath,
 			allowProxy,
+			demandOnly,
 			proxyStart,
 			proxyQuality,
 			previewQuality,
@@ -2706,10 +2875,21 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 		const backgroundBlurOverscan = sceneEffects.backgroundOverscanPx;
 		// Reuse the compositor's exact corner path, only when Chromium accepts
 		// the complete mask. Crops, zoom and redactions still require Pixi.
+		// Plain 4K clips can use the browser compositor without a second canvas
+		// or Pixi upload. Keep explicit quality settings and complex scenes intact.
+		const directCandidate = playingProxy
+			? allowProxy && playingProxy
+			: allowPreviewProxy &&
+				previewQuality === "auto" &&
+				videoReady &&
+				pixiReady &&
+				originalMedia &&
+				originalMedia.videoWidth * originalMedia.videoHeight >= 3840 * 2160 &&
+				originalMedia;
 		const previewClip = useMemo(() => {
 			const width = annotationRecordingRect.width;
 			const height = annotationRecordingRect.height;
-			if (!playingProxy || !borderRadius || width <= 0 || height <= 0) return "";
+			if (!directCandidate || !borderRadius || width <= 0 || height <= 0) return "";
 			const path = getSquircleSvgPath({
 				x: 0,
 				y: 0,
@@ -2720,17 +2900,16 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			const clip = `path('${path}')`;
 			return path && CSS.supports("clip-path", clip) ? clip : "";
 		}, [
-			playingProxy,
+			directCandidate,
 			borderRadius,
 			annotationRecordingRect.width,
 			annotationRecordingRect.height,
 		]);
-		const directProxy =
-			playingProxy &&
+		const directMedia =
+			directCandidate &&
 			isPlaying &&
 			!isGap &&
 			!suspendRendering &&
-			allowProxy &&
 			annotationRecordingRect.width > 0 &&
 			annotationRecordingRect.height > 0 &&
 			canPresentProxyDirectly(
@@ -2742,14 +2921,14 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 				borderRadius,
 				Boolean(previewClip),
 			)
-				? playingProxy
+				? directCandidate
 				: null;
 		useLayoutEffect(() => {
-			if (!directProxy || !directProxy.isConnected) return;
+			if (!directMedia || !directMedia.isConnected) return;
 			// The transport has its own clock. Let Chromium present plain clips
 			// without a GPU readback, texture upload or Pixi render on each tick.
-			const originalStyle = directProxy.style.cssText;
-			Object.assign(directProxy.style, {
+			const originalStyle = directMedia.style.cssText;
+			Object.assign(directMedia.style, {
 				left: `${annotationRecordingRect.x}px`,
 				top: `${annotationRecordingRect.y}px`,
 				width: `${annotationRecordingRect.width}px`,
@@ -2758,15 +2937,20 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 				objectFit: "fill",
 				clipPath: previewClip || "none",
 			});
-			directProxyRef.current = true;
+			const scaler = scalerRef.current;
+			scaler?.suspendUploads();
+			directMediaRef.current = true;
 			appRef.current?.ticker.stop();
 			return () => {
-				directProxy.style.cssText = originalStyle;
-				directProxyRef.current = false;
+				const visibility = directMedia.style.visibility;
+				directMedia.style.cssText = originalStyle;
+				directMedia.style.visibility = visibility;
+				scaler?.resumeUploads();
+				directMediaRef.current = false;
 				scalerRef.current?.invalidate();
 				startPreviewTicker();
 			};
-		}, [annotationRecordingRect, directProxy, previewClip, startPreviewTicker]);
+		}, [annotationRecordingRect, directMedia, previewClip, startPreviewTicker]);
 		// Avoid three full-canvas blur passes per frame for a stationary recording.
 		// Keep the exact alpha-based shadow on pause and during camera movement.
 		const staticShadow =
@@ -2896,7 +3080,44 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 					className="absolute inset-0"
 					style={{
 						filter: staticShadow ? "none" : sceneEffects.shadowFilter,
-						visibility: isGap || directProxy ? "hidden" : "visible",
+						visibility: isGap || directMedia ? "hidden" : "visible",
+					}}
+				/>
+				{/* Keep the media below all editor overlays, even during direct playback. */}
+				<video
+					ref={attachVideo}
+					src={videoPath}
+					// Keeps Chromium from showing the media URL (which contains the
+					// absolute file path) as the element's native tooltip.
+					title=""
+					className="pointer-events-none absolute left-0 top-0 h-px w-px opacity-0"
+					style={{ visibility: isGap ? "hidden" : "visible" }}
+					preload="auto"
+					playsInline
+					aria-hidden="true"
+					onLoadedMetadata={handleLoadedMetadata}
+					onDurationChange={(e) => {
+						onDurationChange(e.currentTarget.duration);
+					}}
+					onError={(e) => {
+						const mediaError = e.currentTarget.error;
+						const code = mediaError?.code;
+						const msg = mediaError?.message;
+						const detail =
+							code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
+								? "format not supported"
+								: code === MediaError.MEDIA_ERR_NETWORK
+									? "network error"
+									: code === MediaError.MEDIA_ERR_DECODE
+										? "decode error"
+										: msg || `code ${code ?? "unknown"}`;
+						console.error(
+							"[VideoPlayback] Video load error:",
+							detail,
+							"src:",
+							videoPath,
+						);
+						onError(`Failed to load video (${detail})`);
 					}}
 				/>
 				<div
@@ -3259,44 +3480,6 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 						</div>
 					</div>
 				)}
-				{/* Keep the source video off-screen instead of display:none so the
-					browser continues producing presented frames for Pixi and preview sync. */}
-				<video
-					ref={attachVideo}
-					src={videoPath}
-					// Keeps Chromium from showing the media URL (which contains the
-					// absolute file path) as the element's native tooltip.
-					title=""
-					className="pointer-events-none absolute left-0 top-0 h-px w-px opacity-0"
-					style={{ visibility: isGap ? "hidden" : "visible" }}
-					preload="auto"
-					playsInline
-					aria-hidden="true"
-					onLoadedMetadata={handleLoadedMetadata}
-					onDurationChange={(e) => {
-						onDurationChange(e.currentTarget.duration);
-					}}
-					onError={(e) => {
-						const mediaError = e.currentTarget.error;
-						const code = mediaError?.code;
-						const msg = mediaError?.message;
-						const detail =
-							code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
-								? "format not supported"
-								: code === MediaError.MEDIA_ERR_NETWORK
-									? "network error"
-									: code === MediaError.MEDIA_ERR_DECODE
-										? "decode error"
-										: msg || `code ${code ?? "unknown"}`;
-						console.error(
-							"[VideoPlayback] Video load error:",
-							detail,
-							"src:",
-							videoPath,
-						);
-						onError(`Failed to load video (${detail})`);
-					}}
-				/>
 			</div>
 		);
 	},

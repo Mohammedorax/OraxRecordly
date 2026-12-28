@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { ExportSettings } from "@/lib/exporter";
+import { closeSmokeWindow } from "@/lib/smokeExportShutdown";
 import type { getSmokeExportConfig } from "../smokeExportConfig";
 import { writeSmokeExportReport } from "./exportPersistence";
 
@@ -61,7 +62,7 @@ export function useSmokeExportAutomation({
 				phase: "ready",
 				error: `Smoke export did not become ready within ${SMOKE_EXPORT_READY_TIMEOUT_MS}ms.`,
 				readyState: readyStateRef.current,
-			}).finally(() => window.close());
+			}).finally(closeSmokeWindow);
 		}, SMOKE_EXPORT_READY_TIMEOUT_MS);
 		return () => window.clearTimeout(timeoutId);
 	}, [config.enabled, config.outputPath]);
@@ -76,7 +77,7 @@ export function useSmokeExportAutomation({
 				phase: "load",
 				error,
 				readyState: readyStateRef.current,
-			}).finally(() => window.close());
+			}).finally(closeSmokeWindow);
 			return;
 		}
 		if (!videoPath || loading || !isPreviewReady || duration <= 0) return;

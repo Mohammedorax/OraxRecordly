@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { createTimeUpdateThrottle } from "./timeUpdateThrottle";
+import { createTimeUpdateThrottle, playheadIntervalMs } from "./timeUpdateThrottle";
 
 /** Deterministic clock and timer queue for the throttle. */
-function createHarness(minIntervalMs = 33, minDeltaMs = 0) {
+function createHarness(minIntervalMs: number | (() => number) = 33, minDeltaMs = 0) {
 	let currentTime = 0;
 	const timers: Array<{ id: number; at: number; callback: () => void }> = [];
 	let nextId = 1;
@@ -44,6 +44,37 @@ function createHarness(minIntervalMs = 33, minDeltaMs = 0) {
 }
 
 describe("playback time throttle", () => {
+	it("only coalesces subpixel movement on wide 4K timelines", () => {
+		for (const width of [360, 1280, 1920, 3840, 7680]) {
+			for (const duration of [0, 10000, 132 * width, 132 * width + 1, 1980000]) {
+				const interval = playheadIntervalMs(3840 * 2160, duration, width);
+				expect(interval).toBe(duration > 132 * width ? 66 : 33);
+				if (interval > 33) expect((interval * width) / duration).toBeLessThan(0.5);
+				expect(playheadIntervalMs(1920 * 1080, duration, width)).toBe(33);
+			}
+		}
+		expect(playheadIntervalMs(3840 * 2160, Infinity, 1280)).toBe(33);
+	});
+
+	it("reacts to zoom without an obsolete callback and flushes the final value", () => {
+		let interval = 66;
+		const h = createHarness(() => interval);
+		h.throttle.push(0);
+		h.advance(17);
+		h.throttle.push(17);
+		h.advance(17);
+		h.throttle.push(34);
+		expect(h.updates).toEqual([0]);
+		interval = 33;
+		h.advance(16);
+		h.throttle.push(50);
+		h.advance(17);
+		expect(h.updates).toEqual([0, 50]);
+		h.throttle.push(67);
+		h.throttle.flush();
+		h.advance(100);
+		expect(h.updates).toEqual([0, 50, 67]);
+	});
 	it("passes the first update straight through", () => {
 		const harness = createHarness();
 

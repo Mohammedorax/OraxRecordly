@@ -4,6 +4,7 @@ import {
 	buildEditedTrackSourceAudioFilter,
 	buildNativeConcatArgs,
 	buildNativeCudaOverlayStaticLayoutArgs,
+	buildNativeH264StreamExportArgs,
 	buildNativePrecompositedStaticLayoutArgs,
 	buildNativeScalePadStaticLayoutArgs,
 	buildNativeStaticBackgroundRenderArgs,
@@ -14,7 +15,36 @@ import {
 	FFMPEG_BT709_VIDEO_COLOR_ARGS,
 	isNativeCudaCompositorUnavailable,
 	isNativeCudaOutOfMemory,
+	softwareExportThreads,
 } from "./nativeVideoExport";
+
+it("reserves CPU capacity while bounding separate encoder and filter pools", () => {
+	for (let cores = 1; cores <= 256; cores++) {
+		const { encode, decode, filters } = softwareExportThreads(cores, true);
+		const idle = softwareExportThreads(cores, false);
+		expect(idle.encode).toBe(Math.min(16, cores));
+		expect(idle.encode).toBeGreaterThanOrEqual(encode);
+		expect(idle.decode).toBe(Math.min(4, idle.encode));
+		expect(idle.filters).toBe(Math.min(2, idle.encode));
+		expect(encode).toBeGreaterThanOrEqual(1);
+		expect(encode).toBe(Math.max(1, Math.min(16, Math.floor(cores / 2))));
+		expect(encode).toBeLessThanOrEqual(Math.min(16, Math.max(1, cores - 1)));
+		expect(decode).toBe(Math.min(4, encode));
+		expect(filters).toBe(Math.min(2, encode));
+	}
+});
+
+it("tags browser H.264 stream copies consistently without transcoding", () => {
+	const args = buildNativeH264StreamExportArgs({ frameRate: 60, outputPath: "out.mp4" });
+	expect(args.slice(args.indexOf("-c:v"))).toEqual([
+		"-c:v",
+		"copy",
+		...FFMPEG_BT709_VIDEO_COLOR_ARGS,
+		"-movflags",
+		"+faststart+write_colr",
+		"out.mp4",
+	]);
+});
 
 it.each([
 	["fast", "25"],
@@ -182,13 +212,28 @@ describe("native static layout command builders", () => {
 		durationSec: 60,
 	};
 
+	it.each([
+		["quality", "bicubic"],
+		["balanced", "bilinear"],
+		["fast", "bilinear"],
+	] as const)("uses full-resolution chroma for %s CPU composition", (encodingMode, filter) => {
+		const args = buildNativePrecompositedStaticLayoutArgs(
+			{ ...baseConfig, encodingMode, staticBackgroundPath: "background.png" },
+			"cpu",
+		);
+		const graph = args[args.indexOf("-filter_complex") + 1];
+		expect(graph).toContain(`flags=${filter}+accurate_rnd+full_chroma_int`);
+		expect(graph).not.toContain("in_color_matrix=");
+		expect(graph).toContain("out_color_matrix=bt709");
+	});
+
 	it("builds the primary CUDA overlay layout command", () => {
 		const args = buildNativeCudaOverlayStaticLayoutArgs(baseConfig);
 
 		expect(args).toContain("-filter_complex");
 		expect(args).toContain(
 			"color=c=0x101010:s=1920x1080:r=60:d=60.000,format=nv12,setrange=limited,hwupload_cuda[bg];" +
-				"[0:v]scale_cuda=w=1536:h=864:format=nv12:passthrough=0,hwdownload,format=nv12,scale=in_range=auto:out_range=tv:sws_dither=bayer,fps=60,hwupload_cuda[fg];" +
+				"[0:v]scale_cuda=w=1536:h=864:format=nv12:passthrough=0,hwdownload,format=nv12,scale=in_range=auto:out_range=tv:out_color_matrix=bt709:sws_dither=bayer,fps=60,hwupload_cuda[fg];" +
 				"[bg][fg]overlay_cuda=192:108:shortest=0:repeatlast=1:eof_action=repeat,trim=duration=60.000,setpts=PTS-STARTPTS[out]",
 		);
 		expect(args).toContain("h264_nvenc");
@@ -214,7 +259,7 @@ describe("native static layout command builders", () => {
 		expect(args).toEqual(
 			expect.arrayContaining([
 				"-vf",
-				"vflip,scale=in_range=full:out_range=tv:sws_dither=bayer",
+				"vflip,scale=in_range=full:out_range=tv:out_color_matrix=bt709:sws_dither=bayer",
 				"-colorspace",
 				"bt709",
 				"-color_primaries",
@@ -227,13 +272,32 @@ describe("native static layout command builders", () => {
 		);
 	});
 
+	it("limits 4K decoder buffering without changing the CPU encoder budget", () => {
+		const config = {
+			...baseConfig,
+			width: 3840,
+			height: 2160,
+			staticBackgroundPath: "back.png",
+		};
+		const budget = softwareExportThreads();
+		for (const build of [
+			buildNativeScalePadStaticLayoutArgs,
+			buildNativePrecompositedStaticLayoutArgs,
+		]) {
+			const args = build(config, "cpu");
+			expect(args[args.indexOf("-threads:v") + 1]).toBe(String(Math.min(2, budget.decode)));
+			expect(args[args.lastIndexOf("-threads:v") + 1]).toBe(String(budget.encode));
+			expect(build(config, "cuda")).not.toContain("-threads:v");
+		}
+	});
+
 	it("builds the stable CUDA scale plus CPU pad fallback command", () => {
 		const args = buildNativeScalePadStaticLayoutArgs(baseConfig);
 
 		expect(args).toEqual(
 			expect.arrayContaining([
 				"-vf",
-				"scale_cuda=w=1536:h=864:format=nv12:passthrough=0,hwdownload,format=nv12,scale=in_range=auto:out_range=tv:sws_dither=bayer,fps=60,pad=w=1920:h=1080:x=192:y=108:color=0x101010",
+				"scale_cuda=w=1536:h=864:format=nv12:passthrough=0,hwdownload,format=nv12,scale=in_range=auto:out_range=tv:out_color_matrix=bt709:sws_dither=bayer,fps=60,pad=w=1920:h=1080:x=192:y=108:color=0x101010",
 				"-map",
 				"0:v:0",
 				"-an",
@@ -261,7 +325,7 @@ describe("native static layout command builders", () => {
 		});
 
 		expect(args).toContain(
-			"scale_cuda=w=1536:h=864:format=nv12:passthrough=0,hwdownload,format=nv12,scale=in_range=auto:out_range=tv:sws_dither=bayer,fps=60,pad=w=1920:h=1080:x=192:y=108:color=0x101010",
+			"scale_cuda=w=1536:h=864:format=nv12:passthrough=0,hwdownload,format=nv12,scale=in_range=auto:out_range=tv:out_color_matrix=bt709:sws_dither=bayer,fps=60,pad=w=1920:h=1080:x=192:y=108:color=0x101010",
 		);
 	});
 
@@ -314,17 +378,18 @@ describe("native static layout command builders", () => {
 		expect(filterComplex).toContain("[fgbase][mask]alphamerge[fg]");
 		expect(filterComplex).toContain("overlay=x=192:y=108:format=auto");
 		expect(filterComplex).toContain(
-			"scale=in_range=full:out_range=tv:sws_dither=bayer,format=yuv420p[out]",
+			"scale=in_range=full:out_range=tv:out_color_matrix=bt709:sws_dither=bayer,format=yuv420p[out]",
 		);
 		expect(args).toContain("h264_nvenc");
 		expect(args).toEqual(expect.arrayContaining(["-pix_fmt", "yuv420p"]));
 		expect(args).toEqual(expect.arrayContaining([...FFMPEG_BT709_VIDEO_COLOR_ARGS]));
 	});
 
-	it("renders the same masked composition without a CUDA device", () => {
+	it("renders untagged HD using the browser matrix without a CUDA device", () => {
 		const args = buildNativePrecompositedStaticLayoutArgs(
 			{
 				...baseConfig,
+				untaggedHdYuv: true,
 				staticBackgroundPath: "background.png",
 				maskPath: "mask.pgm",
 				borderRadius: 12,
@@ -337,6 +402,7 @@ describe("native static layout command builders", () => {
 		const filters = args[args.indexOf("-filter_complex") + 1];
 		expect(filters).toContain("alphamerge");
 		expect(filters).toContain("overlay=");
+		expect(filters).toContain("in_color_matrix=bt709");
 		expect(filters).not.toContain("scale_cuda");
 	});
 

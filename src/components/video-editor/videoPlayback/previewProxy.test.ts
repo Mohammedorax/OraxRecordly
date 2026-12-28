@@ -62,6 +62,23 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
+it("marks only on-demand automatic conversions as interruptible", () => {
+	const { original, transport, api } = fixture();
+	const release = attachPreviewProxy(
+		original,
+		url,
+		transport,
+		0,
+		720,
+		undefined,
+		null,
+		true,
+		false,
+	);
+	expect(api.createPreviewProxy).toHaveBeenCalledWith("/tmp/real recording.mp4", 0, 720, true);
+	release?.();
+});
+
 describe("temporary preview lifecycle", () => {
 	it("adapts only the following window under pressure and restores detail after recovery", async () => {
 		const { original, proxy, api, transport, setProxy } = fixture();
