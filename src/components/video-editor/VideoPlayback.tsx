@@ -3104,6 +3104,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 				{/* Keep the media below all editor overlays, even during direct playback. */}
 				<video
 					ref={attachVideo}
+					data-editor-playback=""
 					src={videoPath}
 					// Keeps Chromium from showing the media URL (which contains the
 					// absolute file path) as the element's native tooltip.

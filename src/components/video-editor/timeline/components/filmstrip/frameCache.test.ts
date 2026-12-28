@@ -4,6 +4,7 @@ import {
 	extractFilmstrip,
 	frameCacheKey,
 	readCachedFrame,
+	waitForPreviewIdle,
 	writeCachedFrame,
 } from "./frameCache";
 
@@ -74,5 +75,58 @@ describe("filmstrip frame cache lifetime", () => {
 
 		expect(bitmap.close).toHaveBeenCalledTimes(1);
 		expect(readCachedFrame("/clips/a.mp4:20")).toBeUndefined();
+	});
+});
+
+describe("UHD preview decoder priority", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
+	});
+	function setup(width = 3840, height = 2160) {
+		vi.useFakeTimers();
+		const video = Object.assign(new EventTarget(), {
+			paused: false,
+			ended: false,
+			videoWidth: width,
+			videoHeight: height,
+		});
+		const querySelector = vi.fn(() => video as typeof video | null);
+		vi.stubGlobal("document", { querySelector });
+		return { video, querySelector, controller: new AbortController() };
+	}
+	it("defers until playback stops, including portrait video", async () => {
+		const { video, controller } = setup(2160, 3840);
+		const ready = vi.fn();
+		const p = waitForPreviewIdle(controller.signal).then(ready);
+		await vi.advanceTimersByTimeAsync(1700);
+		expect(ready).not.toHaveBeenCalled();
+		video.paused = true;
+		video.dispatchEvent(new Event("pause"));
+		await p;
+		expect(ready).toHaveBeenCalledTimes(1);
+		expect(vi.getTimerCount()).toBe(0);
+	});
+	it("releases listeners and timers when a queued clip is cancelled", async () => {
+		const { video, controller } = setup();
+		const off = vi.spyOn(video, "removeEventListener");
+		const p = waitForPreviewIdle(controller.signal);
+		controller.abort();
+		await p;
+		expect(off).toHaveBeenCalledTimes(4);
+		expect(vi.getTimerCount()).toBe(0);
+	});
+	it("does not hold the queue if a playing node disappears", async () => {
+		const { querySelector, controller } = setup();
+		const p = waitForPreviewIdle(controller.signal);
+		querySelector.mockReturnValue(null);
+		await vi.advanceTimersByTimeAsync(1500);
+		await p;
+		expect(vi.getTimerCount()).toBe(0);
+	});
+	it("keeps HD thumbnails responsive during playback", async () => {
+		const { controller } = setup(1920, 1080);
+		await waitForPreviewIdle(controller.signal);
+		expect(vi.getTimerCount()).toBe(0);
 	});
 });

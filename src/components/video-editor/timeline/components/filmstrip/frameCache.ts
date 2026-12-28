@@ -103,6 +103,35 @@ async function decodeFrame(video: HTMLVideoElement): Promise<ImageBitmap> {
 	);
 }
 
+// A second video repeatedly seeking UHD keyframes can starve the visible decoder.
+// Wait before starting a seek, never while the seek timeout is running.
+export async function waitForPreviewIdle(signal: AbortSignal) {
+	while (!signal.aborted && typeof document !== "undefined") {
+		const preview = document.querySelector<HTMLVideoElement>("video[data-editor-playback]");
+		if (
+			!preview ||
+			preview.paused ||
+			preview.ended ||
+			preview.error ||
+			Math.max(preview.videoWidth, preview.videoHeight) < 3840
+		)
+			return;
+		await new Promise<void>((resolve) => {
+			const resume = () => {
+				clearTimeout(timer);
+				for (const event of events) preview.removeEventListener(event, resume);
+				signal.removeEventListener("abort", resume);
+				resolve();
+			};
+			const events = ["pause", "ended", "emptied", "error"];
+			// A replaced or detached media node may never emit pause.
+			const timer = setTimeout(resume, 1500);
+			for (const event of events) preview.addEventListener(event, resume);
+			signal.addEventListener("abort", resume, { once: true });
+		});
+	}
+}
+
 export function extractFilmstrip(
 	path: string,
 	times: number[],
@@ -137,6 +166,8 @@ export function extractFilmstrip(
 				const hit = readCachedFrame(key);
 				if (hit && !signal.aborted) onSample(index, hit);
 			});
+		await waitForPreviewIdle(signal);
+		if (signal.aborted) return [];
 		const url = await getRenderableVideoUrl(path);
 		if (signal.aborted) return [];
 		const video = document.createElement("video");
@@ -156,6 +187,8 @@ export function extractFilmstrip(
 					result.push(cached);
 					continue;
 				}
+				await waitForPreviewIdle(signal);
+				if (signal.aborted) return [];
 				const time = Math.max(0, Math.min(times[index] / 1000, video.duration - 0.001));
 				if (Math.abs(video.currentTime - time) > 0.0001) {
 					const sought = waitForVideo(video, "seeked", signal);
