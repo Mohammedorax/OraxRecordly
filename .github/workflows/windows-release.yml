@@ -168,6 +168,11 @@ jobs:
             throw "Missing portable archive: $portable"
           }
 
+          $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $portable).Path)
+          try {
+            if (-not $archive.GetEntry('recordly-portable.txt')) { throw 'Missing portable marker' }
+          } finally { $archive.Dispose() }
+
           # Without latest.yml an installed app never learns that this release
           # exists, so publishing must fail loudly instead of shipping a release
           # that silently breaks updates.

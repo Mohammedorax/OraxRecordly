@@ -283,6 +283,17 @@ console.log(
 for (const unpackedRoot of unpackedRoots) {
 	console.log(`[packaged-smoke] root: ${relativePath(unpackedRoot)}`);
 	assertPackagedAppExecutable(unpackedRoot);
+	if (process.platform !== "darwin") {
+		execFileSync(
+			process.execPath,
+			[
+				"-e",
+				'if(typeof require(process.argv[1]).OfflineRecognizer.createAsync !== "function") process.exit(1)',
+				path.join(unpackedRoot, "node_modules", "sherpa-onnx-node"),
+			],
+			{ timeout: 15000, windowsHide: true },
+		);
+	}
 	verifyMediaTool(path.join(unpackedRoot, "node_modules", "ffmpeg-static"), "ffmpeg");
 	verifyMediaTool(path.join(path.dirname(unpackedRoot), "ffprobe"), "ffprobe");
 	verifyNativeHelpers(unpackedRoot);

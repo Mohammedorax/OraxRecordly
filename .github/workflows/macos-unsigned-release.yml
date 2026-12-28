@@ -100,6 +100,20 @@ jobs:
             arch=x64
             cpu=x86_64
             if [[ "$app" == *mac-arm64/* ]]; then arch=arm64; cpu=arm64; fi
+            # npm ci installs the runner's optional binary only. Supply the other CPU from the lockfile.
+            addon="$unpacked/node_modules/sherpa-onnx-darwin-$arch"
+            test -f "$unpacked/node_modules/sherpa-onnx-node/package.json"
+            if [[ ! -f "$addon/sherpa-onnx.node" ]]; then
+              entry="node_modules/sherpa-onnx-darwin-$arch"
+              url=$(node -p "require('./package-lock.json').packages['$entry'].resolved")
+              integrity=$(node -p "require('./package-lock.json').packages['$entry'].integrity")
+              archive="$RUNNER_TEMP/sherpa-$arch.tgz"
+              curl -fLsS --retry 3 "$url" -o "$archive"
+              test "sha512-$(openssl dgst -sha512 -binary "$archive" | openssl base64 -A)" = "$integrity"
+              mkdir -p "$addon"
+              tar -xzf "$archive" -C "$addon" --strip-components=1
+            fi
+            lipo "$addon/sherpa-onnx.node" -verify_arch "$cpu"
             lipo "$unpacked/node_modules/ffmpeg-static/ffmpeg" -verify_arch "$cpu"
             lipo "$app/Contents/Resources/ffprobe/ffprobe" -verify_arch "$cpu"
             lipo "$unpacked/electron/native/bin/darwin-$arch/whisper-cli" -verify_arch "$cpu"

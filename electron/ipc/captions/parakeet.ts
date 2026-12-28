@@ -164,7 +164,16 @@ export async function transcribeParakeetAudio(
 	await assertParakeetModelDirectory(modelPath);
 	let sherpa: Sherpa;
 	try {
-		sherpa = nodeRequire("sherpa-onnx-node") as Sherpa;
+		const runtime =
+			process.resourcesPath && !process.defaultApp
+				? path.join(
+						process.resourcesPath,
+						"app.asar.unpacked",
+						"node_modules",
+						"sherpa-onnx-node",
+					)
+				: "sherpa-onnx-node";
+		sherpa = nodeRequire(runtime) as Sherpa;
 	} catch (error) {
 		throw new Error(
 			`The bundled Parakeet runtime could not load (${process.platform}/${process.arch}). Reinstall OraxRecordly. ${error instanceof Error ? error.message : String(error)}`,
