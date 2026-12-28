@@ -1,10 +1,31 @@
 import { type BrowserWindow, powerSaveBlocker } from "electron";
-import { setLargePreview } from "./exportScheduling";
+import { reportPreviewHealth, setLargePreview } from "./exportScheduling";
 
 // A pause must not throttle a running export, nor may export completion
 // throttle a visible preview. Each reason belongs to its own editor.
 const previewing = new WeakSet<BrowserWindow>();
 const exporting = new WeakSet<BrowserWindow>();
+const pendingQuit = new WeakSet<BrowserWindow>();
+
+// Let Windows detach the fullscreen surface while the GPU channel is
+// still alive. Never unmount the editor here: a quit may be cancelled.
+export function deferFullscreenQuit(win: BrowserWindow, isSafe: () => boolean, quit: () => void) {
+	if (pendingQuit.has(win)) return true;
+	if (win.isDestroyed() || !win.isVisible() || !win.isFullScreen() || !isSafe()) return false;
+	pendingQuit.add(win);
+	win.hide();
+	setTimeout(() => {
+		pendingQuit.delete(win);
+		if (win.isDestroyed() || win.isVisible()) return;
+		if (!isSafe()) {
+			win.show();
+			return;
+		}
+		// Re-enter the normal quit path. Its save and export guards still run.
+		quit();
+	}, 350);
+	return true;
+}
 
 export function setEditorActivity(
 	win: BrowserWindow,
@@ -63,6 +84,10 @@ export function bindPreviewAwake(win: BrowserWindow) {
 		if (event.senderFrame !== contents.mainFrame || typeof active !== "boolean") return;
 		playing = active;
 		refresh();
+	});
+	contents.ipc.on("editor-preview-health", (event, healthy) => {
+		if (event.senderFrame !== contents.mainFrame || typeof healthy !== "boolean") return;
+		reportPreviewHealth(owner, healthy);
 	});
 	contents.on("did-start-navigation", (event) => {
 		if (event.isMainFrame && !event.isSameDocument) reset();

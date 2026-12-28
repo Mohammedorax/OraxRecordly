@@ -1,6 +1,32 @@
 import { expect, it, vi } from "vitest";
 import { PreviewRecovery } from "./previewRecovery";
 
+it("reports only measured pressured intervals with advancing clocks and valid frame counters", () => {
+	const recovery = new PreviewRecovery();
+	let total = 0;
+	let dropped = 0;
+	const video = {
+		getVideoPlaybackQuality: () => ({ totalVideoFrames: total, droppedVideoFrames: dropped }),
+	} as HTMLVideoElement;
+	const tick = (ms: number, time = ms, lost = 0, frames = 60, busy = true) => {
+		total += frames;
+		dropped += lost;
+		return recovery.update(ms, time, video, busy);
+	};
+	expect(tick(0)).toBeUndefined();
+	expect(tick(500, 500, 0, 0)).toBeUndefined();
+	expect(tick(1000, 1000, 1)).toBe(true);
+	expect(tick(2000, 2000, 2)).toBe(false);
+	expect(tick(3000, 2800)).toBe(false);
+	expect(tick(4000, 3800, 0, 0)).toBe(false);
+	expect(tick(5000, 4800, -1)).toBe(false);
+	expect(tick(7000, 6800)).toBe(false);
+	expect(tick(8000, 7800, 0, 60, false)).toBeUndefined();
+	expect(tick(9000, 0)).toBe(false);
+	expect(tick(10000)).toBeUndefined();
+	expect(recovery.rate).toBe(1);
+});
+
 it("backs off immediately under GPU pressure and keeps the original debt", () => {
 	const recovery = new PreviewRecovery();
 	let frames = 0;
@@ -50,6 +76,29 @@ it("re-primes a buffered decoder once at the identical position after three stat
 	expect(seek).not.toHaveBeenCalled();
 	for (let t = 3; t < 90; t++) tick(t);
 	expect(seek).toHaveBeenCalledExactlyOnceWith(25.370712);
+});
+
+it("distinguishes dropped-only counters from displayed frames at a stationary clock", () => {
+	for (const readyState of [1, 2]) {
+		const { video, seek, tick } = harness();
+		let total = 0;
+		let lost = 0;
+		Object.assign(video, { readyState });
+		video.getVideoPlaybackQuality = () =>
+			({ totalVideoFrames: total, droppedVideoFrames: lost }) as VideoPlaybackQuality;
+		for (let s = 0; s <= 5; s++) {
+			total += 8;
+			lost += 7;
+			tick(s);
+		}
+		expect(seek).not.toHaveBeenCalled();
+		for (let s = 6; s <= 20; s++) {
+			total += 8;
+			lost += 8;
+			tick(s);
+		}
+		expect(seek).toHaveBeenCalledExactlyOnceWith(25.370712);
+	}
 });
 
 it("re-arms after slow decoded progress, without looping on a second freeze", () => {

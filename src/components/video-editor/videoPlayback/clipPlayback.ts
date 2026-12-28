@@ -33,6 +33,7 @@ export function createClipPlayback({
 	onVideoChange,
 	canRecoverDrift,
 	isDecodeBusy,
+	onDecodeHealth,
 }: {
 	video: HTMLVideoElement;
 	getClips: () => ClipRegion[];
@@ -43,6 +44,7 @@ export function createClipPlayback({
 	onVideoChange?: (video: HTMLVideoElement) => void;
 	canRecoverDrift?: () => boolean;
 	isDecodeBusy?: () => boolean;
+	onDecodeHealth?: (healthy: boolean) => void;
 }) {
 	const recovery = new PreviewRecovery();
 	let video = original;
@@ -239,7 +241,10 @@ export function createClipPlayback({
 		if (canRecoverDrift) {
 			if (activeClip?.speed !== 1 || !canRecoverDrift()) recovery.reset();
 			else if (video.seeking || video.paused) recovery.rebase();
-			else recovery.update(now, timeMs, video, isDecodeBusy?.());
+			else {
+				const healthy = recovery.update(now, timeMs, video, isDecodeBusy?.());
+				if (healthy !== undefined) onDecodeHealth?.(healthy);
+			}
 		}
 		lastTick = now;
 		sync();

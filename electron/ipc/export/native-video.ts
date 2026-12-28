@@ -15,6 +15,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
+import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import { promisify } from "node:util";
 import type { WebContents } from "electron";
@@ -25,7 +26,8 @@ import {
 	releaseExportActivity,
 	releaseExportPowerGuard,
 } from "../../exportPowerGuard";
-import { followPreviewPriority } from "../../exportScheduling";
+import { initialDecodeLoad } from "../../decodeLoad";
+import { followPreviewPriority, hasLargePreview, QuickSyncProgress } from "../../exportScheduling";
 
 import { getFfmpegBinaryPath, getFfprobeBinaryPath } from "../ffmpeg/binary";
 import type {
@@ -962,6 +964,7 @@ export interface NativeExportCapabilities {
 export async function probeNativeVideoStreamStats(
 	ffprobePath: string,
 	inputPath: string,
+	qsv?: NativeStaticLayoutExportArgsConfig,
 ): Promise<NativeVideoStreamStatsProbe> {
 	const result = await execFileAsync(
 		ffprobePath,
@@ -971,20 +974,50 @@ export async function probeNativeVideoStreamStats(
 			"-select_streams",
 			"v:0",
 			"-count_frames",
+			...(qsv ? ["-threads", "2"] : []),
 			"-show_entries",
-			"stream=duration,nb_frames,nb_read_frames,avg_frame_rate,r_frame_rate",
+			"stream=duration,nb_frames,nb_read_frames,avg_frame_rate,r_frame_rate" +
+				(qsv
+					? ",codec_name,width,height,pix_fmt,color_space,color_range,color_transfer,color_primaries"
+					: ""),
 			"-of",
 			"json",
 			inputPath,
 		],
 		{ ...HIDDEN_WINDOW_OPTIONS, timeout: 120_000, maxBuffer: 2 * 1024 * 1024 },
 	);
+	if (qsv && !matchesQuickSyncOutput(result.stdout, qsv)) {
+		throw new QuickSyncError(
+			"QSV returned unexpected video dimensions, timing or color metadata",
+		);
+	}
 	const stats = parseNativeVideoStreamStatsProbeOutput(result.stdout);
 	if (!stats) {
 		throw new Error("Unable to parse native video stream stats from FFprobe output");
 	}
 
 	return stats;
+}
+
+class QuickSyncError extends Error {}
+
+export function matchesQuickSyncOutput(output: string, config: NativeStaticLayoutExportArgsConfig) {
+	const stream = JSON.parse(output).streams?.[0];
+	const stats = parseNativeVideoStreamStatsProbeOutput(output);
+	return Boolean(
+		stream?.codec_name === "h264" &&
+			stream.width === config.width &&
+			stream.height === config.height &&
+			stream.pix_fmt === "yuv420p" &&
+			stream.color_range === "tv" &&
+			stream.color_space === "bt709" &&
+			stream.color_transfer === "bt709" &&
+			stream.color_primaries === "bt709" &&
+			stats?.frameRate &&
+			Math.abs(stats.frameRate - config.frameRate) < 0.001 &&
+			config.durationSec &&
+			Number(stream.nb_read_frames) === Math.ceil(config.durationSec * config.frameRate),
+	);
 }
 
 async function validateNativeVideoOutputFile(
@@ -994,10 +1027,15 @@ async function validateNativeVideoOutputFile(
 		durationSec: number;
 		targetFrames: number;
 	},
+	qsv?: NativeStaticLayoutExportArgsConfig,
 ) {
-	const stats = await probeNativeVideoStreamStats(ffprobePath, videoPath);
+	const stats = await probeNativeVideoStreamStats(ffprobePath, videoPath, qsv).catch((error) => {
+		if (!qsv || error instanceof QuickSyncError) throw error;
+		throw new QuickSyncError("Unable to verify QSV output");
+	});
 	const issues = validateNativeVideoStreamStats(stats, expected);
 	if (issues.length > 0) {
+		if (qsv) throw new QuickSyncError("QSV output failed timing checks");
 		throw new Error(`Native video output is invalid: ${issues.join("; ")}`);
 	}
 }
@@ -1130,11 +1168,13 @@ async function runFfmpegWithMetrics(
 }> {
 	const startedAt = getNowMs();
 	return await new Promise((resolve) => {
-		const child = spawn(ffmpegPath, args, {
+		const monitor = args.includes("h264_qsv") && args.includes("-readrate");
+		const child = spawn(ffmpegPath, monitor ? ["-progress", "pipe:1", ...args] : args, {
 			...HIDDEN_WINDOW_OPTIONS,
-			stdio: ["ignore", "ignore", "pipe"],
+			stdio: ["ignore", monitor ? "pipe" : "ignore", "pipe"],
 		});
-		if (args.includes("libx264")) followPreviewPriority(child);
+		if (args.includes("h264_qsv")) followPreviewPriority(child, "qsv");
+		else if (args.includes("libx264")) followPreviewPriority(child);
 		if (session) {
 			session.currentProcess = child;
 			if (session.terminating) {
@@ -1143,6 +1183,40 @@ async function runFfmpegWithMetrics(
 		}
 		let stderr = "";
 		let settled = false;
+		let stalled = false;
+		const lines =
+			child.stdout && monitor ? createInterface({ input: child.stdout }) : undefined;
+		let watchdog: ReturnType<typeof setInterval> | undefined;
+		const stopWatch = () => {
+			clearInterval(watchdog);
+			lines?.close();
+		};
+		if (lines) {
+			const progress = new QuickSyncProgress();
+			lines.on("line", (line) => progress.line(line));
+			lines.once("error", stopWatch);
+			watchdog = setInterval(() => {
+				if (
+					settled ||
+					session?.terminating ||
+					child.killed ||
+					child.exitCode != null ||
+					child.signalCode != null ||
+					!progress.stalled()
+				)
+					return;
+				try {
+					stalled = child.kill("SIGKILL");
+					if (stalled)
+						console.warn(
+							"[native-export] QSV stalled; retrying with software encoding",
+						);
+				} catch {
+					/* The existing overall timeout remains in effect. */
+				}
+			}, 1000);
+		}
+
 		const timeout = setTimeout(() => {
 			if (settled) return;
 			try {
@@ -1152,7 +1226,7 @@ async function runFfmpegWithMetrics(
 			}
 		}, timeoutMs);
 
-		child.stderr.on("data", (chunk: Buffer) => {
+		child.stderr?.on("data", (chunk: Buffer) => {
 			stderr += chunk.toString();
 		});
 		child.once("error", (error) => {
@@ -1162,6 +1236,7 @@ async function runFfmpegWithMetrics(
 				session.currentProcess = null;
 			}
 			clearTimeout(timeout);
+			stopWatch();
 			resolve({
 				success: false,
 				elapsedMs: getNowMs() - startedAt,
@@ -1177,8 +1252,9 @@ async function runFfmpegWithMetrics(
 				session.currentProcess = null;
 			}
 			clearTimeout(timeout);
+			stopWatch();
 			resolve({
-				success: code === 0,
+				success: !stalled && code === 0,
 				elapsedMs: getNowMs() - startedAt,
 				stderr,
 				code,
@@ -2534,6 +2610,7 @@ async function prepareNativeStaticLayoutSourceInput(
 			elapsedMs: 0,
 			sourceCodec: metadata.codec,
 			untaggedHdYuv: metadata.untaggedHdYuv,
+			sourceBitrate: metadata.videoBitrate,
 			proxyCreated: false,
 		};
 	}
@@ -3150,23 +3227,54 @@ export async function exportNativeStaticLayoutVideo(
 		fallbackChunkCount: 0,
 		chunks: [],
 	};
-	const validateRenderedVideoOutput = async () => {
-		await validateNativeVideoOutputFile(ffprobePath, videoOnlyPath, {
-			durationSec: options.durationSec,
-			targetFrames: Math.ceil(options.durationSec * options.frameRate),
-		});
+	const validateRenderedVideoOutput = async (qsv?: NativeStaticLayoutExportArgsConfig) => {
+		await validateNativeVideoOutputFile(
+			ffprobePath,
+			videoOnlyPath,
+			{
+				durationSec: options.durationSec,
+				targetFrames: Math.ceil(options.durationSec * options.frameRate),
+			},
+			qsv,
+		);
 		videoOutputValidated = true;
 	};
-	const renderCpu = async (config: NativeStaticLayoutExportArgsConfig) => {
-		const render = (part: NativeStaticLayoutExportArgsConfig) =>
-			runFfmpegWithMetrics(
+	let usedQuickSync = false;
+	const renderParts = async (
+		config: NativeStaticLayoutExportArgsConfig,
+		encoder: "cpu" | "qsv",
+	) => {
+		const backend: NativeStaticLayoutBackend =
+			encoder === "qsv"
+				? "intel-qsv"
+				: config.staticBackgroundPath
+					? "cpu-static-composite"
+					: "cpu-scale-pad";
+		const render = async (part: NativeStaticLayoutExportArgsConfig) => {
+			if (
+				encoder === "qsv" &&
+				!session.terminating &&
+				hasLargePreview() &&
+				part.durationSec &&
+				part.durationSec >= 3 &&
+				part.durationSec <= 300
+			) {
+				part = { ...part, initialDecodeLoad: await initialDecodeLoad(app) };
+			}
+			if (session.terminating) throw new Error("Native static layout export was cancelled");
+			const result = await runFfmpegWithMetrics(
 				ffmpegPath,
 				part.staticBackgroundPath
-					? buildNativePrecompositedStaticLayoutArgs(part, "cpu")
-					: buildNativeScalePadStaticLayoutArgs(part, "cpu"),
+					? buildNativePrecompositedStaticLayoutArgs(part, encoder)
+					: buildNativeScalePadStaticLayoutArgs(part, encoder),
 				15 * 60 * 1000,
 				session,
 			);
+			if (!result.success && encoder === "qsv") {
+				throw new QuickSyncError("Hardware encoding failed");
+			}
+			return result;
+		};
 		// Concat needs space for both the parts and assembled video. Keep the
 		// existing one-pass route on constrained volumes or fractional frame grids.
 		if (
@@ -3188,14 +3296,18 @@ export async function exportNativeStaticLayoutVideo(
 			{ ...config, inputPath: originalInput },
 			chunkDurationSec,
 			ffmpegPath,
+			encoder,
 		).catch(() => null);
 		if (!checkpoint) return render(config);
 		checkpointState.current = checkpoint;
+		// Never overwrite a hard-linked checkpoint from a different encoder.
+		const partDirectory = encoder === "qsv" ? path.join(chunkDirectory, "qsv") : chunkDirectory;
+		if (encoder === "qsv") await fs.mkdir(partDirectory);
 		const started = getNowMs();
 		const lines: string[] = [];
 		for (const chunk of chunks) {
 			if (session.terminating) throw new Error("Native static layout export was cancelled");
-			const outputPath = getStaticLayoutChunkOutputPath(chunkDirectory, chunk.index);
+			const outputPath = getStaticLayoutChunkOutputPath(partDirectory, chunk.index);
 			const partStart = getNowMs();
 			const restored = await checkpoint.restore(chunk.index, outputPath).catch((error) => {
 				if (error.code === "EEXIST") throw error;
@@ -3209,16 +3321,21 @@ export async function exportNativeStaticLayoutVideo(
 					durationSec: chunk.durationSec,
 				});
 				if (!result.success) throw new Error(getFfmpegFailureMessage(result));
-				await validateNativeVideoOutputFile(ffprobePath, outputPath, {
-					durationSec: chunk.durationSec,
-					targetFrames: Math.ceil(chunk.durationSec * options.frameRate),
-				});
+				await validateNativeVideoOutputFile(
+					ffprobePath,
+					outputPath,
+					{
+						durationSec: chunk.durationSec,
+						targetFrames: Math.ceil(chunk.durationSec * options.frameRate),
+					},
+					encoder === "qsv" ? { ...config, durationSec: chunk.durationSec } : undefined,
+				);
 				await checkpoint.save(chunk.index, outputPath).catch(() => undefined);
 			}
 			lines.push(toConcatFileLine(outputPath));
 			completedParts.push({
 				...chunk,
-				backend: config.staticBackgroundPath ? "cpu-static-composite" : "cpu-scale-pad",
+				backend,
 				elapsedMs: getNowMs() - partStart,
 				outputBytes: (await fs.stat(outputPath)).size,
 				restored,
@@ -3226,7 +3343,7 @@ export async function exportNativeStaticLayoutVideo(
 			const completed = chunk.startSec + chunk.durationSec;
 			onProgress?.({
 				sessionId,
-				backend: config.staticBackgroundPath ? "cpu-static-composite" : "cpu-scale-pad",
+				backend,
 				currentFrame: Math.ceil(completed * options.frameRate),
 				totalFrames: Math.ceil(options.durationSec * options.frameRate),
 				percentage: (95 * completed) / options.durationSec,
@@ -3243,6 +3360,44 @@ export async function exportNativeStaticLayoutVideo(
 		);
 		metrics.concatExecMs = result.elapsedMs;
 		return { ...result, elapsedMs: getNowMs() - started };
+	};
+
+	const renderFallback = async (config: NativeStaticLayoutExportArgsConfig) => {
+		if (
+			process.platform === "win32" &&
+			config.width * config.height >= 3840 * 2160 &&
+			config.frameRate <= 60 &&
+			!session.terminating
+		) {
+			const info = await app.getGPUInfo("basic").catch(() => null);
+			if (
+				sanitizeExportGpuInfo(info).gpus.some(
+					(gpu) => /intel/i.test(gpu.vendor ?? "") || /intel/i.test(gpu.name),
+				)
+			) {
+				const start = getNowMs();
+				try {
+					const result = await renderParts(config, "qsv");
+					if (!result.success) throw new QuickSyncError("QSV assembly failed");
+					await validateRenderedVideoOutput(config);
+					if (session.terminating)
+						throw new Error("Native static layout export was cancelled");
+					usedQuickSync = true;
+					return result;
+				} catch (error) {
+					if (session.terminating)
+						throw new Error("Native static layout export was cancelled");
+					if (!(error instanceof QuickSyncError)) throw error;
+					console.warn("[native-export] Retrying with software encoding", error.message);
+					metrics.chunkExecMs += getNowMs() - start;
+					metrics.fallbackChunkCount++;
+					await checkpointState.current?.close(true);
+					checkpointState.current = null;
+					completedParts.length = 0;
+				}
+			}
+		}
+		return renderParts(config, "cpu");
 	};
 
 	try {
@@ -3284,6 +3439,7 @@ export async function exportNativeStaticLayoutVideo(
 		}
 		const fullConfig: NativeStaticLayoutExportArgsConfig = {
 			untaggedHdYuv: Boolean(sourceInput.untaggedHdYuv),
+			sourceBitrate: sourceInput.sourceBitrate,
 			inputPath: options.inputPath,
 			outputPath: videoOnlyPath,
 			width: options.width,
@@ -3620,7 +3776,7 @@ export async function exportNativeStaticLayoutVideo(
 			let compositeBackend: "cpu" | "cuda" = process.platform === "darwin" ? "cpu" : "cuda";
 			const renderComposite = () =>
 				compositeBackend === "cpu"
-					? renderCpu(composite)
+					? renderFallback(composite)
 					: runFfmpegWithMetrics(
 							ffmpegPath,
 							buildNativePrecompositedStaticLayoutArgs(composite, compositeBackend),
@@ -3653,8 +3809,11 @@ export async function exportNativeStaticLayoutVideo(
 				index: 0,
 				startSec: 0,
 				durationSec: options.durationSec,
-				backend:
-					compositeBackend === "cuda" ? "cuda-static-composite" : "cpu-static-composite",
+				backend: usedQuickSync
+					? "intel-qsv"
+					: compositeBackend === "cuda"
+						? "cuda-static-composite"
+						: "cpu-static-composite",
 				elapsedMs: fullResult.elapsedMs,
 				outputBytes: outputStat.size,
 			});
@@ -3662,7 +3821,7 @@ export async function exportNativeStaticLayoutVideo(
 			const cpuOnly = process.platform === "darwin";
 			let fullBackend: NativeStaticLayoutBackend = cpuOnly ? "cpu-scale-pad" : "cuda-overlay";
 			let fullResult = cpuOnly
-				? await renderCpu(fullConfig)
+				? await renderFallback(fullConfig)
 				: await runFfmpegWithMetrics(
 						ffmpegPath,
 						buildNativeCudaOverlayStaticLayoutArgs(fullConfig),
@@ -3698,7 +3857,8 @@ export async function exportNativeStaticLayoutVideo(
 				fullBackend = "cpu-scale-pad";
 				fallbackReason = "cuda-unavailable";
 				metrics.fallbackChunkCount++;
-				fullResult = await renderCpu(fullConfig);
+				fullResult = await renderFallback(fullConfig);
+				if (usedQuickSync) fullBackend = "intel-qsv";
 				metrics.chunkExecMs += fullResult.elapsedMs;
 			}
 

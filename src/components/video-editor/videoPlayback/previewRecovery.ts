@@ -40,17 +40,18 @@ export class PreviewRecovery {
 		const progress = timeMs - prev.time;
 		if (elapsed > 3000 || progress < 0 || progress > elapsed * 1.2) {
 			this.reset();
-			return;
+			return decodeBusy ? false : undefined;
 		}
 		this.debt = Math.max(0, this.debt + elapsed - progress);
 		const frames = total - prev.total;
-		// Chromium can park at HAVE_CURRENT_DATA with the network idle and
-		// seconds of buffered data remaining. Re-prime the decoder at exactly
-		// its current position once per freeze, never seek over a real gap.
+		const drops = lost - prev.lost;
+		// A starved decoder may count dropped frames even when no new
+		// picture reaches the screen. Re-prime once at the same buffered
+		// position, never skip over a gap or interrupt a working decoder.
 		if (
 			progress === 0 &&
-			frames === 0 &&
-			video.readyState === 2 &&
+			(frames === 0 || (frames > 0 && frames === drops)) &&
+			(video.readyState === 1 || video.readyState === 2) &&
 			video.networkState === 1 &&
 			!video.paused &&
 			!video.seeking &&
@@ -80,13 +81,18 @@ export class PreviewRecovery {
 			if (progress > 0 && frames > 0 && this.retryAfter === Number.POSITIVE_INFINITY)
 				this.retryAfter = now + 30000;
 		}
-		const drops = lost - prev.lost;
-		const stable =
-			!decodeBusy &&
-			progress >= elapsed * 0.97 &&
-			frames > 0 &&
-			drops >= 0 &&
-			drops <= frames * 0.05;
+		const advancing = progress >= elapsed * 0.97 && frames > 0 && drops >= 0;
+		// Reuse the one-second sample. Never accelerate playback while the
+		// decoder is busy, even when the encoder can safely use more CPU.
+		if (decodeBusy) {
+			return (
+				advancing &&
+				elapsed <= 1500 &&
+				progress <= elapsed * 1.05 &&
+				drops <= frames * 0.025
+			);
+		}
+		const stable = advancing && drops <= frames * 0.05;
 		this.healthy = stable ? this.healthy + 1 : 0;
 		if (!stable || this.debt <= 80) this.rate = 1;
 		else if (this.healthy >= 3 && this.debt >= 500) this.rate = 1.02;

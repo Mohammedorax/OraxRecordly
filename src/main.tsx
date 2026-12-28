@@ -24,6 +24,13 @@ document.documentElement.dir = getLocaleDirection(initialLocale);
 const root = ReactDOM.createRoot(document.getElementById("root")!);
 if (new URLSearchParams(window.location.search).get("smokeExport") === "1") {
 	registerSmokeRoot(() => root.unmount());
+} else if (new URLSearchParams(window.location.search).get("windowType") === "editor") {
+	// A native close does not unmount React. Release the video sources and
+	// Pixi ticker before Chromium tears down the GPU channel. A cancelled
+	// close never reaches pagehide. Cached pages must remain resumable.
+	window.addEventListener("pagehide", (event) => {
+		if (!event.persisted) root.unmount();
+	});
 }
 root.render(
 	<React.StrictMode>

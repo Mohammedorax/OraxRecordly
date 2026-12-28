@@ -2,11 +2,16 @@ import type { ChildProcess } from "node:child_process";
 import os from "node:os";
 
 const previews = new Map<symbol, ((busy: boolean) => void) | undefined>();
+const MAX_HEALTH_GAP_MS = 1500;
+const smoothPlayback = new Map<symbol, { since: number; last: number }>();
 const workers = new Set<(playing: boolean) => void>();
 const speculative = new Set<AbortController>();
-let startMonitor: ((update: (busy: boolean) => void) => (() => void) | undefined) | undefined;
+let startMonitor:
+	| ((update: (busy: boolean, load?: number) => void) => (() => void) | undefined)
+	| undefined;
 let stopMonitor: (() => void) | undefined;
 let decodeBusy = false;
+let yieldToDecoder = false;
 let limitNextChunkUntil = 0;
 
 export function configureDecodeMonitor(start: typeof startMonitor) {
@@ -17,11 +22,59 @@ export function limitExportDecode() {
 	return decodeBusy || performance.now() < limitNextChunkUntil;
 }
 
-function updatePressure(busy: boolean) {
-	if (busy === decodeBusy) return;
-	decodeBusy = busy;
-	for (const notify of previews.values()) notify?.(busy);
+// A busy GPU can still deliver every frame. Relax the CPU penalty only
+// after sustained real-time playback in every active editor. The existing
+// sensor heartbeat also expires reports from a stalled renderer.
+function refreshPriority(now = performance.now()) {
+	let backOff = false;
+	if (decodeBusy) {
+		for (const owner of previews.keys()) {
+			const sample = smoothPlayback.get(owner);
+			if (
+				!sample ||
+				now - sample.last > MAX_HEALTH_GAP_MS ||
+				sample.last - sample.since < 2000
+			) {
+				backOff = true;
+				break;
+			}
+		}
+	}
+	if (backOff === yieldToDecoder) return;
+	yieldToDecoder = backOff;
 	for (const update of workers) update(hasLargePreview());
+}
+
+export function reportPreviewHealth(owner: symbol, healthy: boolean) {
+	if (!decodeBusy || !previews.has(owner)) return;
+	const now = performance.now();
+	const prior = smoothPlayback.get(owner);
+	if (!healthy) smoothPlayback.delete(owner);
+	else if (!prior || now - prior.last > MAX_HEALTH_GAP_MS) {
+		smoothPlayback.set(owner, { since: now, last: now });
+	} else prior.last = now;
+	refreshPriority(now);
+}
+
+let saturatedSince: number | undefined;
+let lastHigh = -Infinity;
+
+function updatePressure(busy: boolean, load?: number) {
+	const now = performance.now();
+	if (busy && load !== undefined && load >= 85 && load <= 100) {
+		if (now - lastHigh > 2500) saturatedSince = now;
+		lastHigh = now;
+	} else {
+		saturatedSince = undefined;
+		lastHigh = -Infinity;
+	}
+
+	if (busy !== decodeBusy) {
+		decodeBusy = busy;
+		smoothPlayback.clear();
+		for (const notify of previews.values()) notify?.(busy);
+	}
+	refreshPriority();
 }
 
 function syncMonitor() {
@@ -96,27 +149,30 @@ export function setLargePreview(owner: symbol, playing: boolean, notify?: (busy:
 	} else {
 		const listener = previews.get(owner);
 		previews.delete(owner);
+		smoothPlayback.delete(owner);
 		if (decodeBusy) listener?.(false);
 	}
 	if (previous !== hasLargePreview()) {
 		syncMonitor();
 		for (const update of workers) update(hasLargePreview());
-	}
+	} else if (decodeBusy) refreshPriority();
 }
 
 // Thread counts are fixed when a codec opens. On Windows we can also yield
 // mid-encode without restarting the process or breaking the frame sequence.
 // Unix nice changes may require privileges to undo, so keep those untouched.
-export function followPreviewPriority(child: ChildProcess) {
+export function followPreviewPriority(child: ChildProcess, encoder: "cpu" | "qsv" = "cpu") {
 	const pid = child.pid;
 	if (!pid || pid <= 0) return;
 
 	const { PRIORITY_NORMAL, PRIORITY_BELOW_NORMAL, PRIORITY_LOW } = os.constants.priority;
 	let applied: number = PRIORITY_NORMAL;
 	const update = (playing: boolean) => {
+		// An idle-class QSV feeder can starve while it holds shared video surfaces.
+		// Pace hardware input at the chunk boundary and keep its submission thread runnable.
 		const target = !playing
 			? PRIORITY_NORMAL
-			: decodeBusy
+			: yieldToDecoder && encoder === "cpu"
 				? PRIORITY_LOW
 				: PRIORITY_BELOW_NORMAL;
 		if (
@@ -145,4 +201,42 @@ export function followPreviewPriority(child: ChildProcess) {
 	syncMonitor();
 	for (const controller of speculative) controller.abort();
 	update(hasLargePreview());
+}
+
+// A busy decoder alone is not evidence that QSV has stopped. Require
+// prolonged pressure AND near-zero throughput, or no progress at all.
+export class QuickSyncProgress {
+	private frame = 0;
+	private advancedAt = performance.now();
+	private windowStart = this.advancedAt;
+	private baseline = 0;
+	private done = false;
+
+	line(value: string) {
+		if (value === "progress=end") this.done = true;
+		const match = /^frame=\s*(\d+)$/.exec(value);
+		if (!match) return;
+		const next = Number(match[1]);
+		if (Number.isSafeInteger(next) && next > this.frame) {
+			this.frame = next;
+			this.advancedAt = performance.now();
+		}
+	}
+
+	stalled() {
+		if (this.done) return false;
+		const now = performance.now();
+		if (now - this.advancedAt >= 30000) return true;
+		const elapsed = now - this.windowStart;
+		if (saturatedSince === undefined || now - lastHigh > 2500 || !hasLargePreview()) {
+			this.baseline = this.frame;
+			this.windowStart = now;
+			return false;
+		}
+		if (elapsed < 15000 || now - saturatedSince < 15000) return false;
+		const starved = (this.frame - this.baseline) * 1000 < 2 * elapsed;
+		this.baseline = this.frame;
+		this.windowStart = now;
+		return starved;
+	}
 }

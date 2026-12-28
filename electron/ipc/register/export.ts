@@ -522,16 +522,18 @@ export function registerExportHandlers() {
 					success: true,
 					tempPath: result.outputPath,
 					encoderName:
-						primaryBackend === "cpu-static-composite" ||
-						primaryBackend === "cpu-scale-pad"
-							? "static-layout-libx264"
-							: primaryBackend === "nvidia-cuda-compositor"
-								? "nvidia-cuda-compositor"
-								: primaryBackend === "windows-d3d11-compositor"
-									? "windows-d3d11-compositor"
-									: result.metrics.chunkCount > 1
-										? "chunked-h264-nvenc"
-										: "static-layout-h264-nvenc",
+						primaryBackend === "intel-qsv"
+							? "static-layout-h264-qsv"
+							: primaryBackend === "cpu-static-composite" ||
+									primaryBackend === "cpu-scale-pad"
+								? "static-layout-libx264"
+								: primaryBackend === "nvidia-cuda-compositor"
+									? "nvidia-cuda-compositor"
+									: primaryBackend === "windows-d3d11-compositor"
+										? "windows-d3d11-compositor"
+										: result.metrics.chunkCount > 1
+											? "chunked-h264-nvenc"
+											: "static-layout-h264-nvenc",
 					metrics: result.metrics,
 				};
 			} catch (error) {

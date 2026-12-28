@@ -81,6 +81,7 @@ export interface NativeVideoAudioMuxMetrics {
 }
 
 export type NativeStaticLayoutBackend =
+	| "intel-qsv"
 	| "cuda-overlay"
 	| "cuda-scale-cpu-pad"
 	| "cpu-scale-pad"
@@ -90,6 +91,8 @@ export type NativeStaticLayoutBackend =
 	| "windows-d3d11-compositor";
 
 export interface NativeStaticLayoutExportArgsConfig {
+	sourceBitrate?: number;
+	initialDecodeLoad?: number;
 	untaggedHdYuv?: boolean;
 	inputPath: string;
 	outputPath: string;
@@ -169,6 +172,20 @@ function staticLayoutThreads(config: NativeStaticLayoutExportArgsConfig) {
 		budget.decode = Math.min(limitExportDecode() ? 1 : 2, budget.decode);
 	}
 	return budget;
+}
+
+function staticSoftwareEncoderArgs(config: NativeStaticLayoutExportArgsConfig) {
+	const args = [
+		"-threads:v",
+		String(softwareExportThreads().encode),
+		...getLibx264ModeArgs(config.encodingMode),
+	];
+	// Bound the threaded input queue during overlap, not the rate-control
+	// lookahead. Keep the preset, CRF and encoder worker count unchanged.
+	if (hasLargePreview() && config.width * config.height >= 3840 * 2160) {
+		args.push("-x264-params", "sync-lookahead=1");
+	}
+	return args;
 }
 
 function getLibx264ModeArgs(encodingMode: NativeExportEncodingMode): string[] {
@@ -400,16 +417,97 @@ export function buildNativeCudaOverlayStaticLayoutArgs(
 	return args;
 }
 
+type LayoutEncoder = "cuda" | "cpu" | "qsv";
+
+function previewInputFps(load?: number) {
+	if (load !== undefined && load >= 85) return 18;
+	if (limitExportDecode() || (load !== undefined && load >= 70)) return 24;
+	if (load === undefined) return 36;
+	if (load > 60) return 39;
+	return load >= 45 ? 40 : 42;
+}
+
+function configureQuickSync(args: string[], config: NativeStaticLayoutExportArgsConfig) {
+	// Require a hardware implementation. Keep source decoding off the GPU
+	// so it doesn't compete with Chromium for decoder surfaces.
+	args.push("-init_hw_device", "qsv=hw:hw,child_device_type=d3d11va");
+	if (hasLargePreview() && config.durationSec && config.durationSec <= 300) {
+		// Pace input only. Never change output timestamps or drop frames.
+		const fps = previewInputFps(config.initialDecodeLoad);
+		// Avoid an initial burst of UHD frames while the preview is active.
+		args.push(
+			"-readrate",
+			String(Math.min(1, fps / config.frameRate)),
+			"-readrate_initial_burst",
+			"0",
+		);
+		return fps < config.frameRate;
+	}
+	return false;
+}
+
+function layoutEncoderArgs(config: NativeStaticLayoutExportArgsConfig, backend: LayoutEncoder) {
+	if (backend === "qsv") {
+		const preset = { fast: "fast", balanced: "medium", quality: "slow" }[config.encodingMode];
+		const rate = getBitrateArgs(config.bitrate);
+		const source = config.sourceBitrate;
+		const adaptive: string[] = [];
+		// Preserve peak VBV headroom for complex scenes. Don't infer a smaller
+		// budget from a proxy, a composed background or an unknown source.
+		if (
+			source &&
+			Number.isFinite(source) &&
+			source > 0 &&
+			!config.staticBackgroundPath &&
+			config.encodingMode !== "quality"
+		) {
+			const floor = config.width * config.height * config.frameRate * 0.08;
+			const target = Math.max(1_500_000, floor, source * 1.6);
+			rate[1] = String(Math.min(Number(rate[1]), Math.round(target)));
+			// Source density is only a coarse gate. QSV makes the actual local
+			// quantization and scene-cut decisions without a second analysis pass.
+			if (config.encodingMode === "balanced" && source * 1.6 >= floor) {
+				adaptive.push("-mbbrc", "1", "-adaptive_i", "1", "-adaptive_b", "1");
+			}
+		}
+		return [
+			"-c:v",
+			"h264_qsv",
+			"-preset",
+			preset,
+			"-async_depth",
+			"2",
+			...adaptive,
+			...rate,
+			"-pix_fmt",
+			"nv12",
+		];
+	}
+	return [
+		"-c:v",
+		backend === "cuda" ? "h264_nvenc" : "libx264",
+		...(backend === "cuda"
+			? getNvencStaticLayoutModeArgs(config.encodingMode)
+			: staticSoftwareEncoderArgs(config)),
+		...getBitrateArgs(config.bitrate, backend === "cpu"),
+		"-pix_fmt",
+		"yuv420p",
+	];
+}
+
 export function buildNativeScalePadStaticLayoutArgs(
 	config: NativeStaticLayoutExportArgsConfig,
-	backend: "cuda" | "cpu" = "cuda",
+	backend: LayoutEncoder = "cuda",
 ): string[] {
 	const backgroundColor = formatFfmpegColor(config.backgroundColor);
 	const args = ["-y", "-hide_banner", "-loglevel", "error"];
 	pushFfmpegTimeSliceArgs(args, config.startSec, config.durationSec);
 	if (backend === "cuda") args.push("-hwaccel", "cuda", "-hwaccel_output_format", "cuda");
 	else {
+		const paced = backend === "qsv" && configureQuickSync(args, config);
 		const budget = staticLayoutThreads(config);
+		// A paced input needs fewer decoded frames queued ahead of QSV.
+		if (paced && config.frameRate >= 42) budget.decode = 1;
 		args.push("-filter_threads", String(budget.filters), "-threads:v", String(budget.decode));
 	}
 	const scale =
@@ -417,29 +515,32 @@ export function buildNativeScalePadStaticLayoutArgs(
 			? `scale_cuda=w=${config.contentWidth}:h=${config.contentHeight}:format=nv12:passthrough=0,hwdownload,format=nv12,${FFMPEG_AUTO_TO_VIDEO_RANGE_FILTER}${inputMatrix(config)}`
 			: `scale=w=${config.contentWidth}:h=${config.contentHeight}${inputMatrix(config)}:in_range=auto:out_range=tv:out_color_matrix=bt709:sws_dither=bayer`;
 	const duration = config.durationSec && formatFfmpegSeconds(config.durationSec * 1000);
+	// Avoid requesting a writable copy of a complete frame just to add
+	// zero border pixels. Keep scaling, color conversion and timing intact.
+	const fillsFrame =
+		backend !== "cuda" &&
+		config.contentWidth === config.width &&
+		config.contentHeight === config.height &&
+		config.offsetX === 0 &&
+		config.offsetY === 0;
+	const pad = fillsFrame
+		? ""
+		: `,pad=w=${config.width}:h=${config.height}:x=${config.offsetX}:y=${config.offsetY}:color=${backgroundColor}`;
 	const tail =
-		backend === "cpu" && duration
+		backend !== "cuda" && duration
 			? `,tpad=stop_mode=clone:stop_duration=${duration},trim=duration=${duration}`
 			: "";
 	args.push(
 		"-i",
 		config.inputPath,
 		"-vf",
-		`${scale},fps=${config.frameRate},pad=w=${config.width}:h=${config.height}:x=${config.offsetX}:y=${config.offsetY}:color=${backgroundColor}${tail}`,
+		`${scale},fps=${config.frameRate}${pad}${tail}`,
 		"-map",
 		"0:v:0",
 		"-an",
 		"-r",
 		String(config.frameRate),
-		"-c:v",
-		backend === "cuda" ? "h264_nvenc" : "libx264",
-		...(backend === "cpu" ? ["-threads:v", String(softwareExportThreads().encode)] : []),
-		...(backend === "cuda"
-			? getNvencStaticLayoutModeArgs(config.encodingMode)
-			: getLibx264ModeArgs(config.encodingMode)),
-		...getBitrateArgs(config.bitrate, backend === "cpu"),
-		"-pix_fmt",
-		"yuv420p",
+		...layoutEncoderArgs(config, backend),
 		...FFMPEG_BT709_VIDEO_COLOR_ARGS,
 		"-movflags",
 		"+faststart",
@@ -545,7 +646,7 @@ export function buildNativeStaticBackgroundRenderArgs(
 
 export function buildNativePrecompositedStaticLayoutArgs(
 	config: NativeStaticLayoutExportArgsConfig,
-	backend: "cuda" | "cpu" = "cuda",
+	backend: LayoutEncoder = "cuda",
 ): string[] {
 	if (!config.staticBackgroundPath) {
 		throw new Error("Native precomposited static layout requires a static background path");
@@ -557,6 +658,7 @@ export function buildNativePrecompositedStaticLayoutArgs(
 	pushFfmpegTimeSliceArgs(args, config.startSec, config.durationSec);
 	if (backend === "cuda") args.push("-hwaccel", "cuda", "-hwaccel_output_format", "cuda");
 	else {
+		if (backend === "qsv") configureQuickSync(args, config);
 		const budget = staticLayoutThreads(config);
 		args.push(
 			"-filter_complex_threads",
@@ -611,15 +713,7 @@ export function buildNativePrecompositedStaticLayoutArgs(
 		"-an",
 		"-r",
 		String(config.frameRate),
-		"-c:v",
-		backend === "cuda" ? "h264_nvenc" : "libx264",
-		...(backend === "cpu" ? ["-threads:v", String(softwareExportThreads().encode)] : []),
-		...(backend === "cuda"
-			? getNvencStaticLayoutModeArgs(config.encodingMode)
-			: getLibx264ModeArgs(config.encodingMode)),
-		...getBitrateArgs(config.bitrate, backend === "cpu"),
-		"-pix_fmt",
-		"yuv420p",
+		...layoutEncoderArgs(config, backend),
 		...FFMPEG_BT709_VIDEO_COLOR_ARGS,
 		"-movflags",
 		"+faststart",

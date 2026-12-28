@@ -19,10 +19,10 @@
 		},
 		"recordly-gpu-export": {
 			"binaryName": "recordly-gpu-export.exe",
-			"binarySha256": "487355783c37f69077210ebe4c6cd68e3653a746601472b91f36651bce232b4f",
+			"binarySha256": "71591e5bc3cfefddad2dfe431ae48a540fc80ffcb3777ff08d6e7015e1343f13",
 			"sourceDir": "electron/native/gpu-export-probe",
-			"sourceFingerprint": "ce24540bcc3fa7fbe29ae828504bdf69b6357d8be51f07e4f06f6c053198899f",
-			"updatedAt": "2026-12-28T11:10:26.755Z"
+			"sourceFingerprint": "7cf86c86bdb0715a0eb0604884a2917d545f51377de2b0613ba2e1839a213bea",
+			"updatedAt": "2026-12-28T18:16:23.706Z"
 		},
 		"recordly-nvidia-cuda-compositor": {
 			"binaryName": "recordly-nvidia-cuda-compositor.exe",
@@ -33,10 +33,10 @@
 		},
 		"recordly-decode-load": {
 			"binaryName": "recordly-decode-load.exe",
-			"binarySha256": "708080b34f7e291d4166fd3205b1140b2c9fc92fe2f4685598e3eb1d7f16b0a0",
+			"binarySha256": "a5953d03e35d5602b5a3653df95f2f176631a7ec730d55501dc4cafd23fa677b",
 			"sourceDir": "electron/native/gpu-export-probe",
-			"sourceFingerprint": "ce24540bcc3fa7fbe29ae828504bdf69b6357d8be51f07e4f06f6c053198899f",
-			"updatedAt": "2026-12-28T11:10:26.758Z"
+			"sourceFingerprint": "7cf86c86bdb0715a0eb0604884a2917d545f51377de2b0613ba2e1839a213bea",
+			"updatedAt": "2026-12-28T18:16:23.709Z"
 		}
 	}
 }

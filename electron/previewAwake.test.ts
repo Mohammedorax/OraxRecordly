@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import type { BrowserWindow } from "electron";
 import { expect, it, vi } from "vitest";
-import { bindPreviewAwake, setEditorActivity } from "./previewAwake";
+import { bindPreviewAwake, deferFullscreenQuit, setEditorActivity } from "./previewAwake";
 
 const guard = vi.hoisted(() => ({
 	start: vi.fn(() => 35),
@@ -9,6 +9,52 @@ const guard = vi.hoisted(() => ({
 	stop: vi.fn(),
 }));
 vi.mock("electron", () => ({ powerSaveBlocker: guard }));
+
+it("defers only a safe fullscreen quit and restores a newly busy editor", () => {
+	vi.useFakeTimers();
+	try {
+		let visible = true;
+		let safe = false;
+		let fullscreen = true;
+		const quit = vi.fn();
+		const win = {
+			isFullScreen: () => fullscreen,
+			isVisible: () => visible,
+			isDestroyed: () => false,
+			hide: () => {
+				visible = false;
+			},
+			show: () => {
+				visible = true;
+			},
+		} as unknown as BrowserWindow;
+		const attempt = () => deferFullscreenQuit(win, () => safe, quit);
+		expect(attempt()).toBe(false);
+		expect(visible).toBe(true);
+		safe = true;
+		expect(attempt()).toBe(true);
+		expect(visible).toBe(false);
+		safe = false;
+		vi.advanceTimersByTime(350);
+		expect(visible).toBe(true);
+		expect(quit).not.toHaveBeenCalled();
+		safe = true;
+		fullscreen = false;
+		expect(attempt()).toBe(false);
+		fullscreen = true;
+		expect(attempt()).toBe(true);
+		win.show();
+		vi.advanceTimersByTime(350);
+		expect(quit).not.toHaveBeenCalled();
+		expect(attempt()).toBe(true);
+		expect(attempt()).toBe(true);
+		vi.advanceTimersByTime(350);
+		expect(quit).toHaveBeenCalledOnce();
+		expect(attempt()).toBe(false);
+	} finally {
+		vi.useRealTimers();
+	}
+});
 
 it("holds a single display request only during visible main-frame playback", () => {
 	const contents = Object.assign(new EventEmitter(), {

@@ -7,7 +7,7 @@ import { openRenderCheckpoints, pruneRenderCheckpoints } from "./renderCheckpoin
 let root: string;
 let source: string;
 let part: string;
-const open = (width = 320) =>
+const open = (width = 320, encoder: "cpu" | "qsv" = "cpu") =>
 	openRenderCheckpoints(
 		root,
 		{
@@ -27,6 +27,7 @@ const open = (width = 320) =>
 		},
 		120,
 		process.execPath,
+		encoder,
 	);
 beforeEach(async () => {
 	root = await fs.mkdtemp(path.join(os.tmpdir(), "recordly-checkpoint-"));
@@ -40,6 +41,17 @@ afterEach(async () => {
 });
 
 describe("static export checkpoints", () => {
+	it("never links a hardware segment into a software retry", async () => {
+		const hardware = await open(320, "qsv");
+		await hardware?.save(0, part);
+		await hardware?.close(false);
+		const software = await open();
+		expect(await software?.restore(0, source)).toBe(false);
+		await software?.close(true);
+		const resumed = await open(320, "qsv");
+		expect(await resumed?.restore(0, path.join(root, "resumed.mp4"))).toBe(true);
+		await resumed?.close(true);
+	});
 	it("recovers a completed part after interruption and never replaces a destination", async () => {
 		const job = await open();
 		expect(await open()).toBeNull();

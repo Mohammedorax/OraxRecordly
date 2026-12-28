@@ -291,6 +291,34 @@ describe("native static layout command builders", () => {
 		}
 	});
 
+	it("skips only identity CPU padding and preserves matrix, range, fps and duration", () => {
+		const full = {
+			...baseConfig,
+			contentWidth: baseConfig.width,
+			contentHeight: baseConfig.height,
+			offsetX: 0,
+			offsetY: 0,
+			untaggedHdYuv: true,
+			durationSec: 5,
+		};
+		const filter = (overrides = {}, backend: "cpu" | "cuda" = "cpu") => {
+			const args = buildNativeScalePadStaticLayoutArgs({ ...full, ...overrides }, backend);
+			return args[args.indexOf("-vf") + 1];
+		};
+		expect(filter()).toBe(
+			"scale=w=1920:h=1080:in_color_matrix=bt709:in_range=auto:out_range=tv:out_color_matrix=bt709:sws_dither=bayer,fps=60,tpad=stop_mode=clone:stop_duration=5.000,trim=duration=5.000",
+		);
+		for (const changes of [
+			{ contentWidth: 1800 },
+			{ contentHeight: 900 },
+			{ offsetX: 2 },
+			{ offsetY: 2 },
+		]) {
+			expect(filter(changes)).toContain(",pad=");
+		}
+		expect(filter({}, "cuda")).toContain(",pad=");
+	});
+
 	it("builds the stable CUDA scale plus CPU pad fallback command", () => {
 		const args = buildNativeScalePadStaticLayoutArgs(baseConfig);
 

@@ -33,7 +33,8 @@ static int sample(PDH_HCOUNTER counter, const std::wstring& prefix) {
 }
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 2) return 1;
+    const bool startup = argc == 3 && std::wstring(argv[2]) == L"--startup";
+    if (argc != 2 && !startup) return 1;
     const std::wstring pid(argv[1]);
     if (pid.empty() || pid.size() > 10 || pid.find_first_not_of(L"0123456789") != std::wstring::npos)
         return 1;
@@ -46,9 +47,13 @@ int wmain(int argc, wchar_t** argv) {
         PdhCloseQuery(query);
         return 3;
     }
+    // Shorten only the first interval for the pre-encode sample. Keep
+    // the regular monitor's hysteresis and polling cost unchanged.
+    DWORD interval = startup ? 350 : 1000;
     int missing = 0;
     while (missing < 4) {
-        Sleep(1000);
+        Sleep(interval);
+        interval = 1000;
         if (PdhCollectQueryData(query) != ERROR_SUCCESS) break;
         const int load = sample(counter, prefix);
         missing = load < 0 ? missing + 1 : 0;

@@ -2134,6 +2134,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 				video,
 				canRecoverDrift: () => recoverDriftRef.current && !document.hidden,
 				isDecodeBusy: () => decodeBusyRef.current,
+				onDecodeHealth: (healthy) => window.electronAPI?.reportPreviewHealth?.(healthy),
 				onVideoChange: (next) => {
 					activeVideo.removeEventListener("seeked", handleSeeked);
 					activeVideo.removeEventListener("seeking", handleSeeking);

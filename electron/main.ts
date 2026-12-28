@@ -44,7 +44,7 @@ import {
 	shouldGrantDisplayCapture,
 	shouldGrantMediaPermission,
 } from "./permissionPolicy";
-import { bindPreviewAwake, setEditorActivity } from "./previewAwake";
+import { bindPreviewAwake, deferFullscreenQuit, setEditorActivity } from "./previewAwake";
 import { decideRendererCrashRecovery, type RendererCrashRecord } from "./rendererCrashRecovery";
 import { ensurePackagedRendererServer, getPackagedRendererBaseUrl } from "./rendererServer";
 import {
@@ -268,6 +268,8 @@ let uiLanguage: string = "en";
 let editorHasUnsavedChanges = false;
 let isForceClosing = false;
 let isAppQuitting = false;
+let editorSurfaceReleaseUntil = 0;
+let exitingEditorPid = 0;
 let isCreatingMainWindow = false;
 let isCreatingEditorWindow = false;
 // "Start minimized" is honored for the whole process lifetime. The HUD overlay
@@ -1266,6 +1268,11 @@ function createEditorWindowWrapper() {
 	editorHasUnsavedChanges = false;
 
 	editorWindow.on("closed", () => {
+		// On Windows the native compositor can still be releasing the last
+		// submitted frame after the renderer and its webContents are gone.
+		if (process.platform === "win32" && isAppQuitting && !IS_SMOKE_EXPORT) {
+			editorSurfaceReleaseUntil = performance.now() + 100;
+		}
 		if (mainWindow === editorWindow) {
 			mainWindow = null;
 		}
@@ -1346,6 +1353,13 @@ function createEditorWindowWrapper() {
 			) {
 				event.preventDefault();
 				closeEditorWindowToHud(editorWindow);
+			} else if (
+				process.platform === "win32" &&
+				isAppQuitting &&
+				!IS_SMOKE_EXPORT &&
+				!editorWindow.webContents.isDestroyed()
+			) {
+				exitingEditorPid = editorWindow.webContents.getOSProcessId();
 			}
 			return;
 		}
@@ -1401,6 +1415,31 @@ app.on("before-quit", (event) => {
 		}
 		return;
 	}
+	if (process.platform === "win32" && !IS_SMOKE_EXPORT && !event.defaultPrevented) {
+		const editor = getExistingEditorWindow();
+		if (
+			editor &&
+			deferFullscreenQuit(
+				editor,
+				() => {
+					const activity = editorExports.get(editor);
+					return (
+						editor === mainWindow &&
+						!editorHasUnsavedChanges &&
+						!isForceClosing &&
+						!activity?.pending &&
+						!activity?.running &&
+						!isRecordingActive &&
+						!isRecordingFinalizing
+					);
+				},
+				() => app.quit(),
+			)
+		) {
+			event.preventDefault();
+			return;
+		}
+	}
 	isAppQuitting = true;
 });
 
@@ -1429,7 +1468,26 @@ app.on("will-quit", (event) => {
 		// With no streams the cleanup promise settles in the will-quit
 		// microtask checkpoint. Electron still considers itself quitting at
 		// that point and ignores a nested quit, leaving a headless process.
-		setImmediate(() => app.quit());
+		const drain = () => {
+			// Keep the GPU channel alive while the actual editor renderer exits.
+			// Ignore spare Chromium renderers and bound the wait on a hung driver.
+			try {
+				if (
+					exitingEditorPid &&
+					performance.now() < editorSurfaceReleaseUntil + 900 &&
+					app.getAppMetrics().some((p) => p.pid === exitingEditorPid)
+				) {
+					setTimeout(drain, 50);
+					return;
+				}
+			} catch {
+				/* Metrics may be unavailable during shutdown. */
+			}
+			app.quit();
+		};
+		const remaining = editorSurfaceReleaseUntil - performance.now();
+		if (remaining > 0) setTimeout(drain, remaining);
+		else setImmediate(drain);
 	};
 	// A native mux or slow temp volume can outlive normal cleanup. Its journal
 	// lets the next launch retry without making this quit wait indefinitely.

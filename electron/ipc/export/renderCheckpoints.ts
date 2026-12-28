@@ -47,13 +47,15 @@ export async function openRenderCheckpoints(
 	config: NativeStaticLayoutExportArgsConfig,
 	chunkSeconds: number,
 	ffmpeg: string,
+	encoder: "cpu" | "qsv" = "cpu",
 ) {
 	const { outputPath: _output, staticBackgroundPath, maskPath, ...settings } = config;
+	if (encoder === "cpu") delete settings.sourceBitrate;
 	const source = await identity(config.inputPath);
 	const key = createHash("sha256")
 		.update(
 			JSON.stringify([
-				1,
+				encoder === "qsv" ? "qsv-v2" : 1,
 				source,
 				settings,
 				chunkSeconds,

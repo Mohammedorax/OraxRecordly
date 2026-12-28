@@ -4,21 +4,120 @@ import os from "node:os";
 import { afterEach, expect, it, vi } from "vitest";
 import { DecodePressure } from "./decodeLoad";
 import {
+	QuickSyncProgress,
 	canPrepareAdaptivePreview,
 	configureDecodeMonitor,
 	followPreviewPriority,
 	hasLargePreview,
 	limitExportDecode,
+	reportPreviewHealth,
 	setLargePreview,
 	watchAdaptiveConversion,
 } from "./exportScheduling";
 import {
+	buildNativePrecompositedStaticLayoutArgs,
 	buildNativeScalePadStaticLayoutArgs,
 	softwareExportThreads,
 } from "./ipc/nativeVideoExport";
 
 const first = Symbol();
 const second = Symbol();
+
+it("bounds the synchronization queue only during concurrent UHD software export", () => {
+	const layout = {
+		inputPath: "in.mp4",
+		outputPath: "out.mp4",
+		staticBackgroundPath: "bg.png",
+		width: 3840,
+		height: 2160,
+		contentWidth: 3840,
+		contentHeight: 2160,
+		offsetX: 0,
+		offsetY: 0,
+		backgroundColor: "#000000",
+		frameRate: 60,
+		bitrate: 60000000,
+		encodingMode: "balanced" as const,
+	};
+	const flat = {
+		...layout,
+		staticBackgroundPath: undefined,
+		durationSec: 5,
+		sourceBitrate: 25000000,
+	};
+	const qsvArgs = buildNativeScalePadStaticLayoutArgs(flat, "qsv");
+	expect(qsvArgs).toContain("-mbbrc");
+	expect(qsvArgs).toContain("-adaptive_i");
+	expect(qsvArgs).toContain("-adaptive_b");
+	expect(qsvArgs).not.toContain("-readrate_initial_burst");
+	for (const override of [
+		{ sourceBitrate: 16000000 },
+		{ sourceBitrate: undefined },
+		{ encodingMode: "quality" as const },
+		{ staticBackgroundPath: "bg.png" },
+	]) {
+		expect(buildNativeScalePadStaticLayoutArgs({ ...flat, ...override }, "qsv")).not.toContain(
+			"-mbbrc",
+		);
+	}
+	for (const backend of ["cpu", "cuda"] as const)
+		expect(buildNativeScalePadStaticLayoutArgs(flat, backend)).not.toContain("-mbbrc");
+	expect(qsvArgs[qsvArgs.indexOf("-b:v") + 1]).toBe("40000000");
+	expect(qsvArgs[qsvArgs.indexOf("-maxrate") + 1]).toBe("72000000");
+	for (const extra of [
+		{ encodingMode: "quality" as const },
+		{ sourceBitrate: undefined },
+		{ sourceBitrate: 60000000 },
+		{ staticBackgroundPath: "bg.png" },
+	]) {
+		const args = buildNativeScalePadStaticLayoutArgs({ ...flat, ...extra }, "qsv");
+		expect(args[args.indexOf("-b:v") + 1]).toBe("60000000");
+	}
+	setLargePreview(first, true);
+	for (const [initialDecodeLoad, expected] of [
+		[44, "0.7"],
+		[45, String(40 / 60)],
+		[60, String(40 / 60)],
+		[61, "0.65"],
+		[69, "0.65"],
+		[70, "0.4"],
+		[85, "0.3"],
+	] as const) {
+		const args = buildNativeScalePadStaticLayoutArgs({ ...flat, initialDecodeLoad }, "qsv");
+		expect(args[args.indexOf("-readrate") + 1]).toBe(expected);
+		expect(args[args.indexOf("-readrate_initial_burst") + 1]).toBe("0");
+		expect(args[args.indexOf("-threads:v") + 1]).toBe("1");
+	}
+	setLargePreview(first, false);
+	for (const build of [
+		buildNativeScalePadStaticLayoutArgs,
+		buildNativePrecompositedStaticLayoutArgs,
+	]) {
+		expect(build(layout, "cpu")).not.toContain("-x264-params");
+		setLargePreview(first, true);
+		const args = build(layout, "cpu");
+		const { encode } = softwareExportThreads();
+		expect(args[args.indexOf("-threads:v") + 1]).toBe(String(Math.min(2, encode)));
+		expect(args[args.lastIndexOf("-threads:v") + 1]).toBe(String(encode));
+		expect(args[args.indexOf("-x264-params") + 1]).toBe("sync-lookahead=1");
+		expect(args[args.indexOf("-crf") + 1]).toBe("22");
+		expect(args[args.indexOf("-preset") + 1]).toBe("medium");
+		expect(build({ ...layout, height: 1080 }, "cpu")).not.toContain("-x264-params");
+		expect(build(layout, "cuda")).not.toContain("-x264-params");
+		const qsv = build({ ...layout, durationSec: 5 }, "qsv");
+		expect(qsv).toContain("qsv=hw:hw,child_device_type=d3d11va");
+		expect(qsv[qsv.indexOf("-readrate") + 1]).toBe("0.6");
+		expect(qsv[qsv.indexOf("-c:v") + 1]).toBe("h264_qsv");
+		expect(qsv[qsv.indexOf("-pix_fmt") + 1]).toBe("nv12");
+		expect(qsv[qsv.indexOf("-b:v") + 1]).toBe("60000000");
+		expect(qsv).not.toContain("-hwaccel");
+		expect(qsv).not.toContain("-x264-params");
+		expect(qsv).toContain("bt709");
+		setLargePreview(first, false);
+		expect(build({ ...layout, durationSec: 5 }, "qsv")).not.toContain("-readrate");
+	}
+});
+
 it("yields only in-flight automatic conversions to the CPU encoder", () => {
 	const ready = new AbortController();
 	const pending = new AbortController();
@@ -60,6 +159,29 @@ it("requires three consecutive cool readings before restoring throughput", () =>
 	for (const invalid of [-1, Number.NaN, Number.POSITIVE_INFINITY, 101]) {
 		expect(signal.sample(invalid)).toBe(false);
 	}
+});
+
+it("keeps QSV below normal under pressure and restores its priority after preview", () => {
+	let report!: (busy: boolean) => void;
+	configureDecodeMonitor((update) => {
+		report = update;
+		return () => {};
+	});
+	const { PRIORITY_NORMAL, PRIORITY_BELOW_NORMAL } = os.constants.priority;
+	let priority: number = PRIORITY_NORMAL;
+	vi.spyOn(os, "getPriority").mockImplementation(() => priority);
+	vi.spyOn(os, "setPriority").mockImplementation((_pid, value) => {
+		priority = value;
+	});
+	setLargePreview(first, true);
+	const child = Object.assign(new EventEmitter(), { pid: 42 }) as ChildProcess;
+	followPreviewPriority(child, "qsv");
+	report(true);
+	expect(limitExportDecode()).toBe(true);
+	if (process.platform === "win32") expect(priority).toBe(PRIORITY_BELOW_NORMAL);
+	setLargePreview(first, false);
+	expect(priority).toBe(PRIORITY_NORMAL);
+	child.emit("exit");
 });
 
 it("shares the sensor only during overlap and bounds 4K decoder backoff at chunk handoff", () => {
@@ -134,6 +256,61 @@ it("shares the sensor only during overlap and bounds 4K decoder backoff at chunk
 	vi.advanceTimersByTime(3001);
 	expect(limitExportDecode()).toBe(false);
 });
+
+it.runIf(process.platform === "win32")(
+	"relaxes CPU backoff only while every active preview is smooth and still reporting",
+	() => {
+		vi.useFakeTimers();
+		let pressure!: (busy: boolean) => void;
+		configureDecodeMonitor((callback) => {
+			pressure = callback;
+			return () => callback(false);
+		});
+		const { PRIORITY_NORMAL, PRIORITY_LOW, PRIORITY_BELOW_NORMAL } = os.constants.priority;
+		let priority: number = PRIORITY_NORMAL;
+		vi.spyOn(os, "getPriority").mockImplementation(() => priority);
+		vi.spyOn(os, "setPriority").mockImplementation((_pid, value) => {
+			priority = value;
+		});
+		const child = Object.assign(new EventEmitter(), { pid: 42 }) as ChildProcess;
+		setLargePreview(first, true);
+		followPreviewPriority(child);
+		try {
+			const smooth = () => {
+				reportPreviewHealth(first, true);
+				vi.advanceTimersByTime(1000);
+				reportPreviewHealth(first, true);
+				expect(priority).toBe(PRIORITY_LOW);
+				vi.advanceTimersByTime(1000);
+				reportPreviewHealth(first, true);
+				expect(priority).toBe(PRIORITY_BELOW_NORMAL);
+				expect(limitExportDecode()).toBe(true);
+			};
+			pressure(true);
+			smooth();
+			reportPreviewHealth(second, false);
+			expect(priority).toBe(PRIORITY_BELOW_NORMAL);
+			setLargePreview(second, true);
+			expect(priority).toBe(PRIORITY_LOW);
+			setLargePreview(second, false);
+			expect(priority).toBe(PRIORITY_BELOW_NORMAL);
+			reportPreviewHealth(first, false);
+			expect(priority).toBe(PRIORITY_LOW);
+			smooth();
+			vi.advanceTimersByTime(2500);
+			pressure(true);
+			expect(priority).toBe(PRIORITY_LOW);
+			smooth();
+			pressure(false);
+			pressure(true);
+			expect(priority).toBe(PRIORITY_LOW);
+			setLargePreview(first, false);
+			expect(priority).toBe(PRIORITY_NORMAL);
+		} finally {
+			child.emit("exit");
+		}
+	},
+);
 
 it("shares a headroom sample and rechecks worker ownership before admitting a proxy", async () => {
 	vi.useFakeTimers();
@@ -217,4 +394,47 @@ it("ignores failed spawns without targeting the editor process", () => {
 	followPreviewPriority({ pid: 0 } as ChildProcess);
 	followPreviewPriority({} as ChildProcess);
 	expect(apply).not.toHaveBeenCalled();
+});
+
+it("requires advancing QSV frames and never interrupts completed output", () => {
+	vi.useFakeTimers();
+	const progress = new QuickSyncProgress();
+	vi.advanceTimersByTime(28000);
+	progress.line("frame=  6");
+	vi.advanceTimersByTime(29000);
+	expect(progress.stalled()).toBe(false);
+	for (const line of ["frame=6", "frame=5", "frame=NaN", "fps=12"]) progress.line(line);
+	vi.advanceTimersByTime(1000);
+	expect(progress.stalled()).toBe(true);
+	progress.line("progress=end");
+	vi.advanceTimersByTime(60000);
+	expect(progress.stalled()).toBe(false);
+});
+it("distinguishes sustained GPU starvation from spikes and productive hardware encoding", () => {
+	vi.useFakeTimers();
+	let sample!: (busy: boolean, load?: number) => void;
+	configureDecodeMonitor((update) => {
+		sample = update;
+		return () => {};
+	});
+	setLargePreview(first, true);
+	const child = Object.assign(new EventEmitter(), { pid: 42 }) as ChildProcess;
+	vi.spyOn(os, "getPriority").mockReturnValue(os.constants.priority.PRIORITY_LOW);
+	followPreviewPriority(child, "qsv");
+	const slow = new QuickSyncProgress(),
+		healthy = new QuickSyncProgress();
+	try {
+		for (let i = 1; i <= 28; i++) {
+			vi.advanceTimersByTime(1000);
+			sample(true, i === 12 ? 74 : 93);
+			slow.line("frame=" + i);
+			healthy.line("frame=" + i * 30);
+			expect(healthy.stalled()).toBe(false);
+			expect(slow.stalled()).toBe(i === 28);
+		}
+		sample(false);
+		expect(slow.stalled()).toBe(false);
+	} finally {
+		child.emit("exit");
+	}
 });

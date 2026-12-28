@@ -72,6 +72,7 @@ import {
 	hasNativeStaticLayoutProgressAdvanced,
 	hasNvidiaGpuDeviceInGpuInfo,
 	mapNvidiaCudaWrapperProgressPercentage,
+	matchesQuickSyncOutput,
 	muxExportedVideoAudioBuffer,
 	type NativeStaticLayoutExportOptions,
 	normalizeNativeStaticLayoutBackground,
@@ -92,6 +93,53 @@ import {
 	validateNvidiaCudaExportSummary,
 	validateWindowsGpuExportSummary,
 } from "./native-video";
+
+it("requires decoded frames, matching timing and limited BT.709 on hardware output", () => {
+	const config = {
+		inputPath: "in",
+		outputPath: "out",
+		width: 3840,
+		height: 2160,
+		frameRate: 60,
+		durationSec: 5,
+		contentWidth: 3840,
+		contentHeight: 2160,
+		offsetX: 0,
+		offsetY: 0,
+		bitrate: 60000000,
+		encodingMode: "balanced" as const,
+		backgroundColor: "#000000",
+	};
+	const valid = {
+		width: 3840,
+		height: 2160,
+		codec_name: "h264",
+		color_space: "bt709",
+		color_range: "tv",
+		color_transfer: "bt709",
+		color_primaries: "bt709",
+		nb_frames: "300",
+		nb_read_frames: "300",
+		pix_fmt: "yuv420p",
+		avg_frame_rate: "60/1",
+	};
+	const check = (values: object) =>
+		matchesQuickSyncOutput(JSON.stringify({ streams: [{ ...valid, ...values }] }), config);
+	expect(check({})).toBe(true);
+	for (const bad of [
+		{ width: 1920 },
+		{ color_range: "pc" },
+		{ color_space: "bt470bg" },
+		{ color_transfer: undefined },
+		{ color_primaries: "unknown" },
+		{ nb_read_frames: "299" },
+		{ nb_read_frames: undefined },
+		{ pix_fmt: "yuv444p" },
+		{ avg_frame_rate: "30/1" },
+		{ codec_name: "hevc" },
+	])
+		expect(check(bad)).toBe(false);
+});
 
 describe("hardware encoder initialization", () => {
 	it.each([
@@ -1443,6 +1491,18 @@ describe("hasNativeStaticLayoutProgressAdvanced", () => {
 });
 
 describe("parseNativeVideoMetadataProbeOutput", () => {
+	it("uses the video stream rate independently of audio and container rates", () => {
+		const header =
+			"Duration: 00:00:05.00, start: 0.0, bitrate: 26000 kb/s\n  Stream #0:0: Video: h264, yuv420p, 3840x2160";
+		expect(
+			parseNativeVideoMetadataProbeOutput(header + ", 25220 kb/s, 60 fps")?.videoBitrate,
+		).toBe(25220000);
+		expect(
+			parseNativeVideoMetadataProbeOutput(
+				header + ", 60 fps\n  Stream #0:1: Audio: aac, 128 kb/s",
+			)?.videoBitrate,
+		).toBeUndefined();
+	});
 	it.each([
 		"yuv420p(tv, smpte170m, progressive), 1920x1080",
 		"yuv420p, 720x480",
@@ -1465,6 +1525,7 @@ Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'recording.mp4':
 			untaggedHdYuv: true,
 			width: 1920,
 			height: 1080,
+			videoBitrate: 3_720_000,
 			duration: 364.25,
 			mediaStartTime: 0,
 			streamStartTime: 0,

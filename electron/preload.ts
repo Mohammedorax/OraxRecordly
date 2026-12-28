@@ -50,6 +50,8 @@ type NativeStaticLayoutChunkMetric = {
 	backend:
 		| "cuda-overlay"
 		| "cuda-scale-cpu-pad"
+		| "intel-qsv"
+		| "cpu-scale-pad"
 		| "cpu-static-composite"
 		| "cuda-static-composite"
 		| "nvidia-cuda-compositor"
@@ -1406,6 +1408,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	},
 	setEditorPreviewPlaying: (playing: boolean) =>
 		ipcRenderer.send("editor-preview-playing", playing),
+	reportPreviewHealth: (healthy: boolean) => ipcRenderer.send("editor-preview-health", healthy),
 	onEditorDecodePressure: (callback: (busy: boolean) => void) => {
 		const listener = (_event: Electron.IpcRendererEvent, busy: boolean) => callback(busy);
 		ipcRenderer.on("editor-decode-pressure", listener);

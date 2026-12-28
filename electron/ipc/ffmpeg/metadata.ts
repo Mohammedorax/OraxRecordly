@@ -7,6 +7,7 @@ import { HIDDEN_WINDOW_OPTIONS } from "../../childProcess";
 const execFileAsync = promisify(execFile);
 
 export interface NativeVideoMetadataProbe {
+	videoBitrate?: number;
 	width: number;
 	height: number;
 	duration: number;
@@ -81,6 +82,7 @@ export function parseNativeVideoMetadataProbeOutput(
 	}
 
 	const videoCodecMatch = videoLine.match(/Video:\s*([^,\r\n]+)/i);
+	const kbps = videoLine.match(/,\s*(\d+(?:\.\d+)?) kb\/s\b/i);
 	const videoStartMatch = videoLine.match(/\bstart:\s*(-?[0-9]+(?:\.[0-9]+)?)/i);
 	const frameRate = parseFfmpegFrameRate(videoLine) ?? 60;
 	const audioLine = lines.find((line) => /\bAudio:\s*/i.test(line));
@@ -93,6 +95,7 @@ export function parseNativeVideoMetadataProbeOutput(
 		Math.max(width, height) >= 1280 &&
 		/,\s*(?:yuv420p|nv12)(?:\(progressive\))?,\s*\d+x\d+/i.test(videoLine);
 	return {
+		...(kbps ? { videoBitrate: Number(kbps[1]) * 1000 } : {}),
 		untaggedHdYuv,
 		width,
 		height,

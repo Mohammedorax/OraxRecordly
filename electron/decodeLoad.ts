@@ -19,7 +19,11 @@ export class DecodePressure {
 }
 
 // This is an optional, read-only signal. Never block media startup on PDH.
-export function watchDecodePressure(app: App, update: (busy: boolean) => void) {
+export function watchDecodePressure(
+	app: App,
+	update: (busy: boolean, load?: number) => void,
+	startup = false,
+) {
 	const pid = app.getAppMetrics().find((entry) => entry.type === "GPU")?.pid;
 	if (!pid) return;
 	const base = app.getAppPath().replace(/app\.asar$/, "app.asar.unpacked");
@@ -31,7 +35,7 @@ export function watchDecodePressure(app: App, update: (busy: boolean) => void) {
 		`win32-${process.arch}`,
 		"recordly-decode-load.exe",
 	);
-	const child = spawn(binary, [String(pid)], {
+	const child = spawn(binary, startup ? [String(pid), "--startup"] : [String(pid)], {
 		windowsHide: true,
 		stdio: ["ignore", "pipe", "ignore"],
 	});
@@ -51,10 +55,28 @@ export function watchDecodePressure(app: App, update: (busy: boolean) => void) {
 	lines.on("line", (line) => {
 		if (stopped || !/^(?:100|\d{1,2})$/.test(line)) return;
 		timeout.refresh();
-		update(signal.sample(Number(line)));
+		update(signal.sample(Number(line)), Number(line));
 	});
 	child.once("error", stop);
 	child.once("close", stop);
 	lines.once("error", stop);
 	return stop;
+}
+
+// Bound startup even for drivers which expose counters but never return data.
+export async function initialDecodeLoad(app: App): Promise<number | undefined> {
+	let stop: (() => void) | undefined;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await new Promise<number | undefined>((resolve) => {
+			timer = setTimeout(() => resolve(undefined), 1500);
+			stop = watchDecodePressure(app, (_, load) => resolve(load), true);
+			if (!stop) resolve(undefined);
+		});
+	} catch {
+		return undefined;
+	} finally {
+		clearTimeout(timer);
+		stop?.();
+	}
 }

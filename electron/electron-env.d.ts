@@ -121,6 +121,8 @@ interface RendererNativeStaticLayoutChunkMetric {
 	backend:
 		| "cuda-overlay"
 		| "cuda-scale-cpu-pad"
+		| "intel-qsv"
+		| "cpu-scale-pad"
 		| "cpu-static-composite"
 		| "cuda-static-composite"
 		| "nvidia-cuda-compositor"
@@ -1248,6 +1250,7 @@ interface Window {
 		 */
 		setUiLanguage: (language: string) => Promise<{ success: boolean }>;
 		setEditorPreviewPlaying: (playing: boolean) => void;
+		reportPreviewHealth?: (healthy: boolean) => void;
 		onEditorDecodePressure?: (callback: (busy: boolean) => void) => () => void;
 		setEditorExportActivity: (running: boolean, pending: boolean) => void;
 		setHasUnsavedChanges: (hasChanges: boolean) => void;
