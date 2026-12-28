@@ -56,7 +56,24 @@ test("advanced controls and captions have consistent layouts", async ({ page }) 
 	await expect(page.getByRole("switch", { name: "Loop cursor", exact: true })).toBeVisible();
 	await page.getByRole("radio", { name: "Captions", exact: true }).click();
 	await expect(page.getByRole("button", { name: "Select Model", exact: true })).toHaveCount(0);
-	await expect(page.getByRole("button", { name: "Use custom", exact: true })).toHaveCount(0);
+	// The local model picker now serves both Whisper and Parakeet in both views.
+	const picker = page.getByRole("button", { name: "Select local model", exact: true });
+	await expect(picker).toBeVisible();
+	await page.evaluate(() => {
+		let opens = 0;
+		window.electronAPI.openWhisperModelPicker = async () => {
+			document.body.dataset.pickerOpens = String(++opens);
+			return opens === 1
+				? { success: false, canceled: true }
+				: { success: true, path: "C:/Models/encoder.int8.onnx" };
+		};
+	});
+	await picker.click();
+	await expect(page.locator("body")).toHaveAttribute("data-picker-opens", "1");
+	const modelNote = page.getByText("Parakeet v3 · Auto only. Use Whisper for Arabic.", {
+		exact: true,
+	});
+	await expect(modelNote).toHaveCount(0);
 	await expect(page.getByRole("switch", { name: "Hover to add on timeline" })).toHaveCount(0);
 	const language = await page
 		.locator("aside")
@@ -73,7 +90,11 @@ test("advanced controls and captions have consistent layouts", async ({ page }) 
 		animations: "disabled",
 	});
 	await page.locator("aside").getByText("Advanced", { exact: true }).click();
-	await expect(page.getByRole("button", { name: "Use custom", exact: true })).toBeVisible();
+	await expect(picker).toBeVisible();
+	await picker.click();
+	await expect(page.locator("body")).toHaveAttribute("data-picker-opens", "2");
+	await expect(modelNote).toBeVisible();
+	await expect(page.getByRole("button", { name: "Delete Model", exact: true })).toHaveCount(0);
 });
 
 test("populated projects dashboard fits long names and dismisses its overlays", async ({
