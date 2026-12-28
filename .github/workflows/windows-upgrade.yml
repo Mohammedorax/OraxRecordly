@@ -29,7 +29,8 @@ jobs:
             # Reuse only when no app or package inputs have changed.
             $source = git log -1 --format=%H -- . ':(exclude)scripts/verify-windows-upgrade.ps1' ':(exclude).github/workflows/windows-upgrade.yml' ':(exclude).github/workflows/candidate.yml'
             if (!$source) { throw 'Missing candidate source' }
-            $runs = gh run list --branch $env:GITHUB_REF_NAME --commit $source --json databaseId,workflowName | ConvertFrom-Json
+            $tag = 'v' + (Get-Content package.json -Raw | ConvertFrom-Json).version
+            $runs = gh run list --branch $tag --commit $source --json databaseId,workflowName | ConvertFrom-Json
             $id = ($runs | Where-Object workflowName -eq 'Validate complete desktop release' | Select-Object -First 1).databaseId
             if (!$id) { throw 'No candidate run for this revision' }
           }
