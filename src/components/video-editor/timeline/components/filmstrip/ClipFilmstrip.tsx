@@ -1,5 +1,5 @@
 import { type Span, useTimelineContext } from "dnd-timeline";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { filmstripSampleTimes } from "../../core/filmstrip";
 import { extractFilmstrip } from "./frameCache";
@@ -10,7 +10,13 @@ import { extractFilmstrip } from "./frameCache";
  * crop the previous data-URL `<img>` had, and the bitmap itself is already the
  * 16:9 cover crop the decoder produced.
  */
-function FilmstripFrame({ bitmap, widthPercent }: { bitmap: ImageBitmap; widthPercent: number }) {
+const FilmstripFrame = memo(function FilmstripFrame({
+	bitmap,
+	widthPercent,
+}: {
+	bitmap: ImageBitmap;
+	widthPercent: number;
+}) {
 	const ref = useRef<HTMLCanvasElement>(null);
 	useEffect(() => {
 		const context = ref.current?.getContext("2d");
@@ -30,7 +36,7 @@ function FilmstripFrame({ bitmap, widthPercent }: { bitmap: ImageBitmap; widthPe
 			style={{ width: `${widthPercent}%` }}
 		/>
 	);
-}
+});
 
 export function ClipFilmstrip({
 	path,
@@ -44,7 +50,7 @@ export function ClipFilmstrip({
 	const { range } = useTimelineContext();
 	const ref = useRef<HTMLDivElement>(null);
 	const [count, setCount] = useState(0);
-	const [frames, setFrames] = useState<ImageBitmap[]>([]);
+	const [frames, setFrames] = useState<(ImageBitmap | null)[]>([]);
 	const [loading, setLoading] = useState(true);
 	useEffect(() => {
 		const node = ref.current;
@@ -80,9 +86,23 @@ export function ClipFilmstrip({
 			windowRange.count,
 		);
 		setLoading(times.length > 0);
+		let scheduled: number | undefined;
+		const cancelPaint = () => {
+			if (scheduled !== undefined) cancelAnimationFrame(scheduled);
+			scheduled = undefined;
+		};
 		if (times.length) {
-			void extractFilmstrip(path, times, controller.signal)
+			const samples = Array<ImageBitmap | null>(times.length).fill(null);
+			void extractFilmstrip(path, times, controller.signal, (index, frame) => {
+				samples[index] = frame;
+				if (scheduled !== undefined) return;
+				scheduled = requestAnimationFrame(() => {
+					scheduled = undefined;
+					if (!controller.signal.aborted) setFrames(samples.slice());
+				});
+			})
 				.then((images) => {
+					cancelPaint();
 					if (!controller.signal.aborted) setFrames(images);
 				})
 				.catch(() => {
@@ -91,8 +111,11 @@ export function ClipFilmstrip({
 				.finally(() => {
 					if (!controller.signal.aborted) setLoading(false);
 				});
-		}
-		return () => controller.abort();
+		} else setFrames([]);
+		return () => {
+			cancelPaint();
+			controller.abort();
+		};
 	}, [path, span.start, span.end, sourceSpan.start, sourceSpan.end, windowRange]);
 	return (
 		<div
@@ -102,9 +125,13 @@ export function ClipFilmstrip({
 			aria-hidden="true"
 		>
 			{loading && frames.length === 0 && <Skeleton className="h-full w-full rounded-none" />}
-			{frames.map((frame, index) => (
-				<FilmstripFrame key={index} bitmap={frame} widthPercent={100 / frames.length} />
-			))}
+			{frames.map((frame, index) =>
+				frame ? (
+					<FilmstripFrame key={index} bitmap={frame} widthPercent={100 / frames.length} />
+				) : (
+					<div key={index} className="h-full min-w-0 flex-1" />
+				),
+			)}
 		</div>
 	);
 }

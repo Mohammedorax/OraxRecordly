@@ -1,0 +1,3 @@
+OraxRecordly ZIP edition. Keep this file beside OraxRecordly.exe.
+When writable, settings are stored in the adjacent data folder. Keep it during upgrades.
+The installed edition keeps its existing profile. Existing projects are not moved.

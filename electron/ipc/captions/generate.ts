@@ -15,6 +15,7 @@ import { normalizeVideoSourcePath } from "../utils";
 import { type CaptionAudioCandidate, getCaptionCompanionAudioCandidates } from "./audioCandidates";
 import { mergeCaptionSources } from "./mergeSources";
 import { readWhisperCaptionOutput } from "./output";
+import { transcribeParakeetAudio } from "./parakeet";
 import { shouldRetryWhisperWithoutJson } from "./parser";
 import { isMissingWindowsWhisperRuntimeDependency } from "./runtimeErrors";
 import { segmentCuesIntoPhrases } from "./segment";
@@ -243,9 +244,13 @@ async function generateCaptionsForSource(options: {
 		throw new Error("Missing source video path.");
 	}
 
-	const whisperExecutablePath = await resolveWhisperExecutablePath(options.whisperExecutablePath);
+	const parakeet = path.basename(options.whisperModelPath) === "encoder.int8.onnx";
+	const whisperExecutablePath = parakeet
+		? null
+		: await resolveWhisperExecutablePath(options.whisperExecutablePath);
 	const whisperModelPath = path.resolve(options.whisperModelPath);
-	await ensureReadableFile(whisperExecutablePath, { executable: true });
+	if (whisperExecutablePath !== null)
+		await ensureReadableFile(whisperExecutablePath, { executable: true });
 	await ensureReadableFile(whisperModelPath);
 
 	const tempBase = path.join(
@@ -265,41 +270,46 @@ async function generateCaptionsForSource(options: {
 			candidates: options.candidates,
 		});
 
-		const language =
-			options.language && options.language.trim() ? options.language.trim() : "auto";
-		const whisperBaseArgs = [
-			"-m",
-			whisperModelPath,
-			"-f",
-			wavPath,
-			"-osrt",
-			"-of",
-			outputBase,
-			"-l",
-			language,
-			"-np",
-			// Do not carry a hallucinated phrase through later decoding windows.
-			"-mc",
-			"0",
-		];
+		let cues: Awaited<ReturnType<typeof readWhisperCaptionOutput>>;
+		if (whisperExecutablePath === null) {
+			cues = await transcribeParakeetAudio(wavPath, path.dirname(whisperModelPath));
+		} else {
+			const language =
+				options.language && options.language.trim() ? options.language.trim() : "auto";
+			const whisperBaseArgs = [
+				"-m",
+				whisperModelPath,
+				"-f",
+				wavPath,
+				"-osrt",
+				"-of",
+				outputBase,
+				"-l",
+				language,
+				"-np",
+				// Do not carry a hallucinated phrase through later decoding windows.
+				"-mc",
+				"0",
+			];
 
-		let jsonEnabled = true;
-		try {
-			await executeWhisper(whisperExecutablePath, [...whisperBaseArgs, "-ojf"]);
-		} catch (error) {
-			if (!shouldRetryWhisperWithoutJson(error)) {
-				throw error;
+			let jsonEnabled = true;
+			try {
+				await executeWhisper(whisperExecutablePath, [...whisperBaseArgs, "-ojf"]);
+			} catch (error) {
+				if (!shouldRetryWhisperWithoutJson(error)) {
+					throw error;
+				}
+
+				jsonEnabled = false;
+				console.warn(
+					"[auto-captions] Whisper runtime does not support JSON full output, retrying with SRT only:",
+					error,
+				);
+				await executeWhisper(whisperExecutablePath, whisperBaseArgs);
 			}
 
-			jsonEnabled = false;
-			console.warn(
-				"[auto-captions] Whisper runtime does not support JSON full output, retrying with SRT only:",
-				error,
-			);
-			await executeWhisper(whisperExecutablePath, whisperBaseArgs);
+			cues = await readWhisperCaptionOutput(outputBase, jsonEnabled);
 		}
-
-		const cues = await readWhisperCaptionOutput(outputBase, jsonEnabled);
 
 		// Whisper cues run sentences together and don't break on pauses. Re-segment them
 		// into one caption per sentence/phrase using Whisper's own word stream (punctuation

@@ -243,7 +243,8 @@ export async function importRecording(
 		await Promise.all(outputs.map((file) => fs.rm(file, { force: true })));
 		throw error;
 	} finally {
-		await fs.rm(work, { recursive: true, force: true });
+		// Windows may briefly retain an FFmpeg file handle after abort. Retry only this import's scratch directory.
+		await fs.rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 });
 	}
 }
 

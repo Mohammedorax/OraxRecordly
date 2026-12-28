@@ -1,3 +1,4 @@
+import { samplePixelGrid } from "@/components/video-editor/pixelate";
 import {
 	type AnnotationRegion,
 	type ArrowDirection,
@@ -428,6 +429,28 @@ export async function renderAnnotations(
 				ctx.roundRect(x, y, width, height, borderRadius);
 				ctx.clip();
 
+				if (annotation.style.blurMode === "pixelate") {
+					try {
+						const buffer = getBlurBufferCanvas();
+						if (
+							buffer &&
+							samplePixelGrid(buffer, ctx.canvas, x, y, width, height, blurStrength)
+						) {
+							ctx.imageSmoothingEnabled = false;
+							ctx.drawImage(buffer, x, y, width, height);
+						} else {
+							ctx.fillStyle = "#171717";
+							ctx.fillRect(x, y, width, height);
+						}
+						if (annotation.blurColor && annotation.blurColor !== "transparent") {
+							ctx.fillStyle = annotation.blurColor;
+							ctx.fillRect(x, y, width, height);
+						}
+					} finally {
+						ctx.restore();
+					}
+					break;
+				}
 				const sx = Math.max(0, x - padding);
 				const sy = Math.max(0, y - padding);
 				const sw = Math.min(canvasWidth - sx, width + padding * 2);

@@ -38,6 +38,7 @@ type PersistedEditorControls = Pick<
 	| "cameraSpringDampingMultiplier"
 	| "cameraSpringMassMultiplier"
 	| "cursorMotionBlur"
+	| "cursorEffects"
 	| "cursorClickEffect"
 	| "cursorClickEffectColor"
 	| "cursorClickEffectScale"
@@ -321,6 +322,7 @@ function normalizeEditorControls(
 		cameraSpringMassMultiplier:
 			sanitizedRaw.cameraSpringMassMultiplier ?? fallback.cameraSpringMassMultiplier,
 		cursorMotionBlur: sanitizedRaw.cursorMotionBlur ?? fallback.cursorMotionBlur,
+		cursorEffects: sanitizedRaw.cursorEffects ?? fallback.cursorEffects,
 		cursorClickEffect: sanitizedRaw.cursorClickEffect ?? fallback.cursorClickEffect,
 		cursorClickEffectColor:
 			sanitizedRaw.cursorClickEffectColor ?? fallback.cursorClickEffectColor,
@@ -386,6 +388,7 @@ function normalizeEditorControls(
 		cameraSpringDampingMultiplier: normalized.cameraSpringDampingMultiplier,
 		cameraSpringMassMultiplier: normalized.cameraSpringMassMultiplier,
 		cursorMotionBlur: normalized.cursorMotionBlur,
+		cursorEffects: normalized.cursorEffects,
 		cursorClickEffect: normalized.cursorClickEffect,
 		cursorClickEffectColor: normalized.cursorClickEffectColor,
 		cursorClickEffectScale: normalized.cursorClickEffectScale,

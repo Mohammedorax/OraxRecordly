@@ -4,7 +4,9 @@
   "appId": "dev.recordly.app",
   "electronUpdaterCompatibility": ">=2.16",
   "asar": true,
+  "artifactBuildCompleted": "./scripts/windows-portable-marker.mjs",
   "asarUnpack": [
+    "node_modules/sherpa-onnx-*/**",
     "node_modules/ffmpeg-static/**",
     "node_modules/uiohook-napi/**",
     "electron/native/bin/**"
@@ -60,6 +62,7 @@
     "!LICENSE"
   ],
   "extraResources": [
+    { "from": "build/legal/sherpa-onnx", "to": "legal/sherpa-onnx" },
     {
       "from": "public/wallpapers",
       "to": "assets/wallpapers"

@@ -31,6 +31,7 @@ const MODIFIER_KEYS = new Set(["Control", "Shift", "Alt", "Meta"]);
 
 /** Maps each fixed shortcut's English fallback label to its translation key suffix. */
 const FIXED_SHORTCUT_KEYS: Record<string, string> = {
+	"Open Export": "openExport",
 	"Cycle Annotations Forward": "cycleAnnotationsForward",
 	"Cycle Annotations Backward": "cycleAnnotationsBackward",
 	"Delete Selected (alt)": "deleteSelectedAlt",
@@ -293,7 +294,9 @@ export function ShortcutsConfigDialog() {
 								<span className="text-[13px] text-foreground">
 									{tShortcuts(`fixed.${FIXED_SHORTCUT_KEYS[label]}`, label)}
 								</span>
-								<Kbd className="min-w-[90px] justify-center">{display}</Kbd>
+								<Kbd className="min-w-[90px] justify-center">
+									{label === "Open Export" && isMac ? "⌘ + E" : display}
+								</Kbd>
 							</div>
 						))}
 					</div>

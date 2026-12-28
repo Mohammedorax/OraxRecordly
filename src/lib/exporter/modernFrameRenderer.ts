@@ -1,13 +1,17 @@
 import { Application, BlurFilter, Container, Graphics, Rectangle, Sprite, Texture } from "pixi.js";
 import { MotionBlurFilter } from "pixi-filters/motion-blur";
 import { ZoomBlurFilter } from "pixi-filters/zoom-blur";
+import { captionFace, paintCaptionWord } from "@/components/video-editor/captionEffects";
 import {
 	buildActiveCaptionLayout,
 	type CaptionLayoutCache,
 	createCaptionLayoutCache,
 } from "@/components/video-editor/captionLayout";
 import {
-	CAPTION_FONT_WEIGHT,
+	getCaptionBackground,
+	getCaptionDisplayText,
+} from "@/components/video-editor/captionPresets";
+import {
 	CAPTION_LINE_HEIGHT,
 	getCaptionPadding,
 	getCaptionScaledFontSize,
@@ -15,6 +19,7 @@ import {
 	getCaptionTextMaxWidth,
 	getCaptionWordVisualState,
 } from "@/components/video-editor/captionStyle";
+import type { CursorEffects } from "@/components/video-editor/cursorButtons";
 import type {
 	AnnotationRegion,
 	AutoCaptionSettings,
@@ -29,7 +34,7 @@ import type {
 	ZoomRegion,
 	ZoomTransitionEasing,
 } from "@/components/video-editor/types";
-import { getDefaultCaptionFontFamily } from "@/components/video-editor/types";
+
 import { DEFAULT_FOCUS } from "@/components/video-editor/videoPlayback/constants";
 import {
 	type CursorFollowCameraState,
@@ -145,6 +150,7 @@ interface FrameRenderConfig {
 	cameraSpringDampingMultiplier?: number;
 	cameraSpringMassMultiplier?: number;
 	cursorMotionBlur?: number;
+	cursorEffects?: CursorEffects;
 	cursorClickEffect?: CursorClickEffectStyle;
 	cursorClickEffectColor?: string;
 	cursorClickEffectScale?: number;
@@ -578,6 +584,7 @@ export class FrameRenderer {
 					massMultiplier: this.config.cursorSpringMassMultiplier,
 				},
 				motionBlur: this.config.cursorMotionBlur ?? 0,
+				cursorEffects: this.config.cursorEffects,
 				clickEffect: this.config.cursorClickEffect ?? DEFAULT_CURSOR_CONFIG.clickEffect,
 				clickEffectColor:
 					this.config.cursorClickEffectColor ?? DEFAULT_CURSOR_CONFIG.clickEffectColor,
@@ -1762,20 +1769,21 @@ export class FrameRenderer {
 			return null;
 		}
 
-		const fontFamily = settings.fontFamily || getDefaultCaptionFontFamily();
+		const fontFamily = captionFace(settings).family;
 		const fontSize = getCaptionScaledFontSize(
 			settings.fontSize,
 			this.config.width,
 			settings.maxWidth,
 		);
-		measureCtx.font = `${CAPTION_FONT_WEIGHT} ${fontSize}px ${fontFamily}`;
+		measureCtx.font = captionFace(settings).css(fontSize);
 
 		const layout = buildActiveCaptionLayout({
 			cues,
 			timeMs,
 			settings,
 			maxWidthPx: getCaptionTextMaxWidth(this.config.width, settings.maxWidth, fontSize),
-			measureText: (text) => measureCtx.measureText(text).width,
+			measureText: (text) =>
+				measureCtx.measureText(getCaptionDisplayText(text, settings.style)).width,
 			cache: this.captionLayoutCache,
 		});
 		if (!layout) {
@@ -1862,8 +1870,8 @@ export class FrameRenderer {
 		}
 
 		ctx.clearRect(0, 0, this.captionCanvas.width, this.captionCanvas.height);
-		ctx.font = `${CAPTION_FONT_WEIGHT} ${state.fontSize}px ${state.fontFamily}`;
-		ctx.fillStyle = `rgba(0, 0, 0, ${settings.backgroundOpacity})`;
+		ctx.font = captionFace(settings).css(state.fontSize);
+		ctx.fillStyle = getCaptionBackground(settings);
 		drawSquircleOnCanvas(ctx, {
 			x: 0,
 			y: 0,
@@ -1883,7 +1891,9 @@ export class FrameRenderer {
 
 			line.words.forEach((word) => {
 				const segmentText = `${word.leadingSpace ? " " : ""}${word.text}`;
-				const segmentWidth = ctx.measureText(segmentText).width;
+				const segmentWidth = ctx.measureText(
+					getCaptionDisplayText(segmentText, settings.style),
+				).width;
 				const visualState = getCaptionWordVisualState(
 					state.layout.hasWordTimings,
 					word.state,
@@ -1895,7 +1905,15 @@ export class FrameRenderer {
 					? settings.inactiveTextColor
 					: settings.textColor;
 				ctx.globalAlpha = visualState.opacity;
-				ctx.fillText(segmentText, 0, 0);
+				paintCaptionWord(
+					ctx,
+					settings,
+					state.layout.hasWordTimings,
+					word.state,
+					segmentText,
+					segmentWidth,
+					state.fontSize,
+				);
 				ctx.restore();
 
 				cursorX += segmentWidth;
@@ -2459,6 +2477,8 @@ export class FrameRenderer {
 		const timeMs = this.resolveFrameTimeMs(timestamp, backgroundTimelineTimestamp);
 		const cursorTimeMs = cursorTimestamp / 1000;
 
+		this.updateAnimationState(timeMs, cursorTimeMs);
+
 		if (this.cursorOverlay) {
 			this.cursorOverlay.update(
 				this.config.cursorTelemetry ?? [],
@@ -2466,11 +2486,9 @@ export class FrameRenderer {
 				layoutCache.maskRect,
 				this.config.showCursor ?? true,
 				false,
+				this.animationState.appliedScale,
 			);
 		}
-
-		this.updateAnimationState(timeMs, cursorTimeMs);
-
 		applyZoomTransform({
 			cameraContainer: this.cameraContainer,
 			zoomBlurFilter: this.zoomBlurFilter,

@@ -212,6 +212,7 @@ function getCaptionLayoutSignature(
 	let hash = 2166136261;
 	hash = mixCaptionLayoutHash(hash, `${maxWidthPx}`);
 	hash = mixCaptionLayoutHash(hash, settings.fontFamily ?? "");
+	hash = mixCaptionLayoutHash(hash, settings.style ?? "");
 	hash = mixCaptionLayoutHash(hash, `${settings.fontSize}`);
 	hash = mixCaptionLayoutHash(hash, `${settings.maxWidth}`);
 	hash = mixCaptionLayoutHash(hash, `${settings.maxRows ?? ""}`);

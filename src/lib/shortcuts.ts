@@ -25,7 +25,28 @@ export interface FixedShortcut {
 	bindings: ShortcutBinding[];
 }
 
+export const OPEN_EXPORT: ShortcutBinding = { key: "e", ctrl: true };
+
+export function isExportShortcut(event: KeyboardEvent, isMac: boolean, config: ShortcutsConfig) {
+	if (
+		event.defaultPrevented ||
+		event.isComposing ||
+		event.repeat ||
+		event.altKey ||
+		event.shiftKey ||
+		event.ctrlKey === event.metaKey
+	)
+		return false;
+	if (!(isMac ? event.metaKey : event.ctrlKey)) return false;
+	if (event.key.toLowerCase() !== "e" && event.code !== "KeyE") return false;
+	// Existing custom bindings take precedence, including non-Latin layouts.
+	return !Object.values(config).some(
+		(binding) => matchesShortcut(event, binding, isMac) || bindingsEqual(binding, OPEN_EXPORT),
+	);
+}
+
 export const FIXED_SHORTCUTS: FixedShortcut[] = [
+	{ label: "Open Export", display: "Ctrl + E", bindings: [OPEN_EXPORT] },
 	{ label: "Cycle Annotations Forward", display: "Tab", bindings: [{ key: "tab" }] },
 	{
 		label: "Cycle Annotations Backward",

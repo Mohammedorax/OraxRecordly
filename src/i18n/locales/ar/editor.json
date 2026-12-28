@@ -87,6 +87,8 @@
 		"tipCycleBackward": "استخدم Shift+Tab للتنقل بالاتجاه المعاكس.",
 		"imageUploadSuccess": "تم رفع الصورة بنجاح!",
 		"imageUploadError": "يرجى رفع صورة بصيغة JPG أو PNG أو GIF أو WebP.",
+		"maskMode": "نمط الإخفاء",
+		"pixelate": "مربعات",
 		"blurStrength": "قوة التمويه: {{strength}}",
 		"solidColor": "لون صلب (حجب)",
 		"borderRadius": "نصف قطر الحواف",
@@ -355,7 +357,8 @@
 		"whisperExecutableSelected": "تم اختيار ملف Whisper التنفيذي",
 		"whisperModelDeleted": "تم حذف نموذج Whisper small",
 		"whisperModelRequired": "اختر نموذج Whisper أو نزِّل النموذج small أولًا",
-		"whisperModelSelected": "تم اختيار نموذج Whisper"
+		"parakeetAuto": "اختر اللغة التلقائية لـ Parakeet أو استخدم Whisper للعربية.",
+		"whisperModelSelected": "تم اختيار نموذج محلي"
 	},
 	"dashboard": {
 		"checkpoint": "نسخ آخر نسخة محفوظة",

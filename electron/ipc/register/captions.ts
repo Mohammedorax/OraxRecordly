@@ -176,12 +176,13 @@ export function registerCaptionHandlers() {
 		}
 	});
 
-	ipcMain.handle("open-whisper-model-picker", async () => {
+	const parakeetSelections = new WeakMap<Electron.WebContents, string>();
+	ipcMain.handle("open-whisper-model-picker", async (event) => {
 		try {
 			const result = await dialog.showOpenDialog({
-				title: "Select Whisper Model",
+				title: "Whisper (.bin) / Parakeet v3 (encoder.int8.onnx)",
 				filters: [
-					{ name: "Whisper Models", extensions: ["bin"] },
+					{ name: "Whisper / Parakeet", extensions: ["bin", "onnx"] },
 					{ name: "All Files", extensions: ["*"] },
 				],
 				properties: ["openFile"],
@@ -191,8 +192,19 @@ export function registerCaptionHandlers() {
 				return { success: false, canceled: true };
 			}
 
-			approveUserPath(result.filePaths[0]);
-			return { success: true, path: result.filePaths[0] };
+			const file = path.resolve(result.filePaths[0]);
+			if (path.extname(file).toLowerCase() === ".onnx") {
+				if (
+					path.basename(file) !== "encoder.int8.onnx" ||
+					file.startsWith("\\\\") ||
+					file.startsWith("//")
+				)
+					return { success: false, error: "Select local encoder.int8.onnx" };
+				parakeetSelections.set(event.sender, file);
+			} else {
+				approveUserPath(file);
+			}
+			return { success: true, path: file };
 		} catch (error) {
 			console.error("Failed to open Whisper model picker:", error);
 			return { success: false, error: String(error) };
@@ -262,7 +274,7 @@ export function registerCaptionHandlers() {
 	ipcMain.handle(
 		"generate-auto-captions",
 		async (
-			_,
+			event,
 			options: {
 				videoPath: string;
 				whisperExecutablePath: string;
@@ -271,6 +283,15 @@ export function registerCaptionHandlers() {
 			},
 		) => {
 			try {
+				if (path.extname(options.whisperModelPath).toLowerCase() === ".onnx") {
+					if (
+						parakeetSelections.get(event.sender) !==
+						path.resolve(options.whisperModelPath)
+					)
+						throw new Error("Select the local Parakeet encoder first.");
+					if (options.language && options.language !== "auto")
+						throw new Error("Parakeet requires automatic language detection.");
+				}
 				const result = await generateAutoCaptionsFromVideo(options);
 				return {
 					success: true,

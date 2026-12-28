@@ -140,6 +140,20 @@ export function getWebCodecsKeyFrameInterval(
 	return Math.max(1, Math.round(frameRate * KEYFRAME_INTERVAL_SECONDS[resolvedEncodingMode]));
 }
 
+// UHD can retain ~32 MiB per RGBA surface before the encoder emits a packet.
+// Quality encoders need more lookahead than realtime encoders.
+export function isUhdOutput({ width, height }: { width: number; height: number }): boolean {
+	return width * height >= 3840 * 2160;
+}
+
+export function limitUhdSubmissions(
+	limit: number,
+	dimensions: { width: number; height: number },
+	latency: WebCodecsLatencyMode,
+): number {
+	return isUhdOutput(dimensions) ? Math.min(limit, latency === "realtime" ? 6 : 16) : limit;
+}
+
 export function getExportBackpressureProfile(
 	options: ExportBackpressureProfileOptions,
 ): ExportBackpressureProfile {
@@ -158,6 +172,15 @@ export function getExportBackpressureProfile(
 		height: options.height,
 	});
 
+	if (isUhdOutput(options)) {
+		return {
+			name: options.encodeBackend === "ffmpeg" ? "breeze-uhd" : "webcodecs-uhd",
+			maxEncodeQueue: limitUhdSubmissions(maxEncodeQueue, options, "quality"),
+			maxDecodeQueue: 4,
+			maxPendingFrames: 4,
+			maxInFlightNativeWrites: options.encodeBackend === "ffmpeg" ? 2 : 1,
+		};
+	}
 	if (options.encodeBackend === "ffmpeg") {
 		if (isLowCoreSystem || isExtremeWorkload) {
 			return {

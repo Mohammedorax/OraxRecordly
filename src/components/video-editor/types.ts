@@ -447,6 +447,7 @@ export interface AnnotationSize {
 }
 
 export interface AnnotationTextStyle {
+	blurMode?: "blur" | "pixelate";
 	color: string;
 	backgroundColor: string;
 	fontSize: number; // pixels
@@ -583,7 +584,57 @@ export interface CaptionCueWord {
 
 export type AutoCaptionAnimation = "none" | "fade" | "rise" | "pop";
 
+export type AutoCaptionStyle =
+	| "classic"
+	| "reveal"
+	| "serif"
+	| "tiktok"
+	| "karaoke"
+	| "minimal"
+	| "neon"
+	| "paper"
+	| "hormozi"
+	| "beast"
+	| "hustle"
+	| "aliAbdaal"
+	| "imanLuxury"
+	| "crimsonPop"
+	| "box"
+	| "yellowBox"
+	| "karaokeBlue"
+	| "neonTube"
+	| "cyber"
+	| "podcast"
+	| "vox"
+	| "sunset"
+	| "aurora"
+	| "arcade"
+	| "doodle"
+	| "softAi"
+	| "poppin"
+	| "shorts"
+	| "hormoziBox"
+	| "aliPill"
+	| "karaokeBox"
+	| "typewriter"
+	| "wave"
+	| "slideIn"
+	| "dreamy"
+	| "stamp"
+	| "retro3d"
+	| "handwritten"
+	| "lowerThird"
+	| "headline"
+	| "shake"
+	| "classicBox"
+	| "cinema"
+	| "flip"
+	| "drop"
+	| "beatSync"
+	| "punch";
 export interface AutoCaptionSettings {
+	/** Missing for legacy captions. */
+	style?: AutoCaptionStyle;
 	enabled: boolean;
 	/** Show the hover ghost on the timeline caption track for click-to-add. */
 	timelineQuickAdd: boolean;

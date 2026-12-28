@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
+import type { CursorEffects } from "@/components/video-editor/cursorButtons";
 import { useShortcuts } from "@/contexts/ShortcutsContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import { getAssetPath, getRenderableVideoUrl, getWallpaperThumbnailUrl } from "@/lib/assetPath";
@@ -52,6 +53,7 @@ import { AnnotationSettingsPanel } from "./AnnotationSettingsPanel";
 import { SpeechEnhancementControls } from "./audio/SpeechEnhancementControls";
 import CaptionListPanel from "./CaptionListPanel";
 import type { CaptionRetimeSpan } from "./captionOps";
+import { CAPTION_PRESETS } from "./captionPresets";
 import {
 	CURSOR_MOTION_PRESETS,
 	type CursorMotionPresetId,
@@ -521,7 +523,9 @@ interface SettingsPanelProps {
 	onCameraSpringMassMultiplierChange?: (multiplier: number) => void;
 	zoomClassicMode?: boolean;
 	onZoomClassicModeChange?: (enabled: boolean) => void;
+	cursorEffects?: CursorEffects;
 	cursorClickEffect?: CursorClickEffectStyle;
+	onCursorEffectsChange?: (value: CursorEffects | undefined) => void;
 	onCursorClickEffectChange?: (effect: CursorClickEffectStyle) => void;
 	cursorClickEffectColor?: string;
 	onCursorClickEffectColorChange?: (color: string) => void;
@@ -969,6 +973,8 @@ export function SettingsPanel({
 	onCameraSpringMassMultiplierChange,
 	zoomClassicMode = false,
 	onZoomClassicModeChange,
+	cursorEffects,
+	onCursorEffectsChange,
 	cursorClickEffect = DEFAULT_CURSOR_CLICK_EFFECT,
 	onCursorClickEffectChange,
 	cursorClickEffectColor = DEFAULT_CURSOR_CLICK_EFFECT_COLOR,
@@ -1480,6 +1486,7 @@ export function SettingsPanel({
 			initialEditorPreferences.cursorSpringDampingMultiplier,
 		);
 		onCursorSpringMassMultiplierChange?.(initialEditorPreferences.cursorSpringMassMultiplier);
+		onCursorEffectsChange?.(initialEditorPreferences.cursorEffects);
 		onCursorClickEffectChange?.(initialEditorPreferences.cursorClickEffect);
 		onCursorClickEffectColorChange?.(initialEditorPreferences.cursorClickEffectColor);
 		onCursorClickEffectScaleChange?.(initialEditorPreferences.cursorClickEffectScale);
@@ -2043,18 +2050,25 @@ export function SettingsPanel({
 			</div>
 
 			<div className="py-2 space-y-3">
-				{advanced && (
-					<div>
-						<Button
-							type="button"
-							variant="outline"
-							onClick={onPickWhisperModel}
-							className="h-9 w-full px-4 text-sm"
-						>
-							{tSettings("captions.useCustomModel", "Use custom")}
-						</Button>
-					</div>
-				)}
+				<div>
+					<Button
+						type="button"
+						variant="outline"
+						disabled={isGeneratingCaptions}
+						onClick={onPickWhisperModel}
+						className="h-9 w-full px-4 text-sm"
+					>
+						{tSettings("captions.useCustomModel", "Select local model")}
+					</Button>
+					{whisperModelPath?.endsWith(".onnx") && (
+						<p className="text-xs text-muted-foreground mt-2">
+							{tSettings(
+								"captions.parakeetNote",
+								"Parakeet v3 · Auto only. Use Whisper for Arabic.",
+							)}
+						</p>
+					)}
+				</div>
 				<div className="flex items-center justify-between gap-3">
 					<div className="text-sm font-medium text-foreground">
 						{tSettings("captions.language", "Language")}
@@ -2070,6 +2084,49 @@ export function SettingsPanel({
 							{CAPTION_LANGUAGE_OPTIONS.map((option) => (
 								<SelectItem key={option.value} value={option.value}>
 									{tSettings(option.labelKey, option.label)}
+								</SelectItem>
+							))}
+						</SelectContent>
+					</Select>
+				</div>
+				<div className="flex items-center justify-between gap-3">
+					<div className="text-sm font-medium text-foreground">
+						{tSettings("captions.styleLabel", "Caption style")}
+					</div>
+					<Select
+						value={autoCaptionSettings.style ?? "default"}
+						onValueChange={(id) => {
+							const preset = CAPTION_PRESETS.find((p) => p.id === id);
+							const {
+								textColor,
+								inactiveTextColor,
+								backgroundOpacity,
+								boxRadius,
+								animationStyle,
+							} = preset?.settings ?? DEFAULT_AUTO_CAPTION_SETTINGS;
+							updateAutoCaptionSettings({
+								style: preset?.id,
+								textColor,
+								inactiveTextColor,
+								backgroundOpacity,
+								boxRadius,
+								animationStyle,
+							});
+						}}
+					>
+						<SelectTrigger
+							aria-label={tSettings("captions.styleLabel", "Caption style")}
+							className="h-9 w-[180px] text-sm"
+						>
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent className="max-h-72 overflow-y-auto">
+							<SelectItem value="default">
+								{tSettings("captions.defaultStyle", "Default")}
+							</SelectItem>
+							{CAPTION_PRESETS.map((p) => (
+								<SelectItem key={p.id} value={p.id}>
+									{tSettings("captions.styles." + p.id, p.label)}
 								</SelectItem>
 							))}
 						</SelectContent>
@@ -2106,7 +2163,7 @@ export function SettingsPanel({
 								{tSettings("captions.downloading", "Downloading...")}{" "}
 								{Math.round(whisperModelDownloadProgress)}%
 							</Button>
-						) : whisperModelPath ? (
+						) : whisperModelPath?.endsWith(".onnx") ? null : whisperModelPath ? (
 							<Button
 								type="button"
 								variant="outline"
@@ -3099,6 +3156,76 @@ export function SettingsPanel({
 								onApply={(effectId) => onCursorClickEffectChange?.(effectId)}
 								tSettings={tSettings}
 							/>
+							{onCursorEffectsChange && (
+								<div className="flex items-center justify-between gap-2">
+									<Label>
+										{tSettings("effects.cursorClickEffects.constantSize")}
+									</Label>
+									<Switch
+										aria-label={tSettings(
+											"effects.cursorClickEffects.constantSize",
+										)}
+										checked={Boolean(cursorEffects?.constantSize)}
+										onCheckedChange={(checked) => {
+											const next = { ...cursorEffects };
+											if (checked) next.constantSize = true;
+											else delete next.constantSize;
+											onCursorEffectsChange(
+												Object.keys(next).length ? next : undefined,
+											);
+										}}
+									/>
+								</div>
+							)}
+							{advanced &&
+								onCursorEffectsChange &&
+								(["right", "middle"] as const).map((button) => {
+									const label = tSettings("effects.cursorClickEffects." + button);
+									return (
+										<div
+											key={button}
+											className="flex items-center justify-between gap-2"
+										>
+											<Label>{label}</Label>
+											<Select
+												aria-label={label}
+												value={cursorEffects?.[button] ?? "inherit"}
+												onValueChange={(v) => {
+													const next = { ...cursorEffects };
+													if (v === "inherit") delete next[button];
+													else next[button] = v as CursorClickEffectStyle;
+													onCursorEffectsChange(
+														Object.keys(next).length ? next : undefined,
+													);
+												}}
+											>
+												<SelectTrigger className="h-9 w-[150px] text-sm">
+													<SelectValue />
+												</SelectTrigger>
+												<SelectContent>
+													<SelectItem value="inherit">
+														{tSettings(
+															"effects.cursorClickEffects.inherit",
+														)}
+													</SelectItem>
+													{CURSOR_CLICK_EFFECT_OPTIONS.map((option) => (
+														<SelectItem
+															key={option.id}
+															value={option.id}
+														>
+															{tSettings(
+																"effects.cursorClickEffects." +
+																	option.id +
+																	".label",
+																option.label,
+															)}
+														</SelectItem>
+													))}
+												</SelectContent>
+											</Select>
+										</div>
+									);
+								})}
 							{advanced ? (
 								<div className="grid gap-3">
 									<div className="grid gap-1">

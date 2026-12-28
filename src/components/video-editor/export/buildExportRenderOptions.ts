@@ -77,6 +77,7 @@ export function buildExportRenderOptions({
 		zoomSmoothness: appearance.zoomSmoothness,
 		zoomClassicMode: appearance.zoomClassicMode,
 		cursorMotionBlur: appearance.cursorMotionBlur,
+		cursorEffects: appearance.cursorEffects,
 		cursorClickEffect: appearance.cursorClickEffect,
 		cursorClickEffectColor: appearance.cursorClickEffectColor,
 		cursorClickEffectScale: appearance.cursorClickEffectScale,

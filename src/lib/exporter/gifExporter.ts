@@ -1,3 +1,4 @@
+import type { CursorEffects } from "@/components/video-editor/cursorButtons";
 import type {
 	AnnotationRegion,
 	AutoCaptionSettings,
@@ -80,6 +81,7 @@ interface GifExporterConfig {
 	zoomSmoothness?: number;
 	zoomClassicMode?: boolean;
 	cursorMotionBlur?: number;
+	cursorEffects?: CursorEffects;
 	cursorClickEffect?: CursorClickEffectStyle;
 	cursorClickEffectColor?: string;
 	cursorClickEffectScale?: number;
@@ -155,6 +157,7 @@ export function buildGifFrameRendererConfig(
 		zoomSmoothness: config.zoomSmoothness,
 		zoomClassicMode: config.zoomClassicMode,
 		cursorMotionBlur: config.cursorMotionBlur,
+		cursorEffects: config.cursorEffects,
 		cursorClickEffect: config.cursorClickEffect,
 		cursorClickEffectColor: config.cursorClickEffectColor,
 		cursorClickEffectScale: config.cursorClickEffectScale,

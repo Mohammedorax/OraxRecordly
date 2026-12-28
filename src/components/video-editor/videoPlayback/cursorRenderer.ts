@@ -2,6 +2,7 @@ import { Assets, BlurFilter, Container, Graphics, Sprite, Texture } from "pixi.j
 import { MotionBlurFilter } from "pixi-filters/motion-blur";
 import minimalCursorUrl from "@/assets/cursors/custom/minimal-cursor.svg";
 import { getRenderableAssetUrl } from "@/lib/assetPath";
+import { type CursorEffects, clickEffectForButton, cursorZoomCompensation } from "../cursorButtons";
 import {
 	type CursorClickEffectStyle,
 	type CursorStyle,
@@ -96,6 +97,7 @@ export interface CursorRenderConfig {
 	/** Click bounce duration in milliseconds. */
 	clickBounceDuration: number;
 	/** Click effect graphics rendered around the pointer. */
+	cursorEffects?: CursorEffects;
 	clickEffect: CursorClickEffectStyle;
 	/** Click effect base color. */
 	clickEffectColor: string;
@@ -1400,7 +1402,8 @@ export class PixiCursorOverlay {
 		this.config.clickBounce = Math.max(0, clickBounce);
 	}
 
-	setClickEffect(clickEffect: CursorClickEffectStyle) {
+	setClickEffect(clickEffect: CursorClickEffectStyle, cursorEffects?: CursorEffects) {
+		this.config.cursorEffects = cursorEffects;
 		this.config.clickEffect = clickEffect;
 	}
 
@@ -1478,6 +1481,7 @@ export class PixiCursorOverlay {
 		viewport: CursorViewportRect,
 		visible: boolean,
 		freeze = false,
+		appliedZoom = 1,
 	): void {
 		if (samples.length === 0 || viewport.width <= 0 || viewport.height <= 0) {
 			this.container.visible = false;
@@ -1511,6 +1515,7 @@ export class PixiCursorOverlay {
 
 		const h =
 			this.config.dotRadius *
+			cursorZoomCompensation(appliedZoom, this.config.cursorEffects?.constantSize) *
 			getCursorViewportScale(viewport.width, this.config.minViewportScale);
 		const { cursorType, clickSample, clickBounceProgress, clickProgress } =
 			getCursorVisualState(
@@ -1531,10 +1536,13 @@ export class PixiCursorOverlay {
 				? viewport.y + projectedClickSample.cy * viewport.height
 				: viewport.y + projectedTarget.cy * viewport.height;
 		const shouldShowCursorSprite = visible && projectedTarget.visible;
+		const effect = clickEffectForButton(
+			this.config.clickEffect,
+			this.config.cursorEffects,
+			clickSample?.interactionType,
+		);
 		const shouldDrawClickEffect =
-			this.config.clickEffect !== "none" &&
-			clickProgress > 0 &&
-			Boolean(projectedClickSample?.visible);
+			effect !== "none" && clickProgress > 0 && Boolean(projectedClickSample?.visible);
 
 		if (!shouldShowCursorSprite && !shouldDrawClickEffect) {
 			this.container.visible = false;
@@ -1602,7 +1610,7 @@ export class PixiCursorOverlay {
 
 		drawClickEffectGraphics(
 			this.clickRingGraphics,
-			this.config.clickEffect,
+			effect,
 			clickEffectPx,
 			clickEffectPy,
 			scaledH,
@@ -1840,7 +1848,11 @@ export function drawCursorOnCanvas(
 	const drawHeight = effectHeight * bounceScale;
 	drawClickEffectOnCanvas(
 		ctx,
-		config.clickEffect,
+		clickEffectForButton(
+			config.clickEffect,
+			config.cursorEffects,
+			clickSample?.interactionType,
+		),
 		clickEffectPx,
 		clickEffectPy,
 		effectHeight,

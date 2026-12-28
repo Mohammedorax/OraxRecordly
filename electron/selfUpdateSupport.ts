@@ -14,6 +14,8 @@
  *     owned by the package manager, so those users install the newer package.
  */
 import { execFileSync } from "node:child_process";
+import path from "node:path";
+import { isExtractedWindowsApp } from "./portableDataDir";
 
 export interface SelfUpdateEnvironment {
 	platform: NodeJS.Platform;
@@ -52,7 +54,11 @@ export function readSelfUpdateEnvironment(platform = process.platform): SelfUpda
 	return {
 		platform,
 		appImagePath: process.env.APPIMAGE,
-		portableExecutableDir: process.env.PORTABLE_EXECUTABLE_DIR,
+		portableExecutableDir:
+			process.env.PORTABLE_EXECUTABLE_DIR?.trim() ||
+			(platform === "win32" && isExtractedWindowsApp(process.execPath)
+				? path.dirname(process.execPath)
+				: undefined),
 	};
 }
 

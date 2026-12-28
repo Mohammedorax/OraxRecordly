@@ -184,6 +184,7 @@ export function EditorVideoPreview({
 			zoomMotionBlur={appearance.zoomMotionBlur}
 			zoomMotionBlurTuning={appearance.zoomMotionBlurTuning}
 			cursorMotionBlur={appearance.cursorMotionBlur}
+			cursorEffects={appearance.cursorEffects}
 			cursorClickEffect={appearance.cursorClickEffect}
 			cursorClickEffectColor={appearance.cursorClickEffectColor}
 			cursorClickEffectScale={appearance.cursorClickEffectScale}

@@ -12,6 +12,12 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { captionFace, captionWordCss } from "@/components/video-editor/captionEffects";
+import {
+	getCaptionBackground,
+	getCaptionDisplayText,
+} from "@/components/video-editor/captionPresets";
+import type { CursorEffects } from "@/components/video-editor/cursorButtons";
 import { useScopedT } from "@/contexts/I18nContext";
 import { getAssetPath, getRenderableAssetUrl, getRenderableVideoUrl } from "@/lib/assetPath";
 import { getSquircleSvgPath } from "@/lib/geometry/squircle";
@@ -59,7 +65,6 @@ import {
 	flattenCaptionWords,
 } from "./captionLayout";
 import {
-	CAPTION_FONT_WEIGHT,
 	CAPTION_LINE_HEIGHT,
 	getCaptionPadding,
 	getCaptionScaledFontSize,
@@ -432,6 +437,7 @@ interface VideoPlaybackProps {
 	zoomMotionBlur?: number;
 	zoomMotionBlurTuning?: ZoomMotionBlurTuning;
 	cursorMotionBlur?: number;
+	cursorEffects?: CursorEffects;
 	cursorClickEffect?: CursorClickEffectStyle;
 	cursorClickEffectColor?: string;
 	cursorClickEffectScale?: number;
@@ -522,6 +528,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			zoomMotionBlur = DEFAULT_ZOOM_MOTION_BLUR,
 			zoomMotionBlurTuning = DEFAULT_ZOOM_MOTION_BLUR_TUNING,
 			cursorMotionBlur = DEFAULT_CURSOR_MOTION_BLUR,
+			cursorEffects,
 			cursorClickEffect = DEFAULT_CURSOR_CLICK_EFFECT,
 			cursorClickEffectColor = DEFAULT_CURSOR_CLICK_EFFECT_COLOR,
 			cursorClickEffectScale = DEFAULT_CURSOR_CLICK_EFFECT_SCALE,
@@ -753,6 +760,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 		const cameraSpringDampingMultiplierRef = useRef(cameraSpringDampingMultiplier);
 		const cameraSpringMassMultiplierRef = useRef(cameraSpringMassMultiplier);
 		const cursorMotionBlurRef = useRef(cursorMotionBlur);
+		const cursorButtonsRef = useRef(cursorEffects);
 		const cursorClickEffectRef = useRef(cursorClickEffect);
 		const cursorClickEffectColorRef = useRef(cursorClickEffectColor);
 		const cursorClickEffectScaleRef = useRef(cursorClickEffectScale);
@@ -956,7 +964,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 				return rememberCaptionLayout(null);
 			}
 
-			measurementContext.font = `${CAPTION_FONT_WEIGHT} ${fontSize}px ${autoCaptionSettings.fontFamily || getDefaultCaptionFontFamily()}`;
+			measurementContext.font = captionFace(autoCaptionSettings).css(fontSize);
 
 			return rememberCaptionLayout(
 				buildActiveCaptionLayout({
@@ -964,7 +972,10 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 					timeMs: builtAtMs,
 					settings: autoCaptionSettings,
 					maxWidthPx: maxTextWidthPx,
-					measureText: (text) => measurementContext.measureText(text).width,
+					measureText: (text) =>
+						measurementContext.measureText(
+							getCaptionDisplayText(text, autoCaptionSettings.style),
+						).width,
 					// Reuse the time-invariant line-breaking work across caption events;
 					// the cache invalidates itself when cues or settings change.
 					cache: captionGeometryCacheRef.current,
@@ -1001,7 +1012,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 				return null;
 			}
 
-			measurementContext.font = `${CAPTION_FONT_WEIGHT} ${fontSize}px ${autoCaptionSettings.fontFamily || getDefaultCaptionFontFamily()}`;
+			measurementContext.font = captionFace(autoCaptionSettings).css(fontSize);
 			const measuredWidth = Math.max(
 				...captionEditSession.draft
 					.split(/\r?\n/)
@@ -1805,9 +1816,10 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 		}, [cursorMotionBlur, requestPausedFrameRefresh]);
 
 		useEffect(() => {
+			cursorButtonsRef.current = cursorEffects;
 			cursorClickEffectRef.current = cursorClickEffect;
 			requestPausedFrameRefresh();
-		}, [cursorClickEffect, requestPausedFrameRefresh]);
+		}, [cursorClickEffect, cursorEffects, requestPausedFrameRefresh]);
 
 		useEffect(() => {
 			cursorClickEffectColorRef.current = cursorClickEffectColor;
@@ -1989,6 +2001,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 							massMultiplier: cursorSpringMassMultiplierRef.current,
 						},
 						motionBlur: cursorMotionBlurRef.current,
+						cursorEffects: cursorButtonsRef.current,
 						clickEffect: cursorClickEffectRef.current,
 						clickEffectColor: cursorClickEffectColorRef.current,
 						clickEffectScale: cursorClickEffectScaleRef.current,
@@ -2667,6 +2680,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 						baseMaskRef.current,
 						showCursorRef.current,
 						isSeekingRef.current || shouldSnapPausedFrameRef.current,
+						appliedScale,
 					);
 				}
 
@@ -2705,7 +2719,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 				massMultiplier: cursorSpringMassMultiplier,
 			});
 			overlay.setMotionBlur(cursorMotionBlur);
-			overlay.setClickEffect(cursorClickEffect);
+			overlay.setClickEffect(cursorClickEffect, cursorEffects);
 			overlay.setClickEffectColor(cursorClickEffectColor);
 			overlay.setClickEffectScale(cursorClickEffectScale);
 			overlay.setClickEffectOpacity(cursorClickEffectOpacity);
@@ -2745,6 +2759,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			cursorSpringMassMultiplier,
 			cursorMotionBlur,
 			cursorClickEffect,
+			cursorEffects,
 			cursorClickEffectColor,
 			cursorClickEffectScale,
 			cursorClickEffectOpacity,
@@ -2870,7 +2885,9 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			backgroundBlur,
 			shadowIntensity: showShadow ? shadowIntensity : 0,
 		});
-		const captionFontFamily = autoCaptionSettings?.fontFamily || getDefaultCaptionFontFamily();
+		const captionFontFamily = autoCaptionSettings
+			? captionFace(autoCaptionSettings).family
+			: getDefaultCaptionFontFamily();
 		// Overscan blurred wallpaper layers so the browser never samples transparent
 		// pixels beyond the preview bounds, which otherwise looks like a vignette.
 		const backgroundBlurOverscan = sceneEffects.backgroundOverscanPx;
@@ -3202,7 +3219,8 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 											}
 										}}
 										style={{
-											backgroundColor: `rgba(0, 0, 0, ${autoCaptionSettings.backgroundOpacity})`,
+											backgroundColor:
+												getCaptionBackground(autoCaptionSettings),
 											fontFamily: captionFontFamily,
 											fontSize: `${getCaptionScaledFontSize(
 												autoCaptionSettings.fontSize,
@@ -3211,7 +3229,10 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 											)}px`,
 											lineHeight: CAPTION_LINE_HEIGHT,
 											textAlign: "center",
-											fontWeight: CAPTION_FONT_WEIGHT,
+											fontWeight: captionFace(autoCaptionSettings).weight,
+											fontStyle: captionFace(autoCaptionSettings).italic
+												? "italic"
+												: undefined,
 											padding: `${
 												getCaptionPadding(
 													getCaptionScaledFontSize(
@@ -3364,9 +3385,17 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 																		? autoCaptionSettings.inactiveTextColor
 																		: autoCaptionSettings.textColor,
 																	opacity: visualState.opacity,
+																	...captionWordCss(
+																		autoCaptionSettings,
+																		activeCaptionLayout.hasWordTimings,
+																		word.state,
+																	),
 																}}
 															>
-																{`${word.leadingSpace ? " " : ""}${word.text}`}
+																{getCaptionDisplayText(
+																	`${word.leadingSpace ? " " : ""}${word.text}`,
+																	autoCaptionSettings.style,
+																)}
 															</span>
 														);
 													})}
@@ -3439,6 +3468,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 							>
 								{activeAnnotationRegions.map((annotation) => (
 									<AnnotationOverlay
+										previewApp={appRef.current}
 										key={annotation.id}
 										annotation={annotation}
 										isSelected={annotation.id === selectedAnnotationId}

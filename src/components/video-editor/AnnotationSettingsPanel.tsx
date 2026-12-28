@@ -594,6 +594,25 @@ export function AnnotationSettingsPanel({
 
 						{annotation.type === "blur" && (
 							<div className="space-y-4">
+								<ChoiceGroup
+									className="grid grid-cols-2 gap-2"
+									aria-label={t("annotations.maskMode")}
+									value={
+										annotation.style.blurMode === "pixelate"
+											? "pixelate"
+											: "blur"
+									}
+									onValueChange={(v) =>
+										onStyleChange({
+											blurMode: v === "pixelate" ? "pixelate" : "blur",
+										})
+									}
+								>
+									<ChoiceItem value="blur">{t("annotations.blur")}</ChoiceItem>
+									<ChoiceItem value="pixelate">
+										{t("annotations.pixelate")}
+									</ChoiceItem>
+								</ChoiceGroup>
 								<div className="flex flex-col items-center">
 									<div className="w-full space-y-5">
 										<div className="flex items-center justify-between">

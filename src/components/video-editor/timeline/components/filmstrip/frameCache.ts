@@ -107,6 +107,7 @@ export function extractFilmstrip(
 	path: string,
 	times: number[],
 	signal: AbortSignal,
+	onSample?: (index: number, bitmap: ImageBitmap) => void,
 ): Promise<ImageBitmap[]> {
 	// The clip already unmounted or scrolled away; don't queue work for it.
 	if (signal.aborted) return Promise.resolve([]);
@@ -130,6 +131,12 @@ export function extractFilmstrip(
 		if (signal.aborted) return [];
 		const keys = times.map((time) => frameCacheKey(path, time));
 		if (keys.every((key) => frames.has(key))) return keys.map((key) => readCachedFrame(key)!);
+		// Supply cached positions immediately, including any beyond the first cache miss.
+		if (onSample)
+			keys.forEach((key, index) => {
+				const hit = readCachedFrame(key);
+				if (hit && !signal.aborted) onSample(index, hit);
+			});
 		const url = await getRenderableVideoUrl(path);
 		if (signal.aborted) return [];
 		const video = document.createElement("video");
@@ -165,6 +172,7 @@ export function extractFilmstrip(
 				}
 				writeCachedFrame(keys[index], frame);
 				result.push(frame);
+				onSample?.(index, frame);
 			}
 			return result;
 		} finally {

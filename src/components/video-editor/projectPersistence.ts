@@ -14,7 +14,9 @@ import { getLocalMediaServerPath } from "@/lib/localMediaUrl";
 import { DEFAULT_WALLPAPER_PATH } from "@/lib/wallpapers";
 import { ASPECT_RATIOS, type AspectRatio, isCustomAspectRatio } from "@/utils/aspectRatioUtils";
 import { normalizeSpeechEnhancement } from "../../lib/audioEnhancement";
+import { CAPTION_PRESETS } from "./captionPresets";
 import { closeClipGaps, rippleRegionAnchors, rippleRegions } from "./clipSequence";
+import { type CursorEffects, normalizeCursorEffects } from "./cursorButtons";
 import { CURSOR_MOTION_PRESETS, resolveCursorMotionPresetId } from "./cursorMotionPresets";
 import {
 	ADVANCED_VERTICAL_PADDING_MAX,
@@ -99,6 +101,7 @@ export interface ProjectEditorState {
 	showCursor: boolean;
 	loopCursor: boolean;
 	cursorStyle: CursorStyle;
+	cursorEffects?: CursorEffects;
 	cursorClickEffect: CursorClickEffectStyle;
 	cursorClickEffectColor: string;
 	cursorClickEffectScale: number;
@@ -768,6 +771,7 @@ export function normalizeProjectEditor(editor: Partial<ProjectEditorState>): Pro
 			? (editor.autoCaptionSettings as Partial<AutoCaptionSettings>)
 			: {};
 	const normalizedAutoCaptionSettings: AutoCaptionSettings = {
+		style: CAPTION_PRESETS.find((preset) => preset.id === rawAutoCaptionSettings.style)?.id,
 		enabled:
 			typeof rawAutoCaptionSettings.enabled === "boolean"
 				? rawAutoCaptionSettings.enabled
@@ -918,6 +922,7 @@ export function normalizeProjectEditor(editor: Partial<ProjectEditorState>): Pro
 		showCursor: typeof editor.showCursor === "boolean" ? editor.showCursor : true,
 		loopCursor: typeof editor.loopCursor === "boolean" ? editor.loopCursor : false,
 		cursorStyle: normalizedCursorStyle,
+		cursorEffects: normalizeCursorEffects(editor.cursorEffects),
 		cursorClickEffect: normalizeCursorClickEffectStyle(
 			(editor as Partial<ProjectEditorState>).cursorClickEffect,
 			DEFAULT_CURSOR_CLICK_EFFECT,

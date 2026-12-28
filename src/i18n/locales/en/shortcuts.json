@@ -15,6 +15,7 @@
 		"splitClip": "Split Clip"
 	},
 	"fixed": {
+		"openExport": "Open Export",
 		"cycleAnnotationsForward": "Cycle Annotations Forward",
 		"cycleAnnotationsBackward": "Cycle Annotations Backward",
 		"deleteSelectedAlt": "Delete Selected (alt)",

@@ -93,8 +93,8 @@ describe("exportTuning", () => {
 		expect(breezeLowCoreProfile.maxPendingFrames).toBe(16);
 		expect(breezeLowCoreProfile.maxInFlightNativeWrites).toBe(2);
 
-		expect(breezeHeavyProfile.name).toBe("breeze-conservative");
-		expect(breezeHeavyProfile.maxDecodeQueue).toBe(8);
-		expect(breezeHeavyProfile.maxPendingFrames).toBe(16);
+		expect(breezeHeavyProfile.name).toBe("breeze-uhd");
+		expect(breezeHeavyProfile.maxDecodeQueue).toBe(4);
+		expect(breezeHeavyProfile.maxPendingFrames).toBe(4);
 	});
 });

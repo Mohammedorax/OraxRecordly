@@ -138,9 +138,12 @@ export function useAutoCaptionController({
 
 	const handlePickWhisperModel = useCallback(async () => {
 		const result = await window.electronAPI.openWhisperModelPicker();
-		if (!result.success || !result.path) return;
+		if (!result.success || !result.path) {
+			if (result.error) toast.error(result.error);
+			return;
+		}
 		setWhisperModelPath(result.path);
-		toast.success(t("editor.captions.whisperModelSelected", "Whisper model selected"));
+		toast.success(t("editor.captions.whisperModelSelected", "Local caption model selected"));
 	}, [setWhisperModelPath, t]);
 
 	const handleDeleteWhisperSmallModel = useCallback(async () => {
@@ -179,6 +182,19 @@ export function useAutoCaptionController({
 					t(
 						"editor.captions.whisperModelRequired",
 						"Select a Whisper model or download the small model first",
+					),
+				);
+				return;
+			}
+			if (
+				whisperModelPath.endsWith(".onnx") &&
+				autoCaptionSettings.language &&
+				autoCaptionSettings.language !== "auto"
+			) {
+				toast.error(
+					t(
+						"editor.captions.parakeetAuto",
+						"Select Auto for Parakeet, or Whisper for Arabic.",
 					),
 				);
 				return;

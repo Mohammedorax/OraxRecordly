@@ -92,6 +92,7 @@ export function useAppearanceState(preferences: EditorPreferences) {
 	const [zoomSmoothness, setZoomSmoothness] = useState(0.5);
 	const [zoomClassicMode, setZoomClassicMode] = useState(false);
 	const [cursorMotionBlur, setCursorMotionBlur] = useState(preferences.cursorMotionBlur);
+	const [cursorEffects, setCursorEffects] = useState(preferences.cursorEffects);
 	const [cursorClickEffect, setCursorClickEffect] = useState<CursorClickEffectStyle>(
 		preferences.cursorClickEffect,
 	);
@@ -200,6 +201,8 @@ export function useAppearanceState(preferences: EditorPreferences) {
 		setZoomClassicMode,
 		cursorMotionBlur,
 		setCursorMotionBlur,
+		cursorEffects,
+		setCursorEffects,
 		cursorClickEffect,
 		setCursorClickEffect,
 		cursorClickEffectColor,

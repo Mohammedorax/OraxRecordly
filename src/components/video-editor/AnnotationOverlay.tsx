@@ -1,8 +1,10 @@
+import type { Application } from "pixi.js";
 import { useRef } from "react";
 import { Rnd } from "react-rnd";
 import { useScopedT } from "@/contexts/I18nContext";
 import { cn } from "@/lib/utils";
 import { getArrowComponent } from "./ArrowSvgs";
+import { PixelMask } from "./PixelMask";
 import { type AnnotationRegion, BASE_PREVIEW_WIDTH, BLUR_ANNOTATION_STRENGTH } from "./types";
 
 type Rect = {
@@ -19,6 +21,7 @@ type SceneTransform = {
 };
 
 interface AnnotationOverlayProps {
+	previewApp?: Application | null;
 	annotation: AnnotationRegion;
 	isSelected: boolean;
 	containerWidth: number;
@@ -43,6 +46,7 @@ function positivePercent(value: number) {
 
 /** Render an annotation in preview space with editor drag and resize controls. */
 export function AnnotationOverlay({
+	previewApp,
 	annotation,
 	isSelected,
 	containerWidth,
@@ -188,6 +192,32 @@ export function AnnotationOverlay({
 			case "blur": {
 				const currentBlurStrength = annotation.blurIntensity ?? BLUR_ANNOTATION_STRENGTH;
 				const blurPx = currentBlurStrength * blurScaleFactor;
+				if (annotation.style.blurMode === "pixelate") {
+					return (
+						<div
+							className="relative h-full w-full overflow-hidden"
+							style={{
+								borderRadius:
+									(annotation.style.borderRadius ?? 0) * blurScaleFactor,
+							}}
+						>
+							<PixelMask
+								app={previewApp ?? null}
+								x={x}
+								y={y}
+								width={width}
+								height={height}
+								strength={blurPx}
+							/>
+							{annotation.blurColor && (
+								<div
+									className="absolute inset-0"
+									style={{ backgroundColor: annotation.blurColor }}
+								/>
+							)}
+						</div>
+					);
+				}
 				const blurStyle = `blur(${blurPx}px)`;
 
 				return (

@@ -87,6 +87,8 @@
 		"tipCycleBackward": "Use Shift+Tab to cycle backwards.",
 		"imageUploadSuccess": "Image uploaded successfully!",
 		"imageUploadError": "Please upload a JPG, PNG, GIF, or WebP image file.",
+		"maskMode": "Mask style",
+		"pixelate": "Pixelate",
 		"blurStrength": "Blur Strength: {{strength}}",
 		"solidColor": "Solid Color (Censorship)",
 		"borderRadius": "Border Radius",
@@ -355,7 +357,8 @@
 		"whisperExecutableSelected": "Whisper executable selected",
 		"whisperModelDeleted": "Whisper small model deleted",
 		"whisperModelRequired": "Select a Whisper model or download the small model first",
-		"whisperModelSelected": "Whisper model selected"
+		"parakeetAuto": "Select Auto for Parakeet, or Whisper for Arabic.",
+		"whisperModelSelected": "Local caption model selected"
 	},
 	"dashboard": {
 		"checkpoint": "Copy last saved version",

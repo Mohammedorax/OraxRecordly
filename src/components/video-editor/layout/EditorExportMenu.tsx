@@ -5,10 +5,12 @@ import { DownloadSimple as Download } from "@/components/ui/icons";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { toast } from "@/components/ui/toast";
 import type { useI18n } from "@/contexts/I18nContext";
+import { useShortcuts } from "@/contexts/ShortcutsContext";
 import {
 	estimateMp4ExportSizeBytes,
 	formatEstimatedExportSize,
 } from "@/lib/exporter/exportSizeEstimate";
+import { isExportShortcut } from "@/lib/shortcuts";
 import { ExportSettingsMenu } from "../ExportSettingsMenu";
 import { type ExportAction, MAX_EXPORT_VARIANTS } from "../export/exportQueue";
 import type { useExportDimensions } from "../export/useExportDimensions";
@@ -110,6 +112,31 @@ export function EditorExportMenu(props: Props) {
 
 	// Shown next to the "ask where to save" switch so the destination is obvious.
 	const [exportDirectoryPath, setExportDirectoryPath] = useState<string | null>(null);
+	const { shortcuts, isMac, isConfigOpen } = useShortcuts();
+	useEffect(() => {
+		if (isConfigOpen || showExportDropdown) return;
+		const open = (event: KeyboardEvent) => {
+			if (!isExportShortcut(event, isMac, shortcuts)) return;
+			if (
+				document.querySelector(
+					'[aria-modal="true"],dialog[open],[role="dialog"][data-state="open"]',
+				)
+			)
+				return;
+			if (
+				event.target instanceof HTMLElement &&
+				(event.target.isContentEditable ||
+					event.target.closest(
+						'input,textarea,select,[role="textbox"],[data-recording-library]',
+					))
+			)
+				return;
+			event.preventDefault();
+			handleOpenExportDropdown();
+		};
+		window.addEventListener("keydown", open);
+		return () => window.removeEventListener("keydown", open);
+	}, [isConfigOpen, showExportDropdown, isMac, shortcuts, handleOpenExportDropdown]);
 	const [confirmDiscard, setConfirmDiscard] = useState(false);
 	useEffect(() => {
 		if (!showExportDropdown || !hasPendingExportSave) setConfirmDiscard(false);
@@ -200,6 +227,7 @@ export function EditorExportMenu(props: Props) {
 			>
 				<PopoverTrigger asChild>
 					<Button
+						aria-keyshortcuts={isMac ? "Meta+E" : "Control+E"}
 						type="button"
 						className="inline-flex h-9 min-w-[104px] items-center justify-center gap-2 px-4.5"
 					>

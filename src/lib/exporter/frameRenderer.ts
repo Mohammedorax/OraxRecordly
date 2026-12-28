@@ -1,6 +1,7 @@
 import { Application, Container, Graphics, Rectangle, Sprite, Texture } from "pixi.js";
 import { MotionBlurFilter } from "pixi-filters/motion-blur";
 import { ZoomBlurFilter } from "pixi-filters/zoom-blur";
+import type { CursorEffects } from "@/components/video-editor/cursorButtons";
 import type {
 	AnnotationRegion,
 	AutoCaptionSettings,
@@ -129,6 +130,7 @@ interface FrameRenderConfig {
 	zoomSmoothness?: number;
 	zoomClassicMode?: boolean;
 	cursorMotionBlur?: number;
+	cursorEffects?: CursorEffects;
 	cursorClickEffect?: CursorClickEffectStyle;
 	cursorClickEffectColor?: string;
 	cursorClickEffectScale?: number;
@@ -407,6 +409,7 @@ export class FrameRenderer {
 					massMultiplier: this.config.cursorSpringMassMultiplier,
 				},
 				motionBlur: this.config.cursorMotionBlur ?? 0,
+				cursorEffects: this.config.cursorEffects,
 				clickEffect: this.config.cursorClickEffect ?? DEFAULT_CURSOR_CONFIG.clickEffect,
 				clickEffectColor:
 					this.config.cursorClickEffectColor ?? DEFAULT_CURSOR_CONFIG.clickEffectColor,
@@ -1197,15 +1200,6 @@ export class FrameRenderer {
 			? backgroundTimelineTimestamp / 1000
 			: timestamp / 1000;
 		const cursorTimeMs = cursorTimestamp / 1000;
-		if (this.cursorOverlay) {
-			this.cursorOverlay.update(
-				this.config.cursorTelemetry ?? [],
-				cursorTimeMs,
-				layoutCache.maskRect,
-				this.config.showCursor ?? true,
-				false,
-			);
-		}
 
 		const TICKS_PER_FRAME = 1;
 
@@ -1213,6 +1207,16 @@ export class FrameRenderer {
 			this.updateAnimationState(timeMs, cursorTimeMs);
 		}
 
+		if (this.cursorOverlay) {
+			this.cursorOverlay.update(
+				this.config.cursorTelemetry ?? [],
+				cursorTimeMs,
+				layoutCache.maskRect,
+				this.config.showCursor ?? true,
+				false,
+				this.animationState.appliedScale,
+			);
+		}
 		applyZoomTransform({
 			cameraContainer: this.cameraContainer,
 			zoomBlurFilter: this.zoomBlurFilter,

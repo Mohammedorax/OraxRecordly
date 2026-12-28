@@ -15,6 +15,7 @@
 		"splitClip": "تقسيم المقطع"
 	},
 	"fixed": {
+		"openExport": "فتح قائمة التصدير",
 		"cycleAnnotationsForward": "التنقل بين التعليقات للأمام",
 		"cycleAnnotationsBackward": "التنقل بين التعليقات للخلف",
 		"deleteSelectedAlt": "حذف المحدد (بديل)",

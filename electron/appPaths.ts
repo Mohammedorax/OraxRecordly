@@ -1,5 +1,18 @@
 import path from "node:path";
 import { app } from "electron";
+import { portableDataPaths, resolvePortableDataDir } from "./portableDataDir";
+
+// Resolve once. Both the early module initializer and main.ts pin the same profile.
+const portableRoot = app?.isPackaged
+	? resolvePortableDataDir({
+			platform: process.platform,
+			packaged: true,
+			windowsStore: process.windowsStore,
+			devServer: Boolean(process.env.VITE_DEV_SERVER_URL),
+			executablePath: process.execPath,
+			portableExecutableDir: process.env.PORTABLE_EXECUTABLE_DIR,
+		})
+	: null;
 
 /**
  * DELIBERATE DATA-CONTINUITY ANCHOR — do not "tidy" this up.
@@ -33,6 +46,12 @@ export function pinUserDataPath(): void {
 		return;
 	}
 
+	if (portableRoot) {
+		const paths = portableDataPaths(portableRoot);
+		app.setPath("userData", paths.userData);
+		app.setPath("sessionData", paths.sessionData);
+		return;
+	}
 	app.setPath("userData", path.join(app.getPath("appData"), "Recordly"));
 
 	if (process.env["VITE_DEV_SERVER_URL"]) {

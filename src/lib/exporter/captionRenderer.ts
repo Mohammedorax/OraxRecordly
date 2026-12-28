@@ -1,6 +1,10 @@
+import { captionFace, paintCaptionWord } from "@/components/video-editor/captionEffects";
 import { buildActiveCaptionLayout } from "@/components/video-editor/captionLayout";
 import {
-	CAPTION_FONT_WEIGHT,
+	getCaptionBackground,
+	getCaptionDisplayText,
+} from "@/components/video-editor/captionPresets";
+import {
 	CAPTION_LINE_HEIGHT,
 	getCaptionPadding,
 	getCaptionScaledFontSize,
@@ -8,11 +12,7 @@ import {
 	getCaptionTextMaxWidth,
 	getCaptionWordVisualState,
 } from "@/components/video-editor/captionStyle";
-import {
-	type AutoCaptionSettings,
-	type CaptionCue,
-	getDefaultCaptionFontFamily,
-} from "@/components/video-editor/types";
+import { type AutoCaptionSettings, type CaptionCue } from "@/components/video-editor/types";
 import { drawSquircleOnCanvas } from "@/lib/geometry/squircle";
 
 /** Draw the active caption using the same typography and timing as preview. */
@@ -31,7 +31,7 @@ export function renderCaptions(
 	ctx.save();
 
 	const fontSize = getCaptionScaledFontSize(settings.fontSize, width, settings.maxWidth);
-	ctx.font = `${CAPTION_FONT_WEIGHT} ${fontSize}px ${settings.fontFamily || getDefaultCaptionFontFamily()}`;
+	ctx.font = captionFace(settings).css(fontSize);
 	const padding = getCaptionPadding(fontSize);
 
 	const activeCaptionLayout = buildActiveCaptionLayout({
@@ -39,7 +39,7 @@ export function renderCaptions(
 		timeMs,
 		settings,
 		maxWidthPx: getCaptionTextMaxWidth(width, settings.maxWidth, fontSize),
-		measureText: (text) => ctx.measureText(text).width,
+		measureText: (text) => ctx.measureText(getCaptionDisplayText(text, settings.style)).width,
 	});
 	if (!activeCaptionLayout) {
 		ctx.restore();
@@ -66,7 +66,7 @@ export function renderCaptions(
 	ctx.scale(activeCaptionLayout.scale, activeCaptionLayout.scale);
 	ctx.globalAlpha = activeCaptionLayout.opacity;
 
-	ctx.fillStyle = `rgba(0, 0, 0, ${settings.backgroundOpacity})`;
+	ctx.fillStyle = getCaptionBackground(settings);
 	drawSquircleOnCanvas(ctx, {
 		x: -boxWidth / 2,
 		y: -boxHeight / 2,
@@ -85,7 +85,9 @@ export function renderCaptions(
 
 		line.words.forEach((word) => {
 			const segmentText = `${word.leadingSpace ? " " : ""}${word.text}`;
-			const segmentWidth = ctx.measureText(segmentText).width;
+			const segmentWidth = ctx.measureText(
+				getCaptionDisplayText(segmentText, settings.style),
+			).width;
 			const visualState = getCaptionWordVisualState(
 				activeCaptionLayout.hasWordTimings,
 				word.state,
@@ -97,7 +99,15 @@ export function renderCaptions(
 				? settings.inactiveTextColor
 				: settings.textColor;
 			ctx.globalAlpha = activeCaptionLayout.opacity * visualState.opacity;
-			ctx.fillText(segmentText, 0, 0);
+			paintCaptionWord(
+				ctx,
+				settings,
+				activeCaptionLayout.hasWordTimings,
+				word.state,
+				segmentText,
+				segmentWidth,
+				fontSize,
+			);
 			ctx.restore();
 
 			cursorX += segmentWidth;

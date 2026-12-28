@@ -1,3 +1,4 @@
+import type { CursorEffects } from "@/components/video-editor/cursorButtons";
 import type {
 	AnnotationRegion,
 	AudioRegion,
@@ -55,11 +56,13 @@ import {
 	getPreferredWebCodecsLatencyModes,
 	getWebCodecsEncodeQueueLimit,
 	getWebCodecsKeyFrameInterval,
+	limitUhdSubmissions,
 } from "./exportTuning";
 import {
 	advanceFinalizationProgress,
 	type FinalizationProgressWatchdog,
 	type FinalizationTimeoutWorkload,
+	getExportFinalizationIdleTimeoutMs,
 	INITIAL_FINALIZATION_PROGRESS_STATE,
 	withFinalizationTimeout,
 } from "./finalizationTimeout";
@@ -130,6 +133,7 @@ interface VideoExporterConfig extends ExportConfig {
 	cameraSpringDampingMultiplier?: number;
 	cameraSpringMassMultiplier?: number;
 	cursorMotionBlur?: number;
+	cursorEffects?: CursorEffects;
 	cursorClickEffect?: CursorClickEffectStyle;
 	cursorClickEffectColor?: string;
 	cursorClickEffectScale?: number;
@@ -307,6 +311,8 @@ export class ModernVideoExporter {
 	private audioProcessor: AudioProcessor | null = null;
 	private cancelled = false;
 	private encodeQueue = 0;
+	private pendingMuxWrites = 0;
+	private nativeOutstanding = 0;
 	private webCodecsEncodeQueueLimit = 0;
 	private keyFrameInterval = 0;
 	private videoDescription: Uint8Array | undefined;
@@ -647,6 +653,7 @@ export class ModernVideoExporter {
 					cameraSpringDampingMultiplier: this.config.cameraSpringDampingMultiplier,
 					cameraSpringMassMultiplier: this.config.cameraSpringMassMultiplier,
 					cursorMotionBlur: this.config.cursorMotionBlur,
+					cursorEffects: this.config.cursorEffects,
 					cursorClickEffect: this.config.cursorClickEffect,
 					cursorClickEffectColor: this.config.cursorClickEffectColor,
 					cursorClickEffectScale: this.config.cursorClickEffectScale,
@@ -777,7 +784,10 @@ export class ModernVideoExporter {
 					this.reportFinalizingProgress(totalFrames, 99);
 					if (this.nativeH264Encoder) {
 						await this.measureFinalizationStage("nativeEncoderFlushMs", async () => {
-							await this.nativeH264Encoder!.flush();
+							await this.awaitWithFinalizationTimeout(
+								this.nativeH264Encoder!.flush(),
+								"native encoder flush",
+							);
 						});
 					}
 					const finishResult = await this.finishNativeVideoExport(nativeAudioPlan);
@@ -823,6 +833,8 @@ export class ModernVideoExporter {
 					await this.awaitWithFinalizationTimeout(
 						this.pendingMuxing,
 						"muxing queued video chunks",
+						"default",
+						true,
 					);
 				});
 
@@ -1751,7 +1763,10 @@ export class ModernVideoExporter {
 		const speedRegions = this.config.speedRegions ?? [];
 		const hasCursorClickEffect =
 			(this.config.cursorTelemetry?.length ?? 0) > 0 &&
-			(this.config.cursorClickEffect ?? "none") !== "none";
+			((this.config.cursorClickEffect ?? "none") !== "none" ||
+				Object.values(this.config.cursorEffects ?? {}).some(
+					(effect) => effect && effect !== "none",
+				));
 		const configuredWallpaper = this.config.wallpaper?.trim() ?? "";
 		if (isVideoWallpaperSource(configuredWallpaper)) {
 			reasons.push("unsupported-background-video");
@@ -2858,9 +2873,15 @@ export class ModernVideoExporter {
 		const sessionId = result.sessionId;
 		const encoder = new VideoEncoder({
 			output: (chunk) => {
-				if (this.cancelled || !this.nativeExportSessionId) {
+				if (
+					this.cancelled ||
+					this.nativeExportSessionId !== sessionId ||
+					this.nativeH264Encoder !== encoder
+				) {
 					return;
 				}
+				this.nativeOutstanding = Math.max(0, this.nativeOutstanding - 1);
+				this.notifyEncodeCapacityAvailable();
 
 				const buffer = new ArrayBuffer(chunk.byteLength);
 				chunk.copyTo(buffer);
@@ -2894,6 +2915,7 @@ export class ModernVideoExporter {
 			return false;
 		}
 
+		this.nativeOutstanding = 0;
 		this.nativeH264Encoder = encoder;
 
 		console.log(`[VideoExporter] ${NATIVE_EXPORT_ENGINE_NAME} session ready (H264-stream)`, {
@@ -2918,7 +2940,12 @@ export class ModernVideoExporter {
 			if (this.nativeEncoderError) throw this.nativeEncoderError;
 		}
 		while (
-			this.nativeH264Encoder.encodeQueueSize >= ModernVideoExporter.NATIVE_ENCODER_QUEUE_LIMIT
+			Math.max(this.nativeH264Encoder.encodeQueueSize, this.nativeOutstanding) >=
+			limitUhdSubmissions(
+				ModernVideoExporter.NATIVE_ENCODER_QUEUE_LIMIT,
+				this.config,
+				"quality",
+			)
 		) {
 			await this.waitForEncodeCapacity();
 			if (this.cancelled) return;
@@ -2933,6 +2960,7 @@ export class ModernVideoExporter {
 		});
 		try {
 			this.nativeH264Encoder.encode(frame, { keyFrame: frameIndex % 300 === 0 });
+			this.nativeOutstanding++;
 		} finally {
 			frame.close();
 		}
@@ -3186,15 +3214,6 @@ export class ModernVideoExporter {
 		frameDuration: number,
 		frameIndex: number,
 	) {
-		const canvas = this.renderer!.getCanvas();
-
-		// @ts-expect-error - colorSpace not in TypeScript definitions but works at runtime
-		const exportFrame = new VideoFrame(canvas, {
-			timestamp,
-			duration: frameDuration,
-			colorSpace: EXPORT_CANVAS_COLOR_SPACE,
-		});
-
 		while (
 			this.encoder &&
 			this.getCurrentEncodeBacklog() >= this.webCodecsEncodeQueueLimit &&
@@ -3205,6 +3224,15 @@ export class ModernVideoExporter {
 			await this.waitForEncodeCapacity();
 			this.encodeWaitTimeMs += this.getNowMs() - encodeWaitStartedAt;
 		}
+		if (this.cancelled) return;
+		const canvas = this.renderer!.getCanvas();
+
+		// @ts-expect-error - colorSpace not in TypeScript definitions but works at runtime
+		const exportFrame = new VideoFrame(canvas, {
+			timestamp,
+			duration: frameDuration,
+			colorSpace: EXPORT_CANVAS_COLOR_SPACE,
+		});
 
 		try {
 			if (this.encoder && this.encoder.state === "configured") {
@@ -3309,8 +3337,22 @@ export class ModernVideoExporter {
 	}
 
 	private waitForEncodeCapacity(): Promise<void> {
-		return new Promise((resolve) => {
-			this.encodeCapacityWaiters.add(resolve);
+		return new Promise((resolve, reject) => {
+			const wake = () => {
+				clearTimeout(timer);
+				resolve();
+			};
+			const timer = setTimeout(() => {
+				this.encodeCapacityWaiters.delete(wake);
+				reject(
+					new Error(
+						this.pendingMuxWrites > 0
+							? "MP4 write stalled while waiting for export capacity"
+							: "Video encoder stalled while waiting for output",
+					),
+				);
+			}, getExportFinalizationIdleTimeoutMs({}));
+			this.encodeCapacityWaiters.add(wake);
 		});
 	}
 
@@ -3606,8 +3648,11 @@ export class ModernVideoExporter {
 			queueLimit: this.webCodecsEncodeQueueLimit,
 		});
 
-		this.encoder = new VideoEncoder({
+		this.pendingMuxWrites = 0;
+		const encoder = new VideoEncoder({
 			output: (chunk, meta) => {
+				if (this.encoder !== encoder || this.cancelled) return;
+				const muxer = this.muxer;
 				// Capture decoder config metadata from encoder output
 				if (meta?.decoderConfig?.description && !videoDescription) {
 					const desc = meta.decoderConfig.description;
@@ -3625,7 +3670,9 @@ export class ModernVideoExporter {
 				const isFirstChunk = this.chunkCount === 0;
 				this.chunkCount++;
 
+				this.pendingMuxWrites++;
 				this.pendingMuxing = this.pendingMuxing.then(async () => {
+					if (this.encoder !== encoder || this.muxer !== muxer || this.cancelled) return;
 					try {
 						if (isFirstChunk && this.videoDescription) {
 							// Add decoder config for the first chunk
@@ -3642,11 +3689,12 @@ export class ModernVideoExporter {
 								},
 							};
 
-							await this.muxer!.addVideoChunk(chunk, metadata);
+							await muxer!.addVideoChunk(chunk, metadata);
 						} else {
-							await this.muxer!.addVideoChunk(chunk, meta);
+							await muxer!.addVideoChunk(chunk, meta);
 						}
 					} catch (error) {
+						if (this.encoder !== encoder) return;
 						console.error("Muxing error:", error);
 						const muxingError =
 							error instanceof Error ? error : new Error(String(error));
@@ -3654,12 +3702,19 @@ export class ModernVideoExporter {
 							this.encoderError = muxingError;
 						}
 						this.cancelled = true;
+					} finally {
+						// Release the slot after muxing, and only for the attempt that owns it.
+						if (this.encoder === encoder) {
+							this.pendingMuxWrites--;
+							this.encodeQueue = Math.max(0, this.encodeQueue - 1);
+							this.activeFinalizationProgressWatchdog?.refreshProgress();
+							this.notifyEncodeCapacityAvailable();
+						}
 					}
 				});
-				this.encodeQueue--;
-				this.notifyEncodeCapacityAvailable();
 			},
 			error: (error) => {
+				if (this.encoder !== encoder) return;
 				console.error(
 					`[VideoExporter] Encoder error (codec: ${resolvedCodec}, ${this.config.width}x${this.config.height}):`,
 					error,
@@ -3670,6 +3725,7 @@ export class ModernVideoExporter {
 			},
 		});
 
+		this.encoder = encoder;
 		const baseConfig: Omit<
 			VideoEncoderConfig,
 			"codec" | "hardwareAcceleration" | "latencyMode"
@@ -3694,6 +3750,11 @@ export class ModernVideoExporter {
 					resolvedCodec = candidate.codec;
 					this.encodeBackend = "webcodecs";
 					this.encoderName = `${candidate.codec}/${candidate.hardwareAcceleration}/${latencyMode}`;
+					this.webCodecsEncodeQueueLimit = limitUhdSubmissions(
+						this.webCodecsEncodeQueueLimit,
+						this.config,
+						latencyMode,
+					);
 					console.log(
 						`[VideoExporter] Using ${candidate.hardwareAcceleration} ${latencyMode} encoder path with codec ${candidate.codec}`,
 					);
@@ -3738,6 +3799,8 @@ export class ModernVideoExporter {
 		}
 
 		this.encoder = null;
+		this.pendingMuxWrites = 0;
+		this.notifyEncodeCapacityAvailable();
 		this.encodeQueue = 0;
 		this.pendingMuxing = Promise.resolve();
 		this.chunkCount = 0;
@@ -3751,6 +3814,7 @@ export class ModernVideoExporter {
 
 	cancel(): void {
 		this.cancelled = true;
+		this.notifyEncodeCapacityAvailable();
 		if (this.streamingDecoder) {
 			this.streamingDecoder.cancel();
 		}
