@@ -3,6 +3,57 @@ import type { KeycastKeystroke, KeycastSettings } from "../src/lib/keycast/keyca
 import type { RecordingRelinkLabels } from "./ipc/project/relinkRecording";
 import type { RecordingSessionData } from "./ipc/types";
 
+// The opaque recovery HUD cannot rely on alpha for the space above the bar.
+if (process.platform === "win32") {
+	window.addEventListener(
+		"DOMContentLoaded",
+		() => {
+			if (new URLSearchParams(window.location.search).get("hudBackground") !== "opaque")
+				return;
+			const selector =
+				'[data-hud-bar], [data-hud-interactive], [data-hud-keycast], .toast, [role="tooltip"]';
+			let previous = "";
+			let frame = 0;
+			const sync = () => {
+				frame = 0;
+				const rects = Array.from(document.querySelectorAll(selector), (node) => {
+					const { left, top, right, bottom } = node.getBoundingClientRect();
+					return [left, top, right, bottom];
+				});
+				const key = JSON.stringify(rects);
+				if (key !== previous) {
+					previous = key;
+					ipcRenderer.send("hud-visible-rects", rects);
+				}
+			};
+			const schedule = () => {
+				if (!frame) frame = requestAnimationFrame(sync);
+			};
+			const sizes = new ResizeObserver(schedule);
+			const refresh = () => {
+				sizes.disconnect();
+				for (const element of document.querySelectorAll(selector)) sizes.observe(element);
+				schedule();
+			};
+			const observer = new MutationObserver((changes) => {
+				if (changes.some((change) => change.type === "childList")) refresh();
+				else schedule();
+			});
+			observer.observe(document.body, {
+				childList: true,
+				subtree: true,
+				attributes: true,
+				attributeFilter: ["style", "data-state"],
+			});
+			window.addEventListener("resize", schedule);
+			window.addEventListener("animationend", schedule);
+			window.addEventListener("transitionend", schedule);
+			refresh();
+		},
+		{ once: true },
+	);
+}
+
 type NativeVideoExportWriteResult = { success: boolean; error?: string };
 type NativeVideoAudioMuxMetrics = {
 	tempVideoWriteMs?: number;

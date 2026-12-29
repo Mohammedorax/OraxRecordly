@@ -119,6 +119,7 @@ export default function App() {
 		// stylesheet background on the first renderer error so whatever surface
 		// mounts afterwards is visible.
 		const restoreOpaqueBackground = () => {
+			if (windowType === "hud-overlay" && document.querySelector("[data-hud-bar]")) return;
 			document.documentElement.style.removeProperty("background");
 			document.body.style.removeProperty("background");
 			document.getElementById("root")?.style.removeProperty("background");

@@ -89,6 +89,7 @@ export function LiveKeycastBadge() {
 
 	return (
 		<div
+			data-hud-keycast=""
 			className="pointer-events-none fixed left-1/2 z-50 -translate-x-1/2"
 			style={{ top: 16 }}
 			aria-hidden="true"

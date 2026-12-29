@@ -327,6 +327,7 @@ export const SourceSelector = React.memo(function SourceSelector({
 		<Popover open={open} onOpenChange={onOpenChange} modal={true}>
 			<PopoverTrigger asChild>{trigger}</PopoverTrigger>
 			<PopoverContent
+				data-hud-interactive
 				className="launch-theme w-80 p-0 source-selector-popover"
 				unstyled
 				align="start"

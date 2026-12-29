@@ -455,6 +455,7 @@ function LaunchWindowContent() {
 						<div>
 							<motion.div
 								ref={hudBarRef}
+								data-hud-bar=""
 								layout={shouldAnimateHudLayout}
 								transition={hudStateTransition}
 								className={`${styles.bar} launch-theme mb-2 pointer-events-auto`}

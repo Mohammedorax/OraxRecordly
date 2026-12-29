@@ -25,6 +25,7 @@ import {
 	type HudOverlayWorkArea,
 } from "./hudOverlayBounds";
 import { getHudOverlayTaskbarOptions } from "./hudOverlayWindowOptions";
+import { hudShape } from "./hudShape";
 import { stopWindowBoundsCapture } from "./ipc/cursor/bounds";
 import { stopInteractionCapture } from "./ipc/cursor/interaction";
 import { stopNativeCursorMonitor } from "./ipc/cursor/monitor";
@@ -551,6 +552,8 @@ export function createHudOverlayWindow(options: CreateHudOverlayWindowOptions = 
 		y: initialBounds.y,
 		frame: false,
 		transparent: !opaqueFallback,
+		// Windows otherwise adds an invisible resize border outside the content.
+		...(opaqueFallback && process.platform === "win32" ? { thickFrame: false } : {}),
 		backgroundColor: opaqueFallback ? HUD_OPAQUE_FALLBACK_BACKGROUND : "#00000000",
 		resizable: false,
 		alwaysOnTop: true,
@@ -566,6 +569,19 @@ export function createHudOverlayWindow(options: CreateHudOverlayWindowOptions = 
 			webSecurity: false,
 		},
 	});
+	if (opaqueFallback && process.platform === "win32") {
+		// Preserve the viewport for menu positioning, but exclude unused pixels
+		// from the native window, including hit testing.
+		win.webContents.ipc.on("hud-visible-rects", (event, rects: unknown) => {
+			if (win.isDestroyed() || event.senderFrame !== win.webContents.mainFrame) return;
+			const [width, height] = win.getContentSize();
+			const shape = hudShape(rects, width, height);
+			if (shape.length) {
+				win.setShape(shape);
+				showHudWindow();
+			}
+		});
+	}
 	// Keep the recording controls above normal and full-screen apps.
 	// Transparent regions remain click-through via setIgnoreMouseEvents().
 	win.setAlwaysOnTop(true, "screen-saver");
@@ -778,6 +794,9 @@ export function createHudOverlayWindow(options: CreateHudOverlayWindowOptions = 
 	});
 
 	const handleHudRendererReady = () => {
+		// The shaped fallback shows on its first measured layout. Keep the
+		// existing safety timers if the renderer fails before measurement.
+		if (opaqueFallback && process.platform === "win32") return;
 		if (!win.isDestroyed()) {
 			console.log(`[PERF:MAIN] HUD Window: renderer-ready in ${Date.now() - perfStart}ms`);
 			showHudWindow();

@@ -15,9 +15,9 @@ $old = Join-Path $base 'previous.exe'
 $candidate = (Resolve-Path 'packages/OraxRecordly-windows-x64.exe').Path
 $exe = Join-Path $install 'OraxRecordly.exe'
 $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-Invoke-WebRequest -Uri 'https://github.com/Mohammedorax/OraxRecordly/releases/download/v1.18.5/OraxRecordly-windows-x64.exe' -OutFile $old
-if ((Get-FileHash -LiteralPath $old).Hash -ne 'cf39ac683474bf3a946e8414ca34fbdbf8d76072e724359c71ec97e07594ea4f') {
-    throw 'Unexpected 1.18.5 installer checksum'
+Invoke-WebRequest -Uri 'https://github.com/Mohammedorax/OraxRecordly/releases/download/v2.1.1/OraxRecordly-windows-x64.exe' -OutFile $old
+if ((Get-FileHash -LiteralPath $old).Hash -ne '967d80c3db06f4f3faaf8d0b237ed25ea5839e041c2d69f58636f2aeda95bfc5') {
+    throw 'Unexpected 2.1.1 installer checksum'
 }
 function Invoke-RecordlyInstaller([string]$file, [string]$arguments) {
     $installer = Start-Process -FilePath $file -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
@@ -29,7 +29,7 @@ function Install-RecordlyBuild([string]$file, [string]$expected) {
     if ($actual -ne $expected -and $actual -ne "$expected.0") { throw "Installed $actual instead of $expected" }
     Write-Output "Installed $actual"
 }
-Install-RecordlyBuild $old '1.18.5'
+Install-RecordlyBuild $old '2.1.1'
 $projects = Join-Path $videos 'Projects'
 New-Item -ItemType Directory -Path $projects, $profileRoot -Force | Out-Null
 $clip = Join-Path $videos 'sample.mp4'
@@ -38,7 +38,7 @@ $project = Join-Path $projects 'Upgrade.recordly'
 @{version=1; projectId='upgrade'; videoPath=$clip; editor=@{padding=12}} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $project
 Copy-Item -LiteralPath $project -Destination "$project.bak"
 $settings = Join-Path $profileRoot 'app-settings.json'
-'{"recordly.locale":"en","upgradeMarker":"1.18.5"}' | Set-Content -LiteralPath $settings
+'{"recordly.locale":"en","upgradeMarker":"2.1.1"}' | Set-Content -LiteralPath $settings
 $files = @($project,"$project.bak",$clip)
 $hashes = Get-FileHash -LiteralPath $files
 function Assert-RecordlyData {
@@ -47,7 +47,7 @@ function Assert-RecordlyData {
             throw "File changed: $($entry.Path)"
         }
     }
-    if ((Get-Content -LiteralPath $settings -Raw | ConvertFrom-Json).upgradeMarker -ne '1.18.5') { throw 'Settings changed' }
+    if ((Get-Content -LiteralPath $settings -Raw | ConvertFrom-Json).upgradeMarker -ne '2.1.1') { throw 'Settings changed' }
 }
 Install-RecordlyBuild $candidate $version
 Assert-RecordlyData
@@ -75,6 +75,6 @@ try {
 Assert-RecordlyData
 Invoke-RecordlyInstaller (Join-Path $install 'Uninstall OraxRecordly.exe') '/S /currentuser'
 Assert-RecordlyData
-Install-RecordlyBuild $old '1.18.5'
+Install-RecordlyBuild $old '2.1.1'
 Assert-RecordlyData
 Write-Output 'Upgrade, export, uninstall, reinstall and data checks passed.'
