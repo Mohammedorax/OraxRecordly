@@ -422,6 +422,26 @@ describe("layout helpers", () => {
 			);
 		});
 
+		it("seeks across tied presses and preserves fractional and fade boundaries", () => {
+			const events = [
+				stroke(99.9, "Z"),
+				stroke(100, "A"),
+				stroke(199, "B"),
+				stroke(199, "B"),
+				stroke(199.1, "C"),
+				stroke(200, "D"),
+				stroke(200, "E"),
+				stroke(201, "F"),
+			];
+			const options = { holdMs: 80, fadeMs: 20 };
+			expect(resolveKeycastBadge(events, 200)?.keys).toEqual(["E"]);
+			expect(resolveKeycastHistory(events, 201, options)).toEqual([["E"], ["D"], ["C"]]);
+			expect(resolveKeycastHistory(events, 200, options)).toEqual([["B"], ["A"]]);
+			expect(resolveKeycastHistory(events, 99, options)).toEqual([]);
+			expect(resolveKeycastHistory(events, Number.NaN, options)).toEqual([]);
+			expect(resolveKeycastHistory(events, 200, { max: 0 })).toEqual([]);
+		});
+
 		it("lists the shortcuts pressed just before the current one", () => {
 			const events = [
 				stroke(1_000, "Ctrl", "A"),
