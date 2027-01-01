@@ -74,7 +74,8 @@ export function useRawLibrary(enabled: boolean) {
 	};
 	const remove = async (paths: string[]) => {
 		localStorage.setItem(HIDDEN_KEY, JSON.stringify([...new Set([...loadHidden(), ...paths])]));
-		setEntries((previous) => previous.filter((entry) => !paths.includes(entry.path)));
+		const removed = new Set(paths);
+		setEntries((previous) => previous.filter((entry) => !removed.has(entry.path)));
 		return paths;
 	};
 	return { entries, error, loading, refresh, rename, remove };

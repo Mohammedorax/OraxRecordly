@@ -73,13 +73,14 @@ export function DashboardDialogs({
 							onClick={() =>
 								void run(async () => {
 									const deleted = await onDeleteProjects(selected);
+									const removed = new Set(deleted);
 									save(
 										folders.map((f) => ({
 											...f,
-											paths: f.paths.filter((p) => !deleted.includes(p)),
+											paths: f.paths.filter((p) => !removed.has(p)),
 										})),
 									);
-									setSelected(selected.filter((p) => !deleted.includes(p)));
+									setSelected(selected.filter((p) => !removed.has(p)));
 									setConfirmDelete(false);
 									if (deleted.length === selected.length) setSelecting(false);
 								})
