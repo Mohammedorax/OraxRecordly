@@ -16,16 +16,12 @@ import {
 } from "../state";
 import type { NativeMacWindowSource, SelectedSource, WindowBounds } from "../types";
 import { parseWindowId } from "../utils";
-import { resolveWindowsWindowBounds } from "../windowsWindowControl";
+import { createWindowsBoundsProbe } from "../windowsWindowControl";
 
 const execFileAsync = promisify(execFile);
 
-// Resolving Windows window bounds spawns a PowerShell process that compiles C#
-// on every call (1.1-3.5s measured), so poll slowly and never let two probes
-// overlap.
 const WINDOW_BOUNDS_POLL_INTERVAL_MS = 1000;
-
-let windowBoundsProbeInFlight = false;
+let stopActiveProbe: (() => void) | undefined;
 
 export async function getNativeMacWindowSources(options?: { maxAgeMs?: number }) {
 	if (process.platform !== "darwin") {
@@ -179,39 +175,9 @@ export function stopWindowBoundsCapture() {
 		clearInterval(windowBoundsCaptureInterval);
 		setWindowBoundsCaptureInterval(null);
 	}
+	stopActiveProbe?.();
+	stopActiveProbe = undefined;
 	setSelectedWindowBounds(null);
-}
-
-async function refreshSelectedWindowBounds() {
-	if (!selectedSource?.id?.startsWith("window:")) {
-		setSelectedWindowBounds(null);
-		return;
-	}
-
-	let bounds: WindowBounds | null = null;
-
-	if (process.platform === "darwin") {
-		bounds = await resolveMacWindowBounds(selectedSource);
-	} else if (process.platform === "win32") {
-		bounds = await resolveWindowsWindowBounds(selectedSource);
-	} else if (process.platform === "linux") {
-		bounds = await resolveLinuxWindowBounds(selectedSource);
-	}
-
-	setSelectedWindowBounds(bounds);
-}
-
-async function runWindowBoundsProbe() {
-	if (windowBoundsProbeInFlight) {
-		return;
-	}
-
-	windowBoundsProbeInFlight = true;
-	try {
-		await refreshSelectedWindowBounds();
-	} finally {
-		windowBoundsProbeInFlight = false;
-	}
 }
 
 export function startWindowBoundsCapture() {
@@ -224,14 +190,36 @@ export function startWindowBoundsCapture() {
 		return;
 	}
 
-	void runWindowBoundsProbe();
-	setWindowBoundsCaptureInterval(
-		setInterval(() => {
-			if (windowBoundsProbeInFlight) {
-				return;
-			}
+	const windowsProbe = createWindowsBoundsProbe();
+	let active = true;
+	let inFlight = false;
+	stopActiveProbe = () => {
+		active = false;
+		windowsProbe.stop();
+	};
 
-			void runWindowBoundsProbe();
-		}, WINDOW_BOUNDS_POLL_INTERVAL_MS),
-	);
+	async function tick() {
+		if (!active || inFlight) return;
+		const source = selectedSource;
+		if (!source?.id?.startsWith("window:")) {
+			windowsProbe.stop();
+			setSelectedWindowBounds(null);
+			return;
+		}
+		inFlight = true;
+		try {
+			const bounds =
+				process.platform === "darwin"
+					? await resolveMacWindowBounds(source)
+					: process.platform === "win32"
+						? await windowsProbe.read(source)
+						: await resolveLinuxWindowBounds(source);
+			if (active && selectedSource === source) setSelectedWindowBounds(bounds);
+		} finally {
+			inFlight = false;
+		}
+	}
+
+	void tick();
+	setWindowBoundsCaptureInterval(setInterval(tick, WINDOW_BOUNDS_POLL_INTERVAL_MS));
 }
