@@ -115,3 +115,68 @@ it("retains the unopposed portions of an untimed system cue", () => {
 		[2000, 3000],
 	]);
 });
+
+it("splits a long system paragraph around disjoint mic speech without clipping touching edges", () => {
+	const mic = [
+		[0, 10],
+		[20, 30],
+		[30, 40],
+		[50, 60],
+		[70, 80],
+	].map(([startMs, endMs], i) => ({ id: String(i), startMs, endMs, text: "Mic" }));
+	const system = [{ id: "s", startMs: 10, endMs: 70, text: "System" }];
+	const gaps = (track: typeof mic) =>
+		mergeCaptionSources(track, system)
+			.filter((c) => c.text === "System")
+			.map((c) => [c.startMs, c.endMs]);
+	const expected = [
+		[10, 20],
+		[40, 50],
+		[60, 70],
+	];
+	expect(gaps(mic)).toEqual(expected);
+	expect(gaps([...mic].reverse())).toEqual(expected);
+	expect(
+		gaps([
+			...mic.slice(0, 2),
+			{ id: "nested", startMs: 21, endMs: 27, text: "Mic" },
+			...mic.slice(2),
+		]),
+	).toEqual(expected);
+});
+
+it("retains original comparisons for zero-length, inverted and nonfinite word queries", () => {
+	const result = mergeCaptionSources(
+		[{ id: "m", text: "Mic", startMs: 10, endMs: 30 }],
+		[
+			{
+				id: "s",
+				text: "System",
+				startMs: 0,
+				endMs: 50,
+				words: [
+					{ text: "edge", startMs: 10, endMs: 10 },
+					{ text: "inside", startMs: 20, endMs: 20 },
+					{ text: "inverted", startMs: 23, endMs: 17 },
+					{ text: "unknown", startMs: NaN, endMs: 50 },
+				],
+			},
+		],
+	);
+	expect(result.flatMap((c) => c.words ?? []).map((w) => w.text)).toEqual(["edge", "unknown"]);
+});
+
+it("checks sound events against the original system track, including overlap and touching boundaries", () => {
+	const events = [0, 10, 20].map((startMs) => ({
+		id: String(startMs),
+		startMs,
+		endMs: startMs + 10,
+		text: "[noise]",
+	}));
+	const system = [{ id: "s", startMs: 10, endMs: 20, text: "System" }];
+	expect(mergeCaptionSources(events, system).map((c) => c.text)).toEqual([
+		"[noise]",
+		"System",
+		"[noise]",
+	]);
+});
