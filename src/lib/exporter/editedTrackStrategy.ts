@@ -1,4 +1,5 @@
 import type { AudioRegion, SpeedRegion, TrimRegion } from "@/components/video-editor/types";
+import { createSpeedRegionWindow } from "./speedRegionWindow";
 
 const MIN_FILTERGRAPH_SPEED = 0.5;
 const MAX_FILTERGRAPH_SPEED = 2;
@@ -102,9 +103,11 @@ export function buildEditedTrackSourceSegments(
 	const segments: EditedTrackSourceSegment[] = [];
 	const keptRanges = buildKeptRanges(sourceDurationMs, trimRegions);
 
+	const windowFor = createSpeedRegionWindow(speedRegions, 1);
 	for (const keptRange of keptRanges) {
+		const candidates = windowFor?.(keptRange.startMs, keptRange.endMs) ?? speedRegions;
 		const boundaries = new Set<number>([keptRange.startMs, keptRange.endMs]);
-		for (const speedRegion of speedRegions) {
+		for (const speedRegion of candidates) {
 			const startMs = Math.max(keptRange.startMs, speedRegion.startMs);
 			const endMs = Math.min(keptRange.endMs, speedRegion.endMs);
 			if (endMs > startMs) {
@@ -113,6 +116,7 @@ export function buildEditedTrackSourceSegments(
 			}
 		}
 
+		let candidateIndex = 0;
 		const orderedBoundaries = [...boundaries].sort((left, right) => left - right);
 		for (let index = 0; index < orderedBoundaries.length - 1; index += 1) {
 			const startMs = orderedBoundaries[index] ?? 0;
@@ -122,10 +126,22 @@ export function buildEditedTrackSourceSegments(
 			}
 
 			const midpointMs = startMs + (endMs - startMs) / 2;
-			const speedRegion = speedRegions.find(
-				(region) => midpointMs >= region.startMs && midpointMs < region.endMs,
-			);
-			const speed = speedRegion?.speed ?? 1;
+			let speed = 1;
+			if (windowFor) {
+				while (
+					candidateIndex < candidates.length &&
+					candidates[candidateIndex].endMs <= midpointMs
+				) {
+					candidateIndex++;
+				}
+				const candidate = candidates[candidateIndex];
+				if (candidate && candidate.startMs <= midpointMs) speed = candidate.speed;
+			} else {
+				speed =
+					speedRegions.find(
+						(region) => midpointMs >= region.startMs && midpointMs < region.endMs,
+					)?.speed ?? 1;
+			}
 			if (!isSafeFiltergraphSpeed(speed)) {
 				return [];
 			}
