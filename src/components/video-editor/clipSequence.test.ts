@@ -168,3 +168,60 @@ describe("connected effect destinations", () => {
 		);
 	});
 });
+
+// Keep the pre-indexing full scan as an independent oracle for the edit matrix.
+it("matches the original effect bounds across cuts, speed changes and repeated IDs", () => {
+	const before = Array.from({ length: 6 }, (_, i) => ({
+		id: String(i),
+		startMs: i * 1000,
+		endMs: (i + 1) * 1000,
+		sourceStartMs: i * 4000,
+		speed: i % 2 ? 0.5 : 2,
+	}));
+	const effects = Array.from({ length: 23 }, (_, i) => ({
+		id: String(i),
+		startMs: i * 250,
+		endMs: i * 250 + [1, 500, 2200][i % 3],
+	}));
+	for (const speed of [0.25, 1, 4]) {
+		for (const order of [
+			[0, 1, 2, 3, 4, 5],
+			[4, 2, 1, 5],
+			[3, 2, 3, 4, 1],
+			[5, 0],
+		]) {
+			const after = order.map((index, i) => ({
+				...before[index],
+				speed,
+				startMs: i * 1000,
+				endMs: (i + 1) * 1000,
+				sourceStartMs: before[index].sourceStartMs + (i % 2) * 125,
+			}));
+			const expected = effects.flatMap((effect) => {
+				const retained = before.flatMap((clip) => {
+					const next = after.find((item) => item.id === clip.id);
+					const start = Math.max(effect.startMs, clip.startMs);
+					const end = Math.min(effect.endMs, clip.endMs);
+					if (!next || end <= start) return [];
+					const map = (time: number) => {
+						const source = clip.sourceStartMs + (time - clip.startMs) * clip.speed;
+						const target = next.startMs + (source - next.sourceStartMs) / next.speed;
+						return Math.round(Math.max(next.startMs, Math.min(next.endMs, target)));
+					};
+					const startMs = map(start);
+					const endMs = map(end);
+					return endMs > startMs ? [{ startMs, endMs }] : [];
+				});
+				if (!retained.length) return [];
+				return [
+					{
+						...effect,
+						startMs: Math.min(...retained.map((span) => span.startMs)),
+						endMs: Math.max(...retained.map((span) => span.endMs)),
+					},
+				];
+			});
+			expect(rippleRegions(effects, before, after)).toEqual(expected);
+		}
+	}
+});
