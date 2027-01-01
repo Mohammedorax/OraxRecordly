@@ -236,8 +236,9 @@ export function startWindowBoundsCapture() {
 				setSelectedWindowBounds(null);
 				return;
 			}
-			// A closed HWND or unavailable helper must not start a process on every tick.
-			if (trackWindow && !bounds)
+			// Replace a stalled, previously responsive helper on the next tick. A fresh
+			// helper cannot bypass backoff until it has returned valid bounds.
+			if (trackWindow && !bounds && !windowsProbe.warmTimeout)
 				retryAt = performance.now() + WINDOW_BOUNDS_POLL_INTERVAL_MS;
 			setSelectedWindowBounds(bounds);
 		} finally {

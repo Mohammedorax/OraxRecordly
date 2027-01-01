@@ -221,3 +221,35 @@ it("allows cold startup but expires a frozen warm query within half a second", a
 	expect(child.kill).toHaveBeenCalledOnce();
 	probe.stop();
 });
+
+it("replaces a frozen warm helper once, then backs off after cold failure or a closed window", async () => {
+	const platform = process.platform;
+	Object.defineProperty(process, "platform", { value: "win32" });
+	vi.useFakeTimers();
+	try {
+		const first = mockWorker();
+		setSelectedSource(source);
+		startWindowBoundsCapture();
+		first.stdout.write('{"x":10,"y":40,"width":800,"height":600}\n');
+		const replacement = mockWorker();
+		await vi.advanceTimersByTimeAsync(600);
+		expect(first.kill).toHaveBeenCalledOnce();
+		expect(spawn).toHaveBeenCalledTimes(2);
+		expect(selectedWindowBounds).toBeNull();
+		await vi.advanceTimersByTimeAsync(5800);
+		expect(replacement.kill).toHaveBeenCalledOnce();
+		expect(spawn).toHaveBeenCalledTimes(2);
+		const closed = mockWorker();
+		await vi.advanceTimersByTimeAsync(250);
+		expect(spawn).toHaveBeenCalledTimes(3);
+		closed.stdout.write('{"x":10,"y":40,"width":800,"height":600}\n');
+		await vi.advanceTimersByTimeAsync(40);
+		closed.emit("exit");
+		await vi.advanceTimersByTimeAsync(950);
+		expect(spawn).toHaveBeenCalledTimes(3);
+	} finally {
+		stopWindowBoundsCapture();
+		setSelectedSource(null);
+		Object.defineProperty(process, "platform", { value: platform });
+	}
+});

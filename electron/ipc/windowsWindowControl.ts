@@ -167,6 +167,7 @@ function startBoundsWorker(windowId: number) {
 	let pending: ((bounds: WindowBounds | null) => void) | null = null;
 	let closed = false;
 	let ready = false;
+	let warmTimeout = false;
 	function stop() {
 		if (closed) return;
 		closed = true;
@@ -184,6 +185,9 @@ function startBoundsWorker(windowId: number) {
 	return {
 		windowId,
 		stop,
+		get warmTimeout() {
+			return warmTimeout;
+		},
 		get closed() {
 			return closed;
 		},
@@ -191,7 +195,13 @@ function startBoundsWorker(windowId: number) {
 			return new Promise<WindowBounds | null>((resolve) => {
 				if (closed || pending) return resolve(null);
 				// Compilation needs a longer startup allowance than a live HWND query.
-				const timeout = setTimeout(stop, ready ? 500 : 5000);
+				const timeout = setTimeout(
+					() => {
+						warmTimeout = ready;
+						stop();
+					},
+					ready ? 500 : 5000,
+				);
 				pending = (result) => {
 					clearTimeout(timeout);
 					pending = null;
@@ -212,6 +222,9 @@ export function createWindowsBoundsProbe() {
 	}
 	return {
 		stop,
+		get warmTimeout() {
+			return worker?.warmTimeout === true;
+		},
 		async read(source: SelectedSource) {
 			const id = parseWindowId(source.id);
 			if (worker?.windowId !== id || worker?.closed) stop();
