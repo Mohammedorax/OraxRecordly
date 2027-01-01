@@ -1,7 +1,7 @@
 import { useTimelineContext } from "dnd-timeline";
 import { createContext, type ReactNode, useContext, useMemo } from "react";
 import type { DndEngineConfig } from "../dnd/engine";
-import { type ClipPresentation, getClipDisplaySpan } from "./clipPresentation";
+import { buildClipPresentations, type ClipPresentation } from "./clipPresentation";
 import { CLIP_ROW_ID } from "./constants";
 import type { TimelineRegionSpan } from "./timelineTypes";
 
@@ -39,10 +39,7 @@ export function TimelinePresentation({
 		return {
 			regions,
 			previewConfig: { totalMs, minItemDurationMs, hasOverlap, allRegionSpans: regions },
-			clips: spans.map((span) => ({
-				span,
-				displaySpan: getClipDisplaySpan(span, spans, pixelsToValue(1)),
-			})),
+			clips: buildClipPresentations(spans, pixelsToValue(1)),
 		};
 	}, [regions, pixelsToValue, totalMs, minItemDurationMs, hasOverlap]);
 	return <Context.Provider value={value}>{children}</Context.Provider>;
