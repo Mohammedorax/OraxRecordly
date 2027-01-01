@@ -35,25 +35,27 @@ export function CropControl({ videoElement, cropRegion, onCropChange }: CropCont
 		canvas.width = videoElement.videoWidth || 1920;
 		canvas.height = videoElement.videoHeight || 1080;
 
-		let animationFrameId = 0;
-		let isCancelled = false;
-
+		// Keep the playback loop, but wake a paused canvas only when its frame can
+		// change. Coalesce events such as pause + ended into one final draw.
+		let animationFrameId: number | null = null;
+		const schedule = () => {
+			if (animationFrameId === null) animationFrameId = requestAnimationFrame(draw);
+		};
 		const draw = () => {
-			if (isCancelled) {
-				return;
-			}
-
+			animationFrameId = null;
 			if (videoElement.readyState >= 2) {
 				ctx.clearRect(0, 0, canvas.width, canvas.height);
 				ctx.drawImage(videoElement, 0, 0, canvas.width, canvas.height);
 			}
-			animationFrameId = requestAnimationFrame(draw);
+			if (!videoElement.paused && !videoElement.ended) schedule();
 		};
 
-		animationFrameId = requestAnimationFrame(draw);
+		const events = ["loadeddata", "seeked", "play", "pause", "ended", "resize"];
+		for (const event of events) videoElement.addEventListener(event, schedule);
+		schedule();
 		return () => {
-			isCancelled = true;
-			cancelAnimationFrame(animationFrameId);
+			for (const event of events) videoElement.removeEventListener(event, schedule);
+			if (animationFrameId !== null) cancelAnimationFrame(animationFrameId);
 		};
 	}, [videoElement]);
 
