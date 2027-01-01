@@ -95,21 +95,30 @@ export function rippleRegions<T extends { startMs: number; endMs: number }>(
 	before: ClipRegion[],
 	after: ClipRegion[],
 ): T[] {
+	if (!regions.length || !before.length || !after.length) return [];
+	// Preserve the first match for duplicate IDs, just like the original find.
+	const destinations = new Map<string, ClipRegion>();
+	for (const clip of after) {
+		if (!destinations.has(clip.id)) destinations.set(clip.id, clip);
+	}
 	return regions.flatMap((region) => {
-		const retainedSpans = before.flatMap((clip) => {
-			const next = after.find((candidate) => candidate.id === clip.id);
+		// Reordering can reverse the original endpoints. Bound all retained
+		// segments, dropping any that collapse after trimming or rounding.
+		let startMs = Infinity;
+		let endMs = -Infinity;
+		for (const clip of before) {
 			const start = Math.max(region.startMs, clip.startMs);
 			const end = Math.min(region.endMs, clip.endMs);
-			if (!next || end <= start) return [];
-			const startMs = mapWithinClip(start, clip, next);
-			const endMs = mapWithinClip(end, clip, next);
-			return endMs > startMs ? [{ startMs, endMs }] : [];
-		});
-		if (retainedSpans.length === 0) return [];
-		// Reordering can reverse the original endpoints. Include every retained
-		// segment instead of deleting the effect because its endpoints inverted.
-		const startMs = Math.min(...retainedSpans.map((span) => span.startMs));
-		const endMs = Math.max(...retainedSpans.map((span) => span.endMs));
-		return [{ ...region, startMs, endMs }];
+			if (end <= start) continue;
+			const next = destinations.get(clip.id);
+			if (!next) continue;
+			const mappedStart = mapWithinClip(start, clip, next);
+			const mappedEnd = mapWithinClip(end, clip, next);
+			if (mappedEnd > mappedStart) {
+				startMs = Math.min(startMs, mappedStart);
+				endMs = Math.max(endMs, mappedEnd);
+			}
+		}
+		return endMs > startMs ? [{ ...region, startMs, endMs }] : [];
 	});
 }
