@@ -56,3 +56,29 @@ describe("caption timeline projection", () => {
 		});
 	});
 });
+
+it("matches a full scan across shared edges, reused footage, speeds, overlaps and unordered cues", () => {
+	const timeline = [
+		{ id: "late", startMs: 5000, endMs: 6000, sourceStartMs: 1000, speed: 0.5 },
+		{ id: "first", startMs: 0, endMs: 1000, sourceStartMs: 2000, speed: 2 },
+		{ id: "repeat", startMs: 1000, endMs: 3000, sourceStartMs: 1000, speed: 1 },
+	];
+	const ordered = Array.from({ length: 32 }, (_, i) => ({
+		id: "cue" + i,
+		startMs: i * 250,
+		endMs: i * 250 + 500,
+		text: "example",
+	}));
+	const nested = [{ ...ordered[0], endMs: 6000 }, ...ordered.slice(1)];
+	for (const cues of [ordered, nested, [...ordered].reverse(), []]) {
+		const expected = [timeline[1], timeline[2], timeline[0]].flatMap((clip) =>
+			projectCaptionCues(cues, [clip]),
+		);
+		const actual = projectCaptionCues(cues, timeline);
+		expect(actual).toEqual(expected);
+		for (const [i, fragment] of actual.entries()) {
+			expect(fragment.sourceCue).toBe(expected[i].sourceCue);
+			expect(fragment.clip).toBe(expected[i].clip);
+		}
+	}
+});
