@@ -49,3 +49,44 @@ it("preserves audio placement across a large reordered sequence", () => {
 		clips.map((c) => c.startMs + 0.5),
 	);
 });
+
+it("keeps anchor positions and audio durations across seeded edits", () => {
+	let seed = 73;
+	function pick(limit: number) {
+		seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+		return Math.floor((seed / 2 ** 32) * limit);
+	}
+	const speeds = [0.25, 0.5, 1, 1.5, 2, 4];
+	for (let edit = 0; edit < 100; edit++) {
+		const before = Array.from({ length: 20 }, (_, i) => ({
+			id: String(i),
+			startMs: i * 1000,
+			endMs: (i + 1) * 1000 - pick(400),
+			sourceStartMs: pick(80000),
+			speed: speeds[pick(speeds.length)],
+		}));
+		const kept = before
+			.filter(() => pick(4) !== 0)
+			.map((c) => ({ ...c, speed: speeds[pick(speeds.length)] }));
+		for (let i = kept.length - 1; i > 0; i--) {
+			const j = pick(i + 1);
+			[kept[i], kept[j]] = [kept[j], kept[i]];
+		}
+		const after = packClipSequence(kept);
+		const audio = before.flatMap((c) =>
+			[c.startMs, c.endMs, pick(22000)].map((startMs) => ({
+				startMs,
+				endMs: startMs + 1 + pick(5000),
+				sourceStartMs: pick(1000),
+				volume: 0.7,
+			})),
+		);
+		const result = rippleRegionAnchors(audio, before, after);
+		expect(result.map((r) => r.startMs)).toEqual(
+			audio.map((r) => mapClipSequenceTime(r.startMs, before, after)),
+		);
+		expect(result.map((r) => r.endMs - r.startMs)).toEqual(
+			audio.map((r) => r.endMs - r.startMs),
+		);
+	}
+});
