@@ -1435,9 +1435,27 @@ export class ModernVideoExporter {
 			speed: number;
 		}> = [];
 
+		// Kept ranges and their midpoints advance in source order. Only discard
+		// past edits on disjoint, ordered tracks; overlaps retain input priority.
+		const ordered = normalizedSpeedRegions.every(
+			(region, i) => i === 0 || normalizedSpeedRegions[i - 1].endMs <= region.startMs,
+		);
+		let first = 0;
+		const advanceTo = (timeMs: number) => {
+			while (
+				first < normalizedSpeedRegions.length &&
+				normalizedSpeedRegions[first].endMs <= timeMs
+			) {
+				first++;
+			}
+		};
+
 		for (const keptRange of this.buildNativeTrimSegments(sourceDurationMs)) {
 			const boundaries = new Set<number>([keptRange.startMs, keptRange.endMs]);
-			for (const speedRegion of normalizedSpeedRegions) {
+			if (ordered) advanceTo(keptRange.startMs);
+			for (let i = first; i < normalizedSpeedRegions.length; i++) {
+				const speedRegion = normalizedSpeedRegions[i];
+				if (ordered && speedRegion.startMs >= keptRange.endMs) break;
 				const startMs = Math.max(keptRange.startMs, speedRegion.startMs);
 				const endMs = Math.min(keptRange.endMs, speedRegion.endMs);
 				if (endMs - startMs > 0.5) {
@@ -1455,14 +1473,18 @@ export class ModernVideoExporter {
 				}
 
 				const midpointMs = startMs + (endMs - startMs) / 2;
-				const speedRegion = normalizedSpeedRegions.find(
-					(region) => midpointMs >= region.startMs && midpointMs < region.endMs,
-				);
-				sourceSegments.push({
-					startMs,
-					endMs,
-					speed: speedRegion?.speed ?? 1,
-				});
+				let speed = 1;
+				if (ordered) {
+					advanceTo(midpointMs);
+					const candidate = normalizedSpeedRegions[first];
+					if (candidate && candidate.startMs <= midpointMs) speed = candidate.speed;
+				} else {
+					speed =
+						normalizedSpeedRegions.find(
+							(region) => midpointMs >= region.startMs && midpointMs < region.endMs,
+						)?.speed ?? 1;
+				}
+				sourceSegments.push({ startMs, endMs, speed });
 			}
 		}
 
