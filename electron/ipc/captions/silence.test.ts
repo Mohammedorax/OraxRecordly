@@ -139,3 +139,32 @@ describe("resegmentCuesBySilence", () => {
 		);
 	});
 });
+
+it("retains shared regions when overlapping Arabic cues cross a pause and skips exact silence", () => {
+	const cues = [
+		{ id: "after", startMs: 4000, endMs: 5000, text: "الختام" },
+		{ id: "silence", startMs: 1000, endMs: 4000, text: "ضوضاء" },
+		{ id: "wide", startMs: 0, endMs: 5000, text: "واحد اثنان ثلاثة أربعة" },
+		{ id: "inside", startMs: 500, endMs: 1000, text: "هنا" },
+	];
+	expect(
+		resegmentCuesBySilence(cues, [{ startMs: 1000, endMs: 4000 }], { edgePadMs: 0 }),
+	).toEqual([
+		{ id: "caption-1", startMs: 0, endMs: 1000, text: "واحد اثنان هنا" },
+		{ id: "caption-2", startMs: 4000, endMs: 5000, text: "ثلاثة أربعة الختام" },
+	]);
+});
+
+it("revisits earlier speech if an invalid timestamp disrupted cue ordering", () => {
+	const cues = [
+		{ id: "a", startMs: 0, endMs: 500, text: "first" },
+		{ id: "b", startMs: 8000, endMs: 8200, text: "last" },
+		{ id: "bad", startMs: NaN, endMs: 8300, text: "invalid" },
+		{ id: "wide", startMs: 250, endMs: 8500, text: "A B C D" },
+	];
+	expect(
+		resegmentCuesBySilence(cues, [{ startMs: 1000, endMs: 7500 }], { edgePadMs: 0 }).map(
+			(c) => c.text,
+		),
+	).toEqual(["first A B", "last C D"]);
+});
