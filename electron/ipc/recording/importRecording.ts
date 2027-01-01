@@ -112,9 +112,19 @@ export async function importRecording(
 	recordingPath: string,
 	signal?: AbortSignal,
 ): Promise<RecordingImportResult> {
-	const entry = (await listRecordings()).find((entry) => entry.path === recordingPath);
+	const candidates = await listRecordings(false, new Set([recordingPath, currentPath]));
+	const entry = candidates.find((item) => item.path === recordingPath);
 	if (!entry) throw new Error("Recording is no longer in Videos");
-	const current = await resolveApprovedLocalMediaPath(currentPath);
+	let current = await resolveApprovedLocalMediaPath(currentPath);
+	// The current source may use a Windows case alias or a junction to a custom
+	// library. Only retry approval through a matching, eligible directory entry.
+	if (!current) {
+		const canonical = await fs.realpath(currentPath).catch(() => null);
+		if (canonical && canonical !== currentPath) {
+			await listRecordings(false, new Set([canonical]));
+			current = await resolveApprovedLocalMediaPath(currentPath);
+		}
+	}
 	if (!current) throw new Error("Current video is no longer available");
 	const server = getMediaServerBaseUrl();
 	if (!server) throw new Error("Media server is not ready");
