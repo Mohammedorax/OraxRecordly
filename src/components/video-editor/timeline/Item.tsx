@@ -18,6 +18,7 @@ import { ClipFilmstrip } from "./components/filmstrip/ClipFilmstrip";
 import AudioWaveform from "./components/waveform/AudioWaveform";
 import {
 	type ClipPresentation,
+	createSnapTargetReader,
 	getRegionDisplaySpan,
 	getTimeAtClipSeam,
 	snapRegionSpan,
@@ -106,18 +107,12 @@ export default function Item({
 		? getRegionDisplaySpan(span, clipPresentation)
 		: (suppliedDisplaySpan ?? span);
 	const nodeRef = useRef<HTMLDivElement | null>(null);
-	const targets = useMemo(
-		() => [
-			...new Set(
-				presentation.regions
-					.filter((region) => region.id !== id)
-					.flatMap((region) => [region.start, region.end]),
-			),
-		],
+	const getTargets = useMemo(
+		() => createSnapTargetReader(presentation.regions, id),
 		[presentation.regions, id],
 	);
 	const snap = (next: Span, edge?: "start" | "end") =>
-		snapRegionSpan(next, targets, presentation.clips, timeline.pixelsToValue(1), edge);
+		snapRegionSpan(next, getTargets(), presentation.clips, timeline.pixelsToValue(1), edge);
 	const getMediaSpanFromDrag: GetSpanFromDragEvent = (event) => {
 		if (!("delta" in event)) return span;
 		const dragged = timeline.getSpanFromDragEvent(event);
