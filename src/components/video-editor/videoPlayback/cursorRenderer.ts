@@ -829,6 +829,7 @@ type CursorSampleLookup = {
 	timeMs: number;
 	sorted: boolean;
 	lowerIndex: number;
+	sampleCount: number;
 	interactionSample: CursorTelemetryPoint | null;
 	stableCursorType: CursorAssetKey;
 };
@@ -886,8 +887,10 @@ function findInteractionSampleFrom(
 	samples: CursorTelemetryPoint[],
 	timeMs: number,
 	startIndex: number,
+	previous: CursorSampleLookup | null,
 ) {
-	for (let index = startIndex; index >= 0; index -= 1) {
+	const previousIndex = previous?.lowerIndex ?? -1;
+	for (let index = startIndex; index > previousIndex; index -= 1) {
 		const sample = samples[index];
 		if (sample.timeMs > timeMs) {
 			continue;
@@ -898,7 +901,7 @@ function findInteractionSampleFrom(
 		}
 	}
 
-	return null;
+	return previous?.interactionSample ?? null;
 }
 
 function findStableCursorTypeFrom(
@@ -936,22 +939,33 @@ function resolveCursorSampleLookup(
 	const sorted = isCursorSampleArraySorted(samples);
 	const lowerIndex = findLatestSampleIndex(samples, timeMs, sorted ? lookup : null);
 
-	lookup.timeMs = timeMs;
-	lookup.sorted = sorted;
-	lookup.lowerIndex = lowerIndex;
+	// On forward playback the earlier prefix is already resolved, including when it
+	// contains no clicks. Before the first sample lowerIndex is 0 but not yet eligible.
+	const reusePrefix =
+		sorted &&
+		lookup.sorted &&
+		lookup.sampleCount === samples.length &&
+		lookup.timeMs <= timeMs &&
+		lookup.lowerIndex >= 0 &&
+		samples[lookup.lowerIndex].timeMs <= lookup.timeMs;
 	lookup.interactionSample = findInteractionSampleFrom(
 		samples,
 		timeMs,
 		// Sorted samples hold no candidate past lowerIndex, so the shortened scan selects the
 		// same sample the original full scan did.
 		sorted ? lowerIndex : samples.length - 1,
+		reusePrefix ? lookup : null,
 	);
+	lookup.timeMs = timeMs;
+	lookup.sorted = sorted;
+	lookup.lowerIndex = lowerIndex;
+	lookup.sampleCount = samples.length;
 	lookup.stableCursorType = findStableCursorTypeFrom(samples, timeMs, lowerIndex);
 }
 
 function getCursorSampleLookup(samples: CursorTelemetryPoint[], timeMs: number) {
 	const cached = cursorSampleLookups.get(samples);
-	if (cached && cached.timeMs === timeMs) {
+	if (cached && cached.timeMs === timeMs && cached.sampleCount === samples.length) {
 		return cached;
 	}
 
@@ -959,6 +973,7 @@ function getCursorSampleLookup(samples: CursorTelemetryPoint[], timeMs: number) 
 		timeMs: Number.NaN,
 		sorted: false,
 		lowerIndex: -1,
+		sampleCount: 0,
 		interactionSample: null,
 		stableCursorType: "arrow",
 	};
@@ -1147,7 +1162,7 @@ function drawClickEffectOnCanvas(
 	ctx.restore();
 }
 
-function getCursorVisualState(
+export function getCursorVisualState(
 	samples: CursorTelemetryPoint[],
 	timeMs: number,
 	clickBounceDuration: number,
