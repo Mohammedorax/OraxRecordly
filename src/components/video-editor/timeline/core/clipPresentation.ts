@@ -83,6 +83,41 @@ export function getRegionDisplaySpan(span: Span, clips: ClipPresentation[]): Spa
 	};
 }
 
+// A drag projects every target against the same preview. Only ordered,
+// non-overlapping clips have an unambiguous binary lookup.
+function snapTargetProjector(clips: ClipPresentation[]) {
+	let previousEnd = -Infinity;
+	for (const { span } of clips) {
+		if (
+			!Number.isFinite(span.start) ||
+			!Number.isFinite(span.end) ||
+			span.start < previousEnd ||
+			span.end <= span.start
+		)
+			return getPlayheadDisplayTime;
+		previousEnd = span.end;
+	}
+	return orderedTargetTime;
+}
+
+function orderedTargetTime(time: number, clips: ClipPresentation[], side: "start" | "end") {
+	let low = 0;
+	let high = clips.length;
+	while (low < high) {
+		const mid = Math.floor((low + high) / 2);
+		if (clips[mid].span.end < time) low = mid + 1;
+		else high = mid;
+	}
+	let clip = clips[low];
+	if (!clip || time < clip.span.start || !Number.isFinite(time)) return time;
+	// At a shared seam the start grip belongs to the right clip and the end
+	// grip to the left. At an isolated end both grips follow the left clip.
+	if (side === "start" && time === clip.span.end && clips[low + 1]?.span.start === time) {
+		clip = clips[low + 1];
+	}
+	return mapSpanTime(time, clip.span, clip.displaySpan);
+}
+
 /** A small screen-space magnet; moving farther away releases it without changing duration. */
 export function snapRegionSpan(
 	span: Span,
@@ -92,12 +127,13 @@ export function snapRegionSpan(
 	edge?: "start" | "end",
 ): Span {
 	if (!(msPerPixel > 0)) return span;
+	const projectTarget = targets.length > 1 ? snapTargetProjector(clips) : getPlayheadDisplayTime;
 	let best = 8 * msPerPixel;
 	let delta = 0;
 	for (const side of edge ? [edge] : (["start", "end"] as const)) {
 		const position = getPlayheadDisplayTime(span[side], clips, side);
 		for (const target of targets) {
-			const distance = Math.abs(position - getPlayheadDisplayTime(target, clips, side));
+			const distance = Math.abs(position - projectTarget(target, clips, side));
 			if (distance <= best) {
 				best = distance;
 				delta = target - span[side];
