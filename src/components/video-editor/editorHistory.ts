@@ -187,44 +187,57 @@ export function recordEditorHistorySnapshot(
 	return "recorded";
 }
 
+function moveEditorHistory(
+	stack: EditorHistoryStack,
+	fallbackCurrent: EditorHistorySnapshot,
+	direction: "undo" | "redo",
+): EditorHistorySnapshot | null {
+	const from = direction === "undo" ? stack.past : stack.future;
+	const to = direction === "undo" ? stack.future : stack.past;
+	if (!from.length) return null;
+	const current = stack.current ?? cloneEditorHistorySnapshot(fallbackCurrent);
+	const budget = getBudget(stack);
+	const target = from.pop();
+	if (!target) return null;
+
+	budget.adjust(target, -1);
+	retain(budget, to, current);
+	stack.current = target;
+	return target;
+}
+
 export function undoEditorHistoryStack(
 	stack: EditorHistoryStack,
 	fallbackCurrent: EditorHistorySnapshot,
 ): EditorHistorySnapshot | null {
-	if (stack.past.length === 0) {
-		return null;
-	}
-
-	const current = stack.current ?? cloneEditorHistorySnapshot(fallbackCurrent);
-	const budget = getBudget(stack);
-	const previous = stack.past.pop();
-	if (!previous) {
-		return null;
-	}
-
-	budget.adjust(previous, -1);
-	retain(budget, stack.future, current);
-	stack.current = previous;
-	return cloneEditorHistorySnapshot(previous);
+	const previous = moveEditorHistory(stack, fallbackCurrent, "undo");
+	return previous ? cloneEditorHistorySnapshot(previous) : null;
 }
 
 export function redoEditorHistoryStack(
 	stack: EditorHistoryStack,
 	fallbackCurrent: EditorHistorySnapshot,
 ): EditorHistorySnapshot | null {
-	if (stack.future.length === 0) {
-		return null;
-	}
+	const next = moveEditorHistory(stack, fallbackCurrent, "redo");
+	return next ? cloneEditorHistorySnapshot(next) : null;
+}
 
-	const current = stack.current ?? cloneEditorHistorySnapshot(fallbackCurrent);
-	const budget = getBudget(stack);
-	const next = stack.future.pop();
-	if (!next) {
-		return null;
-	}
-
-	budget.adjust(next, -1);
-	retain(budget, stack.past, current);
-	stack.current = next;
-	return cloneEditorHistorySnapshot(next);
+/**
+ * For the immutable React editor only. Keep the captions already on screen when
+ * both snapshots share that exact array. A pending edit, changed caption track,
+ * or stale render takes the full copy path. Other fields stay isolated.
+ */
+export function restoreLiveEditorHistory(
+	stack: EditorHistoryStack,
+	live: EditorHistorySnapshot,
+	direction: "undo" | "redo",
+): EditorHistorySnapshot | null {
+	const current = stack.current;
+	const target = moveEditorHistory(stack, live, direction);
+	if (!target) return null;
+	if (current?.autoCaptions !== live.autoCaptions || target.autoCaptions !== live.autoCaptions)
+		return cloneEditorHistorySnapshot(target);
+	const restored = cloneEditorHistorySnapshot({ ...target, autoCaptions: [] });
+	restored.autoCaptions = live.autoCaptions;
+	return restored;
 }
