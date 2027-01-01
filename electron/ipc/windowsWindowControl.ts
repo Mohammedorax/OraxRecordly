@@ -1,4 +1,5 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { HIDDEN_WINDOW_OPTIONS } from "../childProcess";
 import type { SelectedSource, WindowBounds } from "./types";
@@ -53,16 +54,8 @@ export async function bringWindowsWindowForward(windowId: number): Promise<void>
 	);
 }
 
-export async function resolveWindowsWindowBounds(
-	source: SelectedSource,
-): Promise<WindowBounds | null> {
-	const windowId = parseWindowId(source.id);
-	const windowTitle =
-		typeof source.windowTitle === "string" ? source.windowTitle.trim() : source.name.trim();
-
-	if (!windowId && !windowTitle) return null;
-
-	const script = [
+function buildBoundsScript(repeat: boolean) {
+	return [
 		"$windowId = $env:RECORDLY_WINDOW_ID",
 		"$windowTitle = $env:RECORDLY_WINDOW_TITLE",
 		'Add-Type -TypeDefinition @"',
@@ -83,6 +76,16 @@ export async function resolveWindowsWindowBounds(
 		"  public static extern int DwmGetWindowAttribute(IntPtr hWnd, int attribute, out RECT rect, int size);",
 		'  [DllImport("user32.dll")]',
 		"  public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr dpiContext);",
+		"  public static void Report(IntPtr hwnd, bool repeat) {",
+		"    SetThreadDpiAwarenessContext(new IntPtr(-4));",
+		"    RECT r;",
+		"    int size = Marshal.SizeOf(typeof(RECT));",
+		'    while (!repeat || Console.ReadLine() == "probe") {',
+		"      if (DwmGetWindowAttribute(hwnd, 9, out r, size) != 0 && !GetWindowRect(hwnd, out r)) return;",
+		String.raw`      Console.WriteLine(String.Format(System.Globalization.CultureInfo.InvariantCulture, "{{\"x\":{0},\"y\":{1},\"width\":{2},\"height\":{3}}}", r.Left, r.Top, r.Right-r.Left, r.Bottom-r.Top));`,
+		"      if (!repeat) return;",
+		"    }",
+		"  }",
 		"}",
 		'"@',
 		"$handle = [Int64]0",
@@ -93,17 +96,23 @@ export async function resolveWindowsWindowBounds(
 		"  if ($matchingProcess) { $handle = $matchingProcess.MainWindowHandle.ToInt64() }",
 		"}",
 		"if ($handle -le 0) { exit 1 }",
-		"$rect = New-Object RecordlyWindowBounds+RECT",
-		"[RecordlyWindowBounds]::SetThreadDpiAwarenessContext([IntPtr](-4)) | Out-Null",
-		"$dwmResult = [RecordlyWindowBounds]::DwmGetWindowAttribute([IntPtr]$handle, 9, [ref]$rect, [Runtime.InteropServices.Marshal]::SizeOf($rect))",
-		"if ($dwmResult -ne 0 -and -not [RecordlyWindowBounds]::GetWindowRect([IntPtr]$handle, [ref]$rect)) { exit 1 }",
-		"@{ x = $rect.Left; y = $rect.Top; width = $rect.Right - $rect.Left; height = $rect.Bottom - $rect.Top } | ConvertTo-Json -Compress",
+		`[RecordlyWindowBounds]::Report([IntPtr]$handle, $${repeat})`,
 	].join("\n");
+}
+
+export async function resolveWindowsWindowBounds(
+	source: SelectedSource,
+): Promise<WindowBounds | null> {
+	const windowId = parseWindowId(source.id);
+	const windowTitle =
+		typeof source.windowTitle === "string" ? source.windowTitle.trim() : source.name.trim();
+
+	if (!windowId && !windowTitle) return null;
 
 	try {
 		const { stdout } = await execFileAsync(
 			"powershell.exe",
-			["-NoProfile", "-Command", script],
+			["-NoProfile", "-Command", buildBoundsScript(false)],
 			{
 				...HIDDEN_WINDOW_OPTIONS,
 				timeout: 5000,
@@ -114,8 +123,22 @@ export async function resolveWindowsWindowBounds(
 				},
 			},
 		);
+		return parseBounds(stdout);
+	} catch {
+		return null;
+	}
+}
+
+function parseBounds(stdout: string): WindowBounds | null {
+	try {
 		const bounds = JSON.parse(stdout) as WindowBounds;
-		if (!bounds || bounds.width <= 0 || bounds.height <= 0) return null;
+		if (
+			!bounds ||
+			![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite) ||
+			bounds.width <= 0 ||
+			bounds.height <= 0
+		)
+			return null;
 
 		const electronScreen = getScreen();
 		return typeof electronScreen.screenToDipPoint === "function"
@@ -124,4 +147,96 @@ export async function resolveWindowsWindowBounds(
 	} catch {
 		return null;
 	}
+}
+
+// One fixed HWND per helper. stdin only accepts a literal trigger, never code or titles.
+function startBoundsWorker(windowId: number) {
+	const child = spawn(
+		"powershell.exe",
+		["-NoProfile", "-NonInteractive", "-Command", buildBoundsScript(true)],
+		{
+			...HIDDEN_WINDOW_OPTIONS,
+			env: {
+				...process.env,
+				RECORDLY_WINDOW_ID: String(windowId),
+				RECORDLY_WINDOW_TITLE: "",
+			},
+			stdio: ["pipe", "pipe", "ignore"],
+		},
+	);
+	let pending: ((bounds: WindowBounds | null) => void) | null = null;
+	let closed = false;
+	let ready = false;
+	let warmTimeout = false;
+	function stop() {
+		if (closed) return;
+		closed = true;
+		pending?.(null);
+		if (child.exitCode === null && child.signalCode === null) child.kill();
+	}
+	child.on("error", stop);
+	child.once("exit", stop);
+	child.stdin.on("error", stop);
+	child.stdout.on("error", stop);
+	const lines = createInterface({ input: child.stdout });
+	lines.on("error", stop);
+	lines.on("line", (line) => pending?.(parseBounds(line)));
+
+	return {
+		windowId,
+		stop,
+		get warmTimeout() {
+			return warmTimeout;
+		},
+		get closed() {
+			return closed;
+		},
+		read() {
+			return new Promise<WindowBounds | null>((resolve) => {
+				if (closed || pending) return resolve(null);
+				// Compilation needs a longer startup allowance than a live HWND query.
+				const timeout = setTimeout(
+					() => {
+						warmTimeout = ready;
+						stop();
+					},
+					ready ? 500 : 5000,
+				);
+				pending = (result) => {
+					clearTimeout(timeout);
+					pending = null;
+					if (result) ready = true;
+					resolve(result);
+				};
+				child.stdin.write("probe\n");
+			});
+		},
+	};
+}
+
+export function createWindowsBoundsProbe() {
+	let worker: ReturnType<typeof startBoundsWorker> | undefined;
+	function stop() {
+		worker?.stop();
+		worker = undefined;
+	}
+	return {
+		stop,
+		get warmTimeout() {
+			return worker?.warmTimeout === true;
+		},
+		async read(source: SelectedSource) {
+			const id = parseWindowId(source.id);
+			if (worker?.windowId !== id || worker?.closed) stop();
+			// Keep title-based lookup dynamic for sources without a stable HWND.
+			if (!id) return resolveWindowsWindowBounds(source);
+			try {
+				worker ??= startBoundsWorker(id);
+				return await worker.read();
+			} catch {
+				stop();
+				return null;
+			}
+		},
+	};
 }

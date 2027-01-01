@@ -16,16 +16,13 @@ import {
 } from "../state";
 import type { NativeMacWindowSource, SelectedSource, WindowBounds } from "../types";
 import { parseWindowId } from "../utils";
-import { resolveWindowsWindowBounds } from "../windowsWindowControl";
+import { createWindowsBoundsProbe } from "../windowsWindowControl";
 
 const execFileAsync = promisify(execFile);
 
-// Resolving Windows window bounds spawns a PowerShell process that compiles C#
-// on every call (1.1-3.5s measured), so poll slowly and never let two probes
-// overlap.
 const WINDOW_BOUNDS_POLL_INTERVAL_MS = 1000;
-
-let windowBoundsProbeInFlight = false;
+const WINDOWS_TRACKING_INTERVAL_MS = 33;
+let stopActiveProbe: (() => void) | undefined;
 
 export async function getNativeMacWindowSources(options?: { maxAgeMs?: number }) {
 	if (process.platform !== "darwin") {
@@ -179,39 +176,9 @@ export function stopWindowBoundsCapture() {
 		clearInterval(windowBoundsCaptureInterval);
 		setWindowBoundsCaptureInterval(null);
 	}
+	stopActiveProbe?.();
+	stopActiveProbe = undefined;
 	setSelectedWindowBounds(null);
-}
-
-async function refreshSelectedWindowBounds() {
-	if (!selectedSource?.id?.startsWith("window:")) {
-		setSelectedWindowBounds(null);
-		return;
-	}
-
-	let bounds: WindowBounds | null = null;
-
-	if (process.platform === "darwin") {
-		bounds = await resolveMacWindowBounds(selectedSource);
-	} else if (process.platform === "win32") {
-		bounds = await resolveWindowsWindowBounds(selectedSource);
-	} else if (process.platform === "linux") {
-		bounds = await resolveLinuxWindowBounds(selectedSource);
-	}
-
-	setSelectedWindowBounds(bounds);
-}
-
-async function runWindowBoundsProbe() {
-	if (windowBoundsProbeInFlight) {
-		return;
-	}
-
-	windowBoundsProbeInFlight = true;
-	try {
-		await refreshSelectedWindowBounds();
-	} finally {
-		windowBoundsProbeInFlight = false;
-	}
 }
 
 export function startWindowBoundsCapture() {
@@ -224,14 +191,66 @@ export function startWindowBoundsCapture() {
 		return;
 	}
 
-	void runWindowBoundsProbe();
-	setWindowBoundsCaptureInterval(
-		setInterval(() => {
-			if (windowBoundsProbeInFlight) {
+	const initialId = selectedSource.id;
+	const trackWindow = process.platform === "win32" && Boolean(parseWindowId(initialId));
+	const windowsProbe = createWindowsBoundsProbe();
+	let retryAt = 0;
+	let lastTick = Date.now();
+	let active = true;
+	let inFlight = false;
+	stopActiveProbe = () => {
+		active = false;
+		windowsProbe.stop();
+	};
+
+	async function tick() {
+		if (!active) return;
+		const source = selectedSource;
+		if (process.platform === "win32" && source?.id !== initialId) {
+			startWindowBoundsCapture();
+			return;
+		}
+		if (!source?.id?.startsWith("window:")) {
+			setSelectedWindowBounds(null);
+			return;
+		}
+		// Timers can pause during sleep. Invalidate the pre-gap position even
+		// when a request is pending and its timeout has not fired yet.
+		const now = Date.now();
+		if (trackWindow && now - lastTick > WINDOW_BOUNDS_POLL_INTERVAL_MS) {
+			setSelectedWindowBounds(null);
+			retryAt = 0;
+		}
+		lastTick = now;
+		if (inFlight || performance.now() < retryAt) return;
+		inFlight = true;
+		try {
+			const bounds =
+				process.platform === "darwin"
+					? await resolveMacWindowBounds(source)
+					: process.platform === "win32"
+						? await windowsProbe.read(source)
+						: await resolveLinuxWindowBounds(source);
+			if (!active || selectedSource?.id !== source.id) return;
+			if (trackWindow && Date.now() - now > WINDOW_BOUNDS_POLL_INTERVAL_MS && bounds) {
+				setSelectedWindowBounds(null);
 				return;
 			}
+			// Replace a stalled, previously responsive helper on the next tick. A fresh
+			// helper cannot bypass backoff until it has returned valid bounds.
+			if (trackWindow && !bounds && !windowsProbe.warmTimeout)
+				retryAt = performance.now() + WINDOW_BOUNDS_POLL_INTERVAL_MS;
+			setSelectedWindowBounds(bounds);
+		} finally {
+			inFlight = false;
+		}
+	}
 
-			void runWindowBoundsProbe();
-		}, WINDOW_BOUNDS_POLL_INTERVAL_MS),
+	void tick();
+	setWindowBoundsCaptureInterval(
+		setInterval(
+			tick,
+			trackWindow ? WINDOWS_TRACKING_INTERVAL_MS : WINDOW_BOUNDS_POLL_INTERVAL_MS,
+		),
 	);
 }
