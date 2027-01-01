@@ -107,9 +107,19 @@ function getActiveRegion(
 	connectedPairs: ConnectedRegionPair[],
 	options: DominantRegionOptions,
 ) {
+	// Index once per frame. Reverse insertion preserves the first chronological
+	// match when an imported project reuses a region ID.
+	const outgoing = connectedPairs.length ? new Map<string, ConnectedRegionPair>() : null;
+	const incoming = connectedPairs.length ? new Map<string, ConnectedRegionPair>() : null;
+	for (let index = connectedPairs.length - 1; index >= 0; index -= 1) {
+		const pair = connectedPairs[index];
+		outgoing?.set(pair.currentRegion.id, pair);
+		incoming?.set(pair.nextRegion.id, pair);
+	}
+
 	const activeRegions = regions
 		.map((region) => {
-			const outgoingPair = connectedPairs.find((pair) => pair.currentRegion.id === region.id);
+			const outgoingPair = outgoing?.get(region.id);
 			if (outgoingPair) {
 				if (timeMs >= outgoingPair.transitionStart) {
 					return { region, strength: 0 };
@@ -124,7 +134,7 @@ function getActiveRegion(
 				}
 			}
 
-			const incomingPair = connectedPairs.find((pair) => pair.nextRegion.id === region.id);
+			const incomingPair = incoming?.get(region.id);
 			if (incomingPair) {
 				if (timeMs < incomingPair.transitionStart) {
 					return { region, strength: 0 };

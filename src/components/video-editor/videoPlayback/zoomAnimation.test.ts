@@ -355,6 +355,35 @@ describe("computeRegionStrength", () => {
 // ---------------------------------------------------------------------------
 
 describe("findDominantRegion", () => {
+	it("keeps the first chronological pair for repeated incoming and outgoing IDs", () => {
+		const focus = { cx: 0.5, cy: 0.5 };
+		const regions: ZoomRegion[] = [
+			{ id: "b", startMs: 12000, endMs: 15000, depth: 2, focus },
+			{ id: "a", startMs: 8000, endMs: 11000, depth: 2, focus },
+			{ id: "b", startMs: 4000, endMs: 7000, depth: 2, focus },
+			{ id: "a", startMs: 0, endMs: 3000, depth: 2, focus },
+		];
+		// Both copies share the earliest matching handoff. Ties prefer the later region.
+		expect(findDominantRegion(regions, 3499, { connectZooms: true }).region).toEqual(
+			regions[1],
+		);
+		expect(findDominantRegion(regions, 3500, { connectZooms: true }).region).toEqual(
+			regions[0],
+		);
+	});
+
+	it("recomputes links after edits and respects disabled links for overlapping regions", () => {
+		const focus = { cx: 0.5, cy: 0.5 };
+		const regions: ZoomRegion[] = [
+			{ id: "b", startMs: 1500, endMs: 7000, depth: 2, focus },
+			{ id: "a", startMs: 0, endMs: 3000, depth: 2, focus },
+		];
+		expect(findDominantRegion(regions, 3300, { connectZooms: true }).region?.id).toBe("a");
+		expect(findDominantRegion(regions, 3300, { connectZooms: false }).region?.id).toBe("b");
+		regions[1].endMs = 2500;
+		expect(findDominantRegion(regions, 3300, { connectZooms: true }).region?.id).toBe("b");
+	});
+
 	it("returns null region when no regions exist", () => {
 		const result = findDominantRegion([], 1000);
 		expect(result.region).toBeNull();
