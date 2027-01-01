@@ -57,7 +57,10 @@ function getRecordedAtMs(fileName: string, fallbackMs: number): number {
 	return Number.isFinite(parsed) && parsed > 0 ? parsed : fallbackMs;
 }
 
-export function listRecordings(includeSources = false): Promise<RecordingLibraryEntry[]> {
+export function listRecordings(
+	includeSources = false,
+	onlyPaths?: ReadonlySet<string>,
+): Promise<RecordingLibraryEntry[]> {
 	const task = mutation.then(async () => {
 		const root = await fs.realpath(await getRecordingsDir());
 		const server = getMediaServerBaseUrl();
@@ -99,6 +102,9 @@ export function listRecordings(includeSources = false): Promise<RecordingLibrary
 				)
 					continue;
 				const filePath = path.join(directory, entry.name);
+				// A targeted import still uses the directory's exact spelling, eligibility
+				// checks and recovery queue. Never stat or approve a caller-supplied path.
+				if (onlyPaths && !onlyPaths.has(filePath)) continue;
 				const stat = await fs.lstat(filePath).catch((error) => {
 					if (error.code === "ENOENT") return null;
 					throw error;
