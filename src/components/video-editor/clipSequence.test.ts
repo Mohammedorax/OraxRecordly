@@ -130,3 +130,41 @@ it("reveals footage on a clip's left edge without changing sequence order", () =
 		{ startMs: 5200, endMs: 5600 },
 	]);
 });
+
+describe("connected effect destinations", () => {
+	it("retains the first duplicate destination and ignores rounded-away spans", () => {
+		const after = [
+			{ ...clips[0], startMs: 200, endMs: 1600, sourceStartMs: 0, speed: 2 },
+			clips[0],
+		];
+		const regions = [
+			{ id: "effect", startMs: 100, endMs: 900 },
+			{ id: "tiny", startMs: 1, endMs: 2 },
+			{ id: "removed", startMs: 2800, endMs: 3000 },
+		];
+		expect(rippleRegions(regions, clips, after)).toEqual([
+			{ id: "effect", startMs: 250, endMs: 650 },
+		]);
+		expect(rippleRegions(regions, clips, [])).toEqual([]);
+	});
+	it("keeps every effect on its source when reversing a large sequence", () => {
+		const before = Array.from({ length: 1200 }, (_, i) => ({
+			id: "clip" + i,
+			startMs: i * 12000,
+			endMs: (i + 1) * 12000,
+			speed: 1,
+		}));
+		const after = packClipSequence([...before].reverse());
+		const effects = Array.from({ length: 300 }, (_, i) => ({
+			id: "zoom" + i,
+			startMs: i * 48000 + 500,
+			endMs: i * 48000 + 1500,
+		}));
+		expect(rippleRegions(effects, before, after)).toEqual(
+			effects.map((effect, i) => {
+				const startMs = (1199 - i * 4) * 12000 + 500;
+				return { ...effect, startMs, endMs: startMs + 1000 };
+			}),
+		);
+	});
+});
