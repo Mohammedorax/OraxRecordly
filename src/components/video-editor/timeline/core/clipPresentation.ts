@@ -108,3 +108,24 @@ export function snapRegionSpan(
 		? { ...span, [edge]: span[edge] + delta }
 		: { start: span.start + delta, end: span.end + delta };
 }
+
+// Only the active drag or resize needs targets. Keep their insertion order:
+// snapRegionSpan uses the last match when distances are equal.
+export function createSnapTargetReader(
+	regions: { id: string; start: number; end: number }[],
+	id: string,
+) {
+	let cached: number[] | undefined;
+	return () => {
+		if (!cached) {
+			const targets = new Set<number>();
+			for (const region of regions) {
+				if (region.id === id) continue;
+				targets.add(region.start);
+				targets.add(region.end);
+			}
+			cached = [...targets];
+		}
+		return cached;
+	};
+}
