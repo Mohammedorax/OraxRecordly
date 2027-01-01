@@ -164,6 +164,17 @@ it("tracks the selected HWND across metadata changes, source switches and rapid 
 		await vi.advanceTimersByTimeAsync(40);
 		expect(selectedWindowBounds?.x).toBe(5);
 		expect(first.stdin.read().toString()).toBe("probe\nprobe\n");
+		// Simulate a wall-clock jump without firing the pending timeout.
+		vi.setSystemTime(Date.now() + 30 * 60 * 1000);
+		await vi.advanceTimersByTimeAsync(40);
+		expect(selectedWindowBounds).toBeNull();
+		first.stdout.write(reply);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(selectedWindowBounds).toBeNull();
+		await vi.advanceTimersByTimeAsync(40);
+		first.stdout.write(reply);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(selectedWindowBounds?.x).toBe(5);
 		const next = mockWorker();
 		setSelectedSource({ ...source, id: "window:444:0" });
 		await vi.advanceTimersByTimeAsync(40);
@@ -194,4 +205,19 @@ it("tracks the selected HWND across metadata changes, source switches and rapid 
 		setSelectedSource(null);
 		Object.defineProperty(process, "platform", { value: platform });
 	}
+});
+
+it("allows cold startup but expires a frozen warm query within half a second", async () => {
+	vi.useFakeTimers();
+	const probe = createWindowsBoundsProbe();
+	const child = mockWorker();
+	const first = probe.read(source);
+	await vi.advanceTimersByTimeAsync(1500);
+	child.stdout.write('{"x":10,"y":40,"width":800,"height":600}\n');
+	expect((await first)?.x).toBe(5);
+	const pending = probe.read(source);
+	await vi.advanceTimersByTimeAsync(500);
+	expect(await pending).toBeNull();
+	expect(child.kill).toHaveBeenCalledOnce();
+	probe.stop();
 });

@@ -195,6 +195,7 @@ export function startWindowBoundsCapture() {
 	const trackWindow = process.platform === "win32" && Boolean(parseWindowId(initialId));
 	const windowsProbe = createWindowsBoundsProbe();
 	let retryAt = 0;
+	let lastTick = Date.now();
 	let active = true;
 	let inFlight = false;
 	stopActiveProbe = () => {
@@ -213,6 +214,14 @@ export function startWindowBoundsCapture() {
 			setSelectedWindowBounds(null);
 			return;
 		}
+		// Timers can pause during sleep. Invalidate the pre-gap position even
+		// when a request is pending and its timeout has not fired yet.
+		const now = Date.now();
+		if (trackWindow && now - lastTick > WINDOW_BOUNDS_POLL_INTERVAL_MS) {
+			setSelectedWindowBounds(null);
+			retryAt = 0;
+		}
+		lastTick = now;
 		if (inFlight || performance.now() < retryAt) return;
 		inFlight = true;
 		try {
@@ -223,6 +232,10 @@ export function startWindowBoundsCapture() {
 						? await windowsProbe.read(source)
 						: await resolveLinuxWindowBounds(source);
 			if (!active || selectedSource?.id !== source.id) return;
+			if (trackWindow && Date.now() - now > WINDOW_BOUNDS_POLL_INTERVAL_MS && bounds) {
+				setSelectedWindowBounds(null);
+				return;
+			}
 			// A closed HWND or unavailable helper must not start a process on every tick.
 			if (trackWindow && !bounds)
 				retryAt = performance.now() + WINDOW_BOUNDS_POLL_INTERVAL_MS;

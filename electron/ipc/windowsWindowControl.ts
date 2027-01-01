@@ -166,6 +166,7 @@ function startBoundsWorker(windowId: number) {
 	);
 	let pending: ((bounds: WindowBounds | null) => void) | null = null;
 	let closed = false;
+	let ready = false;
 	function stop() {
 		if (closed) return;
 		closed = true;
@@ -189,10 +190,12 @@ function startBoundsWorker(windowId: number) {
 		read() {
 			return new Promise<WindowBounds | null>((resolve) => {
 				if (closed || pending) return resolve(null);
-				const timeout = setTimeout(stop, 5000);
+				// Compilation needs a longer startup allowance than a live HWND query.
+				const timeout = setTimeout(stop, ready ? 500 : 5000);
 				pending = (result) => {
 					clearTimeout(timeout);
 					pending = null;
+					if (result) ready = true;
 					resolve(result);
 				};
 				child.stdin.write("probe\n");
