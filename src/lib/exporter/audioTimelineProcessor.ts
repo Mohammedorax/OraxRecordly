@@ -2,6 +2,25 @@ import type { SpeedRegion } from "@/components/video-editor/types";
 import { AudioProcessorBase } from "./audioProcessorBase";
 import type { TimelineSlice, TrimLikeRegion } from "./audioProcessorShared";
 
+// Slice midpoints only move forward. Expired regions cannot match again.
+// Keep the first unexpired region so overlapping speeds retain input priority.
+function regionCursor<T extends { startMs: number; endMs: number }>(regions: T[]) {
+	const ordered = regions.every(
+		(r, i) =>
+			Number.isFinite(r.startMs) &&
+			Number.isFinite(r.endMs) &&
+			r.startMs < r.endMs &&
+			(i === 0 || regions[i - 1].startMs <= r.startMs),
+	);
+	if (!ordered) return (time: number) => regions.find((r) => time >= r.startMs && time < r.endMs);
+	let index = 0;
+	return (time: number) => {
+		while (index < regions.length && regions[index].endMs <= time) index++;
+		const region = regions[index];
+		return region && region.startMs <= time ? region : undefined;
+	};
+}
+
 export class AudioTimelineProcessor extends AudioProcessorBase {
 	protected buildTimelineSlices(
 		sourceDurationMs: number,
@@ -24,6 +43,8 @@ export class AudioTimelineProcessor extends AudioProcessorBase {
 
 		const sorted = [...boundaries].sort((a, b) => a - b);
 		const slices: TimelineSlice[] = [];
+		const trimAt = regionCursor(trimRegions);
+		const speedAt = regionCursor(speedRegions);
 
 		for (let i = 0; i < sorted.length - 1; i++) {
 			const start = sorted[i];
@@ -32,11 +53,8 @@ export class AudioTimelineProcessor extends AudioProcessorBase {
 
 			// Skip segments entirely inside a trim region
 			const midpoint = (start + end) / 2;
-			if (this.isInTrimRegion(midpoint, trimRegions)) continue;
-
-			const speedRegion = speedRegions.find(
-				(s) => midpoint >= s.startMs && midpoint < s.endMs,
-			);
+			if (trimAt(midpoint)) continue;
+			const speedRegion = speedAt(midpoint);
 
 			slices.push({
 				sourceStartMs: start,
