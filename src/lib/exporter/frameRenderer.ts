@@ -1,6 +1,7 @@
 import { Application, Container, Graphics, Rectangle, Sprite, Texture } from "pixi.js";
 import { MotionBlurFilter } from "pixi-filters/motion-blur";
 import { ZoomBlurFilter } from "pixi-filters/zoom-blur";
+import { createCaptionLayoutCache } from "@/components/video-editor/captionLayout";
 import type { CursorEffects } from "@/components/video-editor/cursorButtons";
 import type {
 	AnnotationRegion,
@@ -261,6 +262,7 @@ export class FrameRenderer {
 	private animationState: AnimationState;
 	private motionBlurState: MotionBlurState;
 	private layoutCache: LayoutCache | null = null;
+	private captionLayoutCache = createCaptionLayoutCache();
 	private springScale: SpringState;
 	private springX: SpringState;
 	private springY: SpringState;
@@ -1317,6 +1319,7 @@ export class FrameRenderer {
 				this.config.width,
 				this.config.height,
 				timestamp / 1000,
+				this.captionLayoutCache,
 			);
 		}
 
@@ -1713,6 +1716,7 @@ export class FrameRenderer {
 	}
 
 	destroy(): void {
+		this.captionLayoutCache = createCaptionLayoutCache();
 		if (this.videoSprite) {
 			const videoTexture = this.videoSprite.texture;
 			this.videoSprite.destroy({ texture: false, textureSource: false });
