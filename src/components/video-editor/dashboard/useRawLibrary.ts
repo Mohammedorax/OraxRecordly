@@ -41,9 +41,10 @@ export function useRawLibrary(enabled: boolean) {
 			const result = await window.electronAPI.listRecordings(true);
 			if (!result.success) throw Error(result.error);
 			const names = loadNames();
+			const hidden = new Set(loadHidden());
 			setEntries(
 				result.value
-					.filter((entry) => !loadHidden().includes(entry.path))
+					.filter((entry) => !hidden.has(entry.path))
 					.map((rawSource) => ({
 						path: rawSource.path,
 						name: names[rawSource.path] || rawSource.name,
