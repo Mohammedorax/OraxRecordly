@@ -21,6 +21,7 @@ import { createWindowsBoundsProbe } from "../windowsWindowControl";
 const execFileAsync = promisify(execFile);
 
 const WINDOW_BOUNDS_POLL_INTERVAL_MS = 1000;
+const WINDOWS_TRACKING_INTERVAL_MS = 33;
 let stopActiveProbe: (() => void) | undefined;
 
 export async function getNativeMacWindowSources(options?: { maxAgeMs?: number }) {
@@ -190,7 +191,10 @@ export function startWindowBoundsCapture() {
 		return;
 	}
 
+	const initialId = selectedSource.id;
+	const trackWindow = process.platform === "win32" && Boolean(parseWindowId(initialId));
 	const windowsProbe = createWindowsBoundsProbe();
+	let retryAt = 0;
 	let active = true;
 	let inFlight = false;
 	stopActiveProbe = () => {
@@ -199,13 +203,17 @@ export function startWindowBoundsCapture() {
 	};
 
 	async function tick() {
-		if (!active || inFlight) return;
+		if (!active) return;
 		const source = selectedSource;
+		if (process.platform === "win32" && source?.id !== initialId) {
+			startWindowBoundsCapture();
+			return;
+		}
 		if (!source?.id?.startsWith("window:")) {
-			windowsProbe.stop();
 			setSelectedWindowBounds(null);
 			return;
 		}
+		if (inFlight || performance.now() < retryAt) return;
 		inFlight = true;
 		try {
 			const bounds =
@@ -214,12 +222,21 @@ export function startWindowBoundsCapture() {
 					: process.platform === "win32"
 						? await windowsProbe.read(source)
 						: await resolveLinuxWindowBounds(source);
-			if (active && selectedSource === source) setSelectedWindowBounds(bounds);
+			if (!active || selectedSource?.id !== source.id) return;
+			// A closed HWND or unavailable helper must not start a process on every tick.
+			if (trackWindow && !bounds)
+				retryAt = performance.now() + WINDOW_BOUNDS_POLL_INTERVAL_MS;
+			setSelectedWindowBounds(bounds);
 		} finally {
 			inFlight = false;
 		}
 	}
 
 	void tick();
-	setWindowBoundsCaptureInterval(setInterval(tick, WINDOW_BOUNDS_POLL_INTERVAL_MS));
+	setWindowBoundsCaptureInterval(
+		setInterval(
+			tick,
+			trackWindow ? WINDOWS_TRACKING_INTERVAL_MS : WINDOW_BOUNDS_POLL_INTERVAL_MS,
+		),
+	);
 }

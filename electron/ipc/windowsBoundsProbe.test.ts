@@ -1,3 +1,8 @@
+import { startWindowBoundsCapture, stopWindowBoundsCapture } from "./cursor/bounds";
+import { selectedWindowBounds, setSelectedSource } from "./state";
+
+vi.mock("./paths/binaries", () => ({}));
+
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
 import { createInterface } from "node:readline";
@@ -144,3 +149,49 @@ it.runIf(process.platform === "win32" && process.env.BENCH_WINDOW_BOUNDS === "1"
 	},
 	90000,
 );
+
+it("tracks the selected HWND across metadata changes, source switches and rapid restarts", async () => {
+	const platform = process.platform;
+	Object.defineProperty(process, "platform", { value: "win32" });
+	vi.useFakeTimers();
+	try {
+		const first = mockWorker();
+		setSelectedSource(source);
+		startWindowBoundsCapture();
+		setSelectedSource({ ...source, name: "Updated" });
+		const reply = '{"x":10,"y":40,"width":800,"height":600}\n';
+		first.stdout.write(reply);
+		await vi.advanceTimersByTimeAsync(40);
+		expect(selectedWindowBounds?.x).toBe(5);
+		expect(first.stdin.read().toString()).toBe("probe\nprobe\n");
+		const next = mockWorker();
+		setSelectedSource({ ...source, id: "window:444:0" });
+		await vi.advanceTimersByTimeAsync(40);
+		expect(first.kill).toHaveBeenCalledOnce();
+		first.stdout.write(reply);
+		expect(selectedWindowBounds).toBeNull();
+		next.emit("exit");
+		await vi.advanceTimersByTimeAsync(950);
+		expect(spawn).toHaveBeenCalledTimes(2);
+		const retry = mockWorker();
+		await vi.advanceTimersByTimeAsync(120);
+		expect(spawn).toHaveBeenCalledTimes(3);
+		stopWindowBoundsCapture();
+		const resumed = mockWorker();
+		startWindowBoundsCapture();
+		retry.stdout.write(reply);
+		await vi.advanceTimersByTimeAsync(40);
+		expect(selectedWindowBounds).toBeNull();
+		resumed.stdout.write(reply);
+		await vi.advanceTimersByTimeAsync(5);
+		expect(selectedWindowBounds?.x).toBe(5);
+		stopWindowBoundsCapture();
+		expect(resumed.kill).toHaveBeenCalledOnce();
+		expect(selectedWindowBounds).toBeNull();
+		expect(vi.getTimerCount()).toBe(0);
+	} finally {
+		stopWindowBoundsCapture();
+		setSelectedSource(null);
+		Object.defineProperty(process, "platform", { value: platform });
+	}
+});
