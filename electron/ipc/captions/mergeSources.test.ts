@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { mergeCaptionSources } from "./mergeSources";
-import { parseWhisperJsonCues } from "./parser";
+import { parseSrtCues, parseWhisperJsonCues } from "./parser";
 
 it("keeps system speech when the microphone has no speech", () => {
 	const system = [{ id: "s", startMs: 0, endMs: 1000, text: "System speech" }];
@@ -178,5 +178,58 @@ it("checks sound events against the original system track, including overlap and
 		"[noise]",
 		"System",
 		"[noise]",
+	]);
+});
+
+it("merges parsed Arabic Whisper and SRT cues at exact boundaries, preserving punctuation and sound labels", () => {
+	const mic = parseSrtCues(`1
+00:00:00,000 --> 00:00:00,500
+[تصفيق]
+
+2
+00:00:01,000 --> 00:00:02,000
+أهلاً بكم!
+
+3
+00:00:03,000 --> 00:00:04,000
+(ضحك)`);
+	const system = parseWhisperJsonCues(
+		JSON.stringify({
+			transcription: [
+				{
+					offsets: { from: 0, to: 3000 },
+					tokens: [
+						{ text: " صباح", offsets: { from: 0, to: 500 } },
+						{ text: " الخير", offsets: { from: 500, to: 1000 } },
+						{ text: "،", offsets: { from: 1000, to: 1000 } },
+						{ text: " تداخل", offsets: { from: 1000, to: 2000 } },
+						{ text: " كيف", offsets: { from: 2000, to: 2500 } },
+						{ text: " حالكم؟", offsets: { from: 2500, to: 3000 } },
+					],
+				},
+			],
+		}),
+	);
+	expect(
+		mergeCaptionSources(mic, system).map(({ id, startMs, endMs, text }) => [
+			id,
+			startMs,
+			endMs,
+			text,
+		]),
+	).toEqual([
+		["caption-1", 0, 1000, "صباح الخير،"],
+		["caption-2", 1000, 2000, "أهلاً بكم!"],
+		["caption-3", 2000, 3000, "كيف حالكم؟"],
+		["caption-4", 3000, 4000, "(ضحك)"],
+	]);
+	const untimed = parseSrtCues("1\n00:00:00,000 --> 00:00:03,000\nصوت النظام");
+	expect(
+		mergeCaptionSources(mic, untimed).map(({ startMs, endMs, text }) => [startMs, endMs, text]),
+	).toEqual([
+		[0, 1000, "صوت النظام"],
+		[1000, 2000, "أهلاً بكم!"],
+		[2000, 3000, "صوت النظام"],
+		[3000, 4000, "(ضحك)"],
 	]);
 });
