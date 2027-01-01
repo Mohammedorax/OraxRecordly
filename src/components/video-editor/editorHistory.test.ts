@@ -8,6 +8,7 @@ import {
 	recordEditorHistorySnapshot,
 	redoEditorHistoryStack,
 	resetEditorHistoryStack,
+	restoreLiveEditorHistory,
 	undoEditorHistoryStack,
 } from "./editorHistory";
 
@@ -188,5 +189,69 @@ describe("editorHistory", () => {
 
 		expect(snapshot.selectedZoomId).toBe("first");
 		expect(areEditorHistorySnapshotsEqual(snapshot, createSnapshot("first"))).toBe(true);
+	});
+});
+
+describe("live caption history", () => {
+	const captions = [{ id: "cue", text: "original", startMs: 0, endMs: 1000 }];
+	const first = { ...createSnapshot("1"), autoCaptions: captions };
+	const second = { ...createSnapshot("2"), autoCaptions: captions };
+	function setup(latest = second) {
+		const stack = createEditorHistoryStack();
+		recordEditorHistorySnapshot(stack, first);
+		recordEditorHistorySnapshot(stack, latest);
+		return stack;
+	}
+
+	it("keeps the editor's immutable captions while cloning every other track", () => {
+		const stack = setup();
+		const restored = restoreLiveEditorHistory(stack, second, "undo")!;
+		expect(restored.autoCaptions).toBe(captions);
+		expect(restored.zoomRegions).not.toBe(first.zoomRegions);
+		expect(restored.clipRegions).not.toBe(first.clipRegions);
+		expect(recordEditorHistorySnapshot(stack, restored, { applyingHistory: true })).toBe(
+			"applied",
+		);
+		expect(restoreLiveEditorHistory(stack, restored, "redo")?.autoCaptions).toBe(captions);
+	});
+
+	it("isolates caption changes, stale renders and detached callers", () => {
+		const edited = { ...second, autoCaptions: [{ ...captions[0], text: "edited" }] };
+		const stack = setup(edited);
+		const undo = restoreLiveEditorHistory(stack, edited, "undo")!;
+		expect(undo.autoCaptions).toEqual(captions);
+		expect(undo.autoCaptions[0]).not.toBe(captions[0]);
+		recordEditorHistorySnapshot(stack, undo, { applyingHistory: true });
+		const redo = restoreLiveEditorHistory(stack, undo, "redo")!;
+		expect(redo.autoCaptions).toEqual(edited.autoCaptions);
+		expect(redo.autoCaptions[0]).not.toBe(edited.autoCaptions[0]);
+		expect(restoreLiveEditorHistory(setup(edited), first, "undo")?.autoCaptions).not.toBe(
+			captions,
+		);
+		expect(restoreLiveEditorHistory(setup(), edited, "undo")?.autoCaptions).not.toBe(captions);
+		const detached = setup();
+		const previous = undoEditorHistoryStack(detached, second)!;
+		previous.autoCaptions[0].text = "external";
+		expect(first.autoCaptions[0].text).toBe("original");
+		expect(redoEditorHistoryStack(detached, first)?.autoCaptions[0]).not.toBe(captions[0]);
+	});
+
+	it("retains ten redo steps when non-caption edits share a large track", () => {
+		const stack = createEditorHistoryStack();
+		const shared = [{ ...captions[0], text: "x".repeat(4_000_000) }];
+		let live: EditorHistorySnapshot = first;
+		for (let i = 0; i <= 20; i++) {
+			live = { ...createSnapshot(String(i)), autoCaptions: shared };
+			recordEditorHistorySnapshot(stack, live);
+		}
+		for (const direction of ["undo", "redo"] as const) {
+			for (let i = 1; i <= 10; i++) {
+				live = restoreLiveEditorHistory(stack, live, direction)!;
+				expect(live.selectedZoomId).toBe(String(direction === "undo" ? 20 - i : 10 + i));
+				recordEditorHistorySnapshot(stack, live, { applyingHistory: true });
+			}
+		}
+		expect(stack.past).toHaveLength(20);
+		expect(stack.future).toHaveLength(0);
 	});
 });
