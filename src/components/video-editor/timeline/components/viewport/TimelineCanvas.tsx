@@ -18,7 +18,6 @@ import { useScopedT } from "@/contexts/I18nContext";
 import { cn } from "@/lib/utils";
 import {
 	type ClipPresentation,
-	getEmbeddedCaptionSpan,
 	getPlayheadDisplayTime,
 	getRegionDisplaySpan,
 	getTimeAtClipSeam,
@@ -39,6 +38,7 @@ import {
 	isAudioTrackRowId,
 } from "../../core/rows";
 import { useTimelinePresentation } from "../../core/TimelinePresentation";
+import { createTimelineSpanLookup } from "../../core/timelineSpanLookup";
 import type { TimelineRenderItem } from "../../core/timelineTypes";
 import { DEFAULT_CAPTION_DURATION_MS } from "../../hooks/actions/useTimelineCaptionActions";
 import { useTimelineAudioPeaks } from "../../hooks/useTimelineAudioPeaks";
@@ -602,13 +602,16 @@ const TimelineCanvasRows = memo(function TimelineCanvasRows({
 	}, [items]);
 
 	const { clips } = useTimelinePresentation();
-	const clipPresentation = useMemo(
-		() =>
-			clipItems.map((item) => ({
-				...item,
-				displaySpan: getRegionDisplaySpan(item.span, clips),
-			})),
-		[clipItems, clips],
+	const clipPresentation = useMemo(() => {
+		const lookup = createTimelineSpanLookup(clips);
+		return clipItems.map((item, index) => ({
+			...item,
+			displaySpan: lookup.clipSpan(item.span, index),
+		}));
+	}, [clipItems, clips]);
+	const { captionSpan } = useMemo(
+		() => createTimelineSpanLookup(clipPresentation),
+		[clipPresentation],
 	);
 	const { byStart, ends } = useMemo(
 		() => ({
@@ -630,13 +633,10 @@ const TimelineCanvasRows = memo(function TimelineCanvasRows({
 	const embeddedGhost =
 		captionGhostStartMs === null
 			? null
-			: getEmbeddedCaptionSpan(
-					{
-						start: captionGhostStartMs,
-						end: captionGhostStartMs + pixelsToValue(captionGhostWidthPx),
-					},
-					clipPresentation,
-				);
+			: captionSpan({
+					start: captionGhostStartMs,
+					end: captionGhostStartMs + pixelsToValue(captionGhostWidthPx),
+				});
 	const embeddedGhostOffset = embeddedGhost ? valueToPixels(embeddedGhost.start - rangeStart) : 0;
 	const embeddedGhostWidth = embeddedGhost
 		? valueToPixels(embeddedGhost.end - embeddedGhost.start)
@@ -703,7 +703,7 @@ const TimelineCanvasRows = memo(function TimelineCanvasRows({
 						</div>
 					)}
 					{captionItems.map((item) => {
-						const displaySpan = getEmbeddedCaptionSpan(item.span, clipPresentation);
+						const displaySpan = captionSpan(item.span);
 						if (!displaySpan) return null;
 						return (
 							<Item
