@@ -243,32 +243,56 @@ export function getTimelineDurationMs(clips: ClipRegion[], sourceDurationMs: num
  * The sorted order is a pure function of the input array's *identity*: every
  * editor mutation replaces the array rather than mutating it (no caller does an
  * in-place `push`/`splice`/`sort` on `clipRegions`). The order is therefore
- * memoized per array and a fresh copy is handed to each caller, because callers
+ * memoized per array. Readers share it internally. Public callers get copies because callers
  * such as `reorderClipSequence` splice the result in place and must never be
  * able to corrupt the cache. A `WeakMap` ties the entry to the array's lifetime
  * so there is no eviction work.
  */
-const sortedClipOrderCache = new WeakMap<ClipRegion[], ClipRegion[]>();
+type ClipOrder = { sorted: readonly ClipRegion[]; disjoint: boolean };
+const sortedClipOrderCache = new WeakMap<ClipRegion[], ClipOrder>();
 
-function getSortedClipOrder(clips: ClipRegion[]): ClipRegion[] {
+function getSortedClipOrder(clips: ClipRegion[]): ClipOrder {
 	let order = sortedClipOrderCache.get(clips);
 	if (!order) {
-		order = [...clips].sort((left, right) => left.startMs - right.startMs);
+		const sorted = [...clips].sort((left, right) => left.startMs - right.startMs);
+		const disjoint = sorted.every(
+			(clip, i) =>
+				Number.isFinite(clip.startMs) &&
+				Number.isFinite(clip.endMs) &&
+				clip.startMs < clip.endMs &&
+				(i === 0 || sorted[i - 1].endMs <= clip.startMs),
+		);
+		order = { sorted, disjoint };
 		sortedClipOrderCache.set(clips, order);
 	}
-
-	return order.slice();
+	return order;
 }
 
 export function sortClipRegions(clips: ClipRegion[]): ClipRegion[] {
-	return getSortedClipOrder(clips);
+	return getSortedClipOrder(clips).sorted.slice();
+}
+
+function findDisjointClip(timeMs: number, sorted: readonly ClipRegion[]) {
+	let low = 0;
+	let high = sorted.length;
+	while (low < high) {
+		const mid = Math.floor((low + high) / 2);
+		if (sorted[mid].endMs <= timeMs) low = mid + 1;
+		else high = mid;
+	}
+	const clip = sorted[low];
+	return clip && timeMs >= clip.startMs ? clip : undefined;
 }
 
 function getSafeClipSpeed(clip: ClipRegion) {
 	return Number.isFinite(clip.speed) && clip.speed > 0 ? clip.speed : 1;
 }
 
-function mapNearestClipBoundary(timeMs: number, clips: ClipRegion[], from: "timeline" | "source") {
+function mapNearestClipBoundary(
+	timeMs: number,
+	clips: readonly ClipRegion[],
+	from: "timeline" | "source",
+) {
 	let nearestTimeMs = Math.round(timeMs);
 	let nearestDistance = Number.POSITIVE_INFINITY;
 
@@ -293,13 +317,13 @@ function mapNearestClipBoundary(timeMs: number, clips: ClipRegion[], from: "time
 
 export function mapTimelineTimeToSourceTime(timeMs: number, clips: ClipRegion[]): number {
 	const roundedTimeMs = Math.round(timeMs);
-	const sortedClips = sortClipRegions(clips);
-
-	for (const clip of sortedClips) {
-		if (timeMs < clip.startMs || timeMs >= clip.endMs) {
-			continue;
-		}
-
+	const { sorted: sortedClips, disjoint } = getSortedClipOrder(clips);
+	// Keep the original negative comparisons for malformed spans and NaN.
+	const clip =
+		disjoint && Number.isFinite(timeMs)
+			? findDisjointClip(timeMs, sortedClips)
+			: sortedClips.find((item) => !(timeMs < item.startMs || timeMs >= item.endMs));
+	if (clip) {
 		return Math.round(
 			getClipSourceStartMs(clip) + (roundedTimeMs - clip.startMs) * getSafeClipSpeed(clip),
 		);
@@ -314,7 +338,7 @@ export function mapTimelineTimeToSourceTime(timeMs: number, clips: ClipRegion[])
 
 export function mapSourceTimeToTimelineTime(timeMs: number, clips: ClipRegion[]): number {
 	const roundedTimeMs = Math.round(timeMs);
-	const sortedClips = sortClipRegions(clips);
+	const sortedClips = getSortedClipOrder(clips).sorted;
 
 	for (const clip of sortedClips) {
 		const sourceStartMs = getClipSourceStartMs(clip);
@@ -334,9 +358,9 @@ export function mapSourceTimeToTimelineTime(timeMs: number, clips: ClipRegion[])
 }
 
 export function findClipAtTimelineTime(timeMs: number, clips: ClipRegion[]): ClipRegion | null {
-	return (
-		sortClipRegions(clips).find((clip) => timeMs >= clip.startMs && timeMs < clip.endMs) ?? null
-	);
+	const { sorted, disjoint } = getSortedClipOrder(clips);
+	if (disjoint && Number.isFinite(timeMs)) return findDisjointClip(timeMs, sorted) ?? null;
+	return sorted.find((clip) => timeMs >= clip.startMs && timeMs < clip.endMs) ?? null;
 }
 
 export function extendAutoFullTrackClip(
