@@ -3,9 +3,8 @@ import {
 	createEditorHistoryStack,
 	type EditorHistorySnapshot,
 	recordEditorHistorySnapshot,
-	redoEditorHistoryStack,
 	resetEditorHistoryStack,
-	undoEditorHistoryStack,
+	restoreLiveEditorHistory,
 } from "../editorHistory";
 import { deriveNextId } from "../projectPersistence";
 import type { useTimelineState } from "../state/useTimelineState";
@@ -88,7 +87,7 @@ export function useEditorHistory({
 		],
 	);
 	const applySnapshot = useCallback(
-		// The undo/redo API already returns an isolated copy.
+		// Unchanged captions retain the immutable array already held by the editor.
 		(cloned: EditorHistorySnapshot) => {
 			applyingRef.current = true;
 			setZoomRegions(cloned.zoomRegions);
@@ -140,14 +139,14 @@ export function useEditorHistory({
 		],
 	);
 	const handleUndo = useCallback(() => {
-		const previous = undoEditorHistoryStack(historyRef.current, buildSnapshot());
+		const previous = restoreLiveEditorHistory(historyRef.current, buildSnapshot(), "undo");
 		if (previous) {
 			applySnapshot(previous);
 			syncButtons();
 		}
 	}, [applySnapshot, buildSnapshot, syncButtons]);
 	const handleRedo = useCallback(() => {
-		const next = redoEditorHistoryStack(historyRef.current, buildSnapshot());
+		const next = restoreLiveEditorHistory(historyRef.current, buildSnapshot(), "redo");
 		if (next) {
 			applySnapshot(next);
 			syncButtons();
