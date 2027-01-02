@@ -1,5 +1,8 @@
 import { captionFace, paintCaptionWord } from "@/components/video-editor/captionEffects";
-import { buildActiveCaptionLayout } from "@/components/video-editor/captionLayout";
+import {
+	buildActiveCaptionLayout,
+	type CaptionLayoutCache,
+} from "@/components/video-editor/captionLayout";
 import {
 	getCaptionBackground,
 	getCaptionDisplayText,
@@ -15,6 +18,12 @@ import {
 import { type AutoCaptionSettings, type CaptionCue } from "@/components/video-editor/types";
 import { drawSquircleOnCanvas } from "@/lib/geometry/squircle";
 
+type CanvasCaptionCache = CaptionLayoutCache & {
+	fontReady?: Promise<FontFaceSet>;
+	fontCount?: number;
+	canvasFont?: string;
+};
+
 /** Draw the active caption using the same typography and timing as preview. */
 export function renderCaptions(
 	ctx: CanvasRenderingContext2D,
@@ -23,6 +32,7 @@ export function renderCaptions(
 	width: number,
 	height: number,
 	timeMs: number,
+	cache?: CanvasCaptionCache,
 ) {
 	if (!settings.enabled || cues.length === 0) {
 		return;
@@ -34,7 +44,25 @@ export function renderCaptions(
 	ctx.font = captionFace(settings).css(fontSize);
 	const padding = getCaptionPadding(fontSize);
 
+	// Font loading can change measured widths without changing the caption settings.
+	// A new loading cycle replaces fonts.ready, even if it finishes between frames.
+	if (cache) {
+		const fonts = ctx.canvas?.ownerDocument?.fonts;
+		if (
+			fonts?.status === "loading" ||
+			cache.fontReady !== fonts?.ready ||
+			cache.fontCount !== fonts?.size ||
+			cache.canvasFont !== ctx.font
+		) {
+			cache.signature = "";
+		}
+		cache.fontReady = fonts?.status === "loading" ? undefined : fonts?.ready;
+		cache.fontCount = fonts?.size;
+		cache.canvasFont = ctx.font;
+	}
+
 	const activeCaptionLayout = buildActiveCaptionLayout({
+		cache,
 		cues,
 		timeMs,
 		settings,
