@@ -1,5 +1,5 @@
 import { Checkbox, Dropdown, Button as HeroButton, Label, SearchField } from "@heroui/react";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
 	ArrowCounterClockwise,
@@ -13,9 +13,49 @@ import {
 import { useI18n, useScopedT } from "@/contexts/I18nContext";
 import { cn } from "@/lib/utils";
 import { RECORDING_DRAG_TYPE } from "@/types/recordingLibrary";
-import { formatLocaleDateTime } from "@/utils/localeFormatUtils";
 import { RecordingThumbnail } from "./RecordingThumbnail";
+import { createRecordingDateFormatter } from "./recordingDate";
 import type { useRecordingLibrary } from "./useRecordingLibrary";
+
+type SetSelected = ReturnType<typeof useRecordingLibrary>["setSelected"];
+
+function toggle(setSelected: SetSelected, path: string, selected: boolean) {
+	setSelected((previous) => {
+		const next = new Set(previous);
+		if (selected) next.add(path);
+		else next.delete(path);
+		return next;
+	});
+}
+
+const RecordingCheckbox = memo(function RecordingCheckbox({
+	path,
+	label,
+	checked,
+	disabled,
+	setSelected,
+}: {
+	path: string;
+	label: string;
+	checked: boolean;
+	disabled: boolean;
+	setSelected: SetSelected;
+}) {
+	return (
+		<Checkbox
+			aria-label={label}
+			isDisabled={disabled}
+			isSelected={checked}
+			onChange={(value) => toggle(setSelected, path, value)}
+		>
+			<Checkbox.Content>
+				<Checkbox.Control>
+					<Checkbox.Indicator />
+				</Checkbox.Control>
+			</Checkbox.Content>
+		</Checkbox>
+	);
+});
 
 export function RecordingLibraryPanel({
 	library,
@@ -32,18 +72,12 @@ export function RecordingLibraryPanel({
 		if (library.open) panelRef.current?.focus();
 	}, [library.open, library.entries.length]);
 	if (!library.open) return null;
+	const formatDate = createRecordingDateFormatter(locale);
 	const entries = library.entries.filter((entry) =>
 		entry.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()),
 	);
 	const allSelected =
 		entries.length > 0 && entries.every((entry) => library.selected.has(entry.path));
-	const toggle = (path: string, selected: boolean) =>
-		library.setSelected((previous) => {
-			const next = new Set(previous);
-			if (selected) next.add(path);
-			else next.delete(path);
-			return next;
-		});
 	const recordingCountLabel =
 		entries.length === 1
 			? t("library.recordingCount", "{{count}} recording", { count: entries.length })
@@ -235,25 +269,24 @@ export function RecordingLibraryPanel({
 							library.selected.has(entry.path) && "bg-default",
 						)}
 					>
-						<Checkbox
-							aria-label={t("library.selectItem", "Select {{name}}", {
-								name: entry.name,
-							})}
-							isDisabled={library.busy || library.importing}
-							isSelected={library.selected.has(entry.path)}
-							onChange={(checked) => toggle(entry.path, checked)}
-						>
-							<Checkbox.Content>
-								<Checkbox.Control>
-									<Checkbox.Indicator />
-								</Checkbox.Control>
-							</Checkbox.Content>
-						</Checkbox>
+						<RecordingCheckbox
+							path={entry.path}
+							label={t("library.selectItem", "Select {{name}}", { name: entry.name })}
+							disabled={library.busy || library.importing}
+							checked={library.selected.has(entry.path)}
+							setSelected={library.setSelected}
+						/>
 						<button
 							type="button"
 							className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-start outline-none focus-visible:ring-2 focus-visible:ring-focus"
 							disabled={library.busy || library.importing}
-							onClick={() => toggle(entry.path, !library.selected.has(entry.path))}
+							onClick={() =>
+								toggle(
+									library.setSelected,
+									entry.path,
+									!library.selected.has(entry.path),
+								)
+							}
 							onDoubleClick={() => void library.addToTimeline(entry.path)}
 							title={entry.name}
 						>
@@ -266,18 +299,8 @@ export function RecordingLibraryPanel({
 									{entry.name}
 								</span>
 								<span className="mt-1 block text-[11px] text-muted-foreground">
-									{formatLocaleDateTime(
-										entry.recordedAt ?? entry.createdAt,
-										locale,
-										{
-											year: "numeric",
-											month: "short",
-											day: "numeric",
-											hour: "2-digit",
-											minute: "2-digit",
-										},
-									)}{" "}
-									· {(entry.bytes / 1024 / 1024).toFixed(1)} MB
+									{formatDate(entry.recordedAt ?? entry.createdAt)} ·{" "}
+									{(entry.bytes / 1024 / 1024).toFixed(1)} MB
 								</span>
 							</span>
 						</button>
