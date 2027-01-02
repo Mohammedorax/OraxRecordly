@@ -77,14 +77,59 @@ export function mapClipSequenceTime(
 	return following ? after.find((clip) => clip.id === following.id)!.startMs : afterEnd;
 }
 
+// A batch shares the same edit. Search surviving clips in original timeline
+// order so a gap or deleted clip resolves to the following retained cut.
+function createAnchorMapper(before: ClipRegion[], after: ClipRegion[]) {
+	const ordered = sortClipRegions(before);
+	const destinations = new Map<string, ClipRegion>();
+	let afterEnd = 0;
+	for (const clip of after) {
+		if (!destinations.has(clip.id)) destinations.set(clip.id, clip);
+		afterEnd = Math.max(afterEnd, clip.endMs);
+	}
+	const retained: { clip: ClipRegion; next: ClipRegion }[] = [];
+	let beforeEnd = -Infinity;
+	for (const clip of ordered) {
+		// Overlapping previews or malformed spans need the original first-match rules.
+		if (
+			!Number.isFinite(clip.startMs) ||
+			!Number.isFinite(clip.endMs) ||
+			clip.startMs < beforeEnd ||
+			clip.endMs <= clip.startMs
+		)
+			return null;
+		beforeEnd = clip.endMs;
+		const next = destinations.get(clip.id);
+		if (next) retained.push({ clip, next });
+	}
+	return (time: number) => {
+		if (!Number.isFinite(time)) return mapClipSequenceTime(time, before, after);
+		if (time >= beforeEnd) return Math.round(afterEnd + time - beforeEnd);
+		let low = 0;
+		let high = retained.length;
+		while (low < high) {
+			const mid = Math.floor((low + high) / 2);
+			if (retained[mid].clip.endMs <= time) low = mid + 1;
+			else high = mid;
+		}
+		if (low === retained.length) return afterEnd;
+		const { clip, next } = retained[low];
+		return time < clip.startMs ? next.startMs : mapWithinClip(time, clip, next);
+	};
+}
+
 /** Imported audio keeps its duration while its timeline anchor follows the edit. */
 export function rippleRegionAnchors<T extends { startMs: number; endMs: number }>(
 	regions: T[],
 	before: ClipRegion[],
 	after: ClipRegion[],
 ): T[] {
+	const mapAnchor =
+		regions.length > 1 && before.length ? createAnchorMapper(before, after) : null;
 	return regions.map((region) => {
-		const startMs = mapClipSequenceTime(region.startMs, before, after);
+		const startMs = mapAnchor
+			? mapAnchor(region.startMs)
+			: mapClipSequenceTime(region.startMs, before, after);
 		return { ...region, startMs, endMs: startMs + region.endMs - region.startMs };
 	});
 }
