@@ -21,7 +21,7 @@ const result = await build({
 				);
 				builder.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
 					contents: `
-	export const useState=v=>[v],useEffect=()=>{},useRef=()=>({}),useI18n=()=>({locale:globalThis.locale}),useScopedT=()=>()=>'',cn=()=>'';
+	export const memo=f=>f,useState=v=>[v],useEffect=()=>{},useRef=()=>({}),useI18n=()=>({locale:globalThis.locale}),useScopedT=()=>()=>'',cn=()=>'';
 	export const Checkbox={},Dropdown={},Button={},Label={},SearchField={},ArrowCounterClockwise={},DotsThree={},FilmStrip={},FolderOpen={},Plus={},Trash={},X={},RecordingThumbnail={};
 	export function jsx(el,props){if(props?.className==='mt-1 block text-[11px] text-muted-foreground')globalThis.labels.push(props.children[0])}
 	export const jsxs=jsx;
