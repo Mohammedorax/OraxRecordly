@@ -245,10 +245,22 @@ export function resegmentCuesBySilence(
 	const regionTexts = regions.map(() => "");
 	const regionWords: CaptionWordPayload[][] = regions.map(() => []);
 
+	// Cues are sorted by start, and subtractIntervals emits disjoint speech regions.
+	// Skip only finished regions: overlapping cues may still share later ones.
+	let firstRegion = 0;
 	for (const cue of sortedCues) {
-		const overlapping = regions
-			.map((region, index) => ({ region, index }))
-			.filter(({ region }) => cue.startMs < region.endMs && cue.endMs > region.startMs);
+		// A malformed timestamp (e.g. NaN) can leave even sorted cues out of order.
+		if (firstRegion > 0 && regions[firstRegion - 1].endMs > cue.startMs) firstRegion = 0;
+		while (firstRegion < regions.length && regions[firstRegion].endMs <= cue.startMs) {
+			firstRegion++;
+		}
+		const overlapping: { region: Span; index: number }[] = [];
+		for (let index = firstRegion; index < regions.length; index++) {
+			const region = regions[index];
+			if (region.startMs >= cue.endMs) break;
+			if (cue.startMs < region.endMs && cue.endMs > region.startMs)
+				overlapping.push({ region, index });
+		}
 		if (overlapping.length === 0) {
 			continue;
 		}
