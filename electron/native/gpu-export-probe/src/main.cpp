@@ -319,8 +319,21 @@ std::vector<TimelineSegment> loadTimelineMap(const std::wstring& path) {
     return segments;
 }
 
+// The map is loaded once. Keep the original scan for reordered or overlapping
+// source clips and for the small output overlaps accepted by the CSV reader.
+bool canSeekTimeline(const std::vector<TimelineSegment>& segments) {
+    for (size_t i = 1; i < segments.size(); ++i) {
+        if (segments[i].sourceStartMs < segments[i - 1].sourceEndMs ||
+            segments[i].outputStartMs < segments[i - 1].outputEndMs) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool sourceToOutputMs(
     const std::vector<TimelineSegment>& segments,
+    bool seekable,
     double sourceMs,
     double& outputMs) {
     if (segments.empty()) {
@@ -329,7 +342,16 @@ bool sourceToOutputMs(
     }
 
     constexpr double kToleranceMs = 1.0;
-    for (const auto& segment : segments) {
+    // Keep the inclusive end tolerance on the same side of the comparison
+    // to preserve floating-point rounding and the earlier match at a cut.
+    auto first = segments.begin();
+    if (seekable) {
+        first = std::lower_bound(first, segments.end(), sourceMs, [kToleranceMs](const TimelineSegment& item, double t) {
+            return item.sourceEndMs + kToleranceMs < t;
+        });
+    }
+    for (auto it = first; it != segments.end(); ++it) {
+        const auto& segment = *it;
         if (sourceMs + kToleranceMs < segment.sourceStartMs) {
             return false;
         }
@@ -345,12 +367,19 @@ bool sourceToOutputMs(
     return false;
 }
 
-double outputToSourceMs(const std::vector<TimelineSegment>& segments, double outputMs) {
+double outputToSourceMs(const std::vector<TimelineSegment>& segments, bool seekable, double outputMs) {
     if (segments.empty()) {
         return outputMs;
     }
 
-    for (const auto& segment : segments) {
+    auto first = segments.begin();
+    if (seekable) {
+        first = std::lower_bound(first, segments.end(), outputMs, [](const TimelineSegment& item, double t) {
+            return item.outputEndMs + 1.0 < t;
+        });
+    }
+    for (auto it = first; it != segments.end(); ++it) {
+        const auto& segment = *it;
         if (outputMs <= segment.outputEndMs + 1.0) {
             const double clampedOutputMs =
                 std::min(segment.outputEndMs, std::max(segment.outputStartMs, outputMs));
@@ -493,6 +522,7 @@ public:
         loadCursorTelemetry();
         loadZoomTelemetry();
         timelineSegments_ = loadTimelineMap(options_.timelineMapPath);
+        timelineSeekable_ = canSeekTimeline(timelineSegments_);
         if (!options_.timelineMapPath.empty() && timelineSegments_.empty()) {
             std::cerr << "[gpu-export] Timeline map is invalid or empty" << std::endl;
             return false;
@@ -3057,7 +3087,7 @@ float4 main(PSIn input) : SV_Target {
             const LONGLONG sourceTimestamp = std::max<LONGLONG>(0, timestamp - firstSourceTimestamp);
             const double sourceTimestampMs = static_cast<double>(sourceTimestamp) / 10'000.0;
             double mappedOutputMs = sourceTimestampMs;
-            if (!sourceToOutputMs(timelineSegments_, mappedOutputMs, mappedOutputMs)) {
+            if (!sourceToOutputMs(timelineSegments_, timelineSeekable_, mappedOutputMs, mappedOutputMs)) {
                 continue;
             }
             const LONGLONG outputTimestamp =
@@ -3132,7 +3162,7 @@ float4 main(PSIn input) : SV_Target {
                         ? nextOutputTimestamp
                         : static_cast<LONGLONG>(std::llround(
                             outputToSourceMs(
-                                timelineSegments_,
+                                timelineSegments_, timelineSeekable_,
                                 static_cast<double>(nextOutputTimestamp) / 10'000.0) *
                             10'000.0));
                     const Timer processTimer;
@@ -3191,7 +3221,7 @@ float4 main(PSIn input) : SV_Target {
                     ? nextOutputTimestamp
                     : static_cast<LONGLONG>(std::llround(
                         outputToSourceMs(
-                            timelineSegments_,
+                            timelineSegments_, timelineSeekable_,
                             static_cast<double>(nextOutputTimestamp) / 10'000.0) *
                         10'000.0));
                 const Timer processTimer;
@@ -3361,6 +3391,7 @@ float4 main(PSIn input) : SV_Target {
     std::vector<BYTE> uploadScratch_;
     std::vector<BYTE> uploadPaddedScratch_;
     std::vector<TimelineSegment> timelineSegments_;
+    bool timelineSeekable_ = false;
     std::vector<ComPtr<ID3D11Texture2D>> nv12Textures_;
     std::vector<ComPtr<ID3D11VideoProcessorOutputView>> nv12OutputViews_;
     std::vector<ComPtr<ID3D11VideoProcessorOutputView>> bgraNv12OutputViews_;
