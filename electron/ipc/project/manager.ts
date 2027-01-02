@@ -360,7 +360,7 @@ export async function buildProjectLibraryEntry(
 	}
 }
 
-export async function listProjectLibraryEntries() {
+async function getProjectLibraryCandidates() {
 	const projectsDir = await getProjectsDir();
 	const projectPaths: string[] = [];
 
@@ -382,6 +382,11 @@ export async function listProjectLibraryEntries() {
 
 	const recentProjectPaths = await loadRecentProjectPaths();
 	const candidatePaths = Array.from(new Set([...projectPaths, ...recentProjectPaths]));
+	return { projectsDir, candidatePaths };
+}
+
+export async function listProjectLibraryEntries() {
+	const { projectsDir, candidatePaths } = await getProjectLibraryCandidates();
 	const entries = (
 		await Promise.all(
 			candidatePaths.map((candidatePath) =>
@@ -492,8 +497,11 @@ export async function openProjectWithBackupRecovery(
 export async function readProjectPreview(projectPath: string): Promise<ProjectPreviewData> {
 	if (typeof projectPath !== "string") throw new Error("Invalid project path");
 	const normalizedPath = normalizePath(projectPath);
-	const { entries } = await listProjectLibraryEntries();
-	if (!entries.some((entry) => entry.path === normalizedPath))
+	// Hover previews must use the same membership rules as the full list, but
+	// shouldn't inspect unrelated thumbnails or rewrite recent-project history.
+	const { projectsDir, candidatePaths } = await getProjectLibraryCandidates();
+	const candidate = candidatePaths.find((value) => normalizePath(value) === normalizedPath);
+	if (!candidate || !(await buildProjectLibraryEntry(candidate, projectsDir)))
 		throw new Error("Project is not in the library");
 	const project = parseJsonWithByteOrderMark(await fs.readFile(normalizedPath, "utf-8"));
 	if (!isLoadableProjectData(project)) throw new Error("Invalid project file format");
