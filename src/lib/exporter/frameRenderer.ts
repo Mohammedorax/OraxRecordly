@@ -66,7 +66,7 @@ import {
 	clipTransitionMixProgress,
 	findActiveTransitionWindow,
 	paintClipTransitionCoverage,
-	resolveClipTransitionWindows,
+	prepareClipTransitionWindows,
 	resolveTransitionClockMs,
 } from "@/lib/transitions/clipTransitions";
 import { isVideoWallpaperSource } from "@/lib/wallpapers";
@@ -243,7 +243,7 @@ export class FrameRenderer {
 	private shadowCanvas: HTMLCanvasElement | null = null;
 	private shadowCtx: CanvasRenderingContext2D | null = null;
 	private compositeCanvas: HTMLCanvasElement | null = null;
-	private transitionWindows: ClipTransitionWindow[] = [];
+	private transitionWindows: readonly ClipTransitionWindow[] = [];
 	/** Held outgoing frame for a cross-dissolve in this canvas pipeline. */
 	private crossfadeHold: HTMLCanvasElement | null = null;
 	private crossfadeHoldKey: string | null = null;
@@ -1406,7 +1406,7 @@ export class FrameRenderer {
 		}
 
 		if (this.transitionWindows.length === 0) {
-			this.transitionWindows = resolveClipTransitionWindows(
+			this.transitionWindows = prepareClipTransitionWindows(
 				this.config.clipRegions ?? [],
 				settings,
 			);
@@ -1457,7 +1457,7 @@ export class FrameRenderer {
 		}
 
 		if (this.transitionWindows.length === 0) {
-			this.transitionWindows = resolveClipTransitionWindows(
+			this.transitionWindows = prepareClipTransitionWindows(
 				this.config.clipRegions ?? [],
 				settings,
 			);

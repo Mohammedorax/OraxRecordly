@@ -45,7 +45,7 @@ import {
 	clipTransitionMixProgress,
 	DEFAULT_CLIP_TRANSITION_SETTINGS,
 	findActiveTransitionWindow,
-	resolveClipTransitionWindows,
+	prepareClipTransitionWindows,
 } from "@/lib/transitions/clipTransitions";
 import {
 	DEFAULT_WALLPAPER_PATH,
@@ -595,7 +595,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 		// Fade coverage at the playhead, recomputed only when the timeline or the
 		// settings change - the render body runs on every playhead frame.
 		const clipTransitionWindows = useMemo(
-			() => resolveClipTransitionWindows(clipRegions, clipTransitionSettings),
+			() => prepareClipTransitionWindows(clipRegions, clipTransitionSettings),
 			[clipRegions, clipTransitionSettings],
 		);
 		/** How early the outgoing frame is captured before the cut starts. */

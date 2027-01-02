@@ -81,7 +81,7 @@ import {
 	DEFAULT_CLIP_TRANSITION_SETTINGS,
 	findActiveTransitionWindow,
 	paintClipTransitionCoverage,
-	resolveClipTransitionWindows,
+	prepareClipTransitionWindows,
 	resolveTransitionClockMs,
 } from "@/lib/transitions/clipTransitions";
 import { isVideoWallpaperSource } from "@/lib/wallpapers";
@@ -417,7 +417,7 @@ export class FrameRenderer {
 	private keycastLayer: KeycastOverlayLayer | null = null;
 	/** Black overlay that fades the frame out and back in at a clip boundary. */
 	private transitionOverlay: Graphics | null = null;
-	private transitionWindows: ClipTransitionWindow[] = [];
+	private transitionWindows: readonly ClipTransitionWindow[] = [];
 	/**
 	 * Cross-dissolve state: the held last frame of the outgoing clip, the sprite
 	 * that shows it, and which window it belongs to. The held texture is what
@@ -554,7 +554,7 @@ export class FrameRenderer {
 		// last thing drawn. One black rectangle whose alpha the frame loop moves is
 		// all a fade through black needs - no second decoder, no second source.
 		if (this.config.clipTransitionSettings?.kind !== "none") {
-			this.transitionWindows = resolveClipTransitionWindows(
+			this.transitionWindows = prepareClipTransitionWindows(
 				this.config.clipRegions ?? [],
 				this.config.clipTransitionSettings ?? DEFAULT_CLIP_TRANSITION_SETTINGS,
 			);
