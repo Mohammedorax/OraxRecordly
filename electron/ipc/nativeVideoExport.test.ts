@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { getSquirclePathPoints } from "../../src/lib/geometry/squircle";
 import { ATEMPO_FILTER_EPSILON } from "./ffmpeg/filters";
 import {
 	buildEditedTrackSourceAudioFilter,
@@ -432,6 +433,47 @@ describe("native static layout command builders", () => {
 		expect(filters).toContain("overlay=");
 		expect(filters).toContain("in_color_matrix=bt709");
 		expect(filters).not.toContain("scale_cuda");
+	});
+
+	it.each([
+		[1, 1, 1],
+		[2, 9, 0.501],
+		[9, 7, 3.5],
+		[17, 29, 7.75],
+		[48, 23, 500],
+		[151, 51, 24.25],
+		[55.7, 61.2, 25.625],
+	])("matches per-sample polygon coverage for %d x %d radius %d", (w, h, radius) => {
+		const width = Math.round(w),
+			height = Math.round(h);
+		const points = getSquirclePathPoints({ x: 0, y: 0, width, height, radius });
+		const expected = Buffer.alloc(width * height);
+		// Independent reference: cast one ray from each of the four subpixels.
+		function inside(x: number, y: number) {
+			let hits = 0;
+			let prev = points[points.length - 1];
+			for (const p of points) {
+				if (
+					p.y > y !== prev.y > y &&
+					x < ((prev.x - p.x) * (y - p.y)) / (prev.y - p.y) + p.x
+				)
+					hits++;
+				prev = p;
+			}
+			return hits % 2;
+		}
+		for (let y = 0; y < height; y++) {
+			for (let x = 0; x < width; x++) {
+				const count =
+					inside(x + 0.25, y + 0.25) +
+					inside(x + 0.75, y + 0.25) +
+					inside(x + 0.25, y + 0.75) +
+					inside(x + 0.75, y + 0.75);
+				expected[y * width + x] = Math.round((count / 4) * 255);
+			}
+		}
+		const actual = createNativeSquircleMaskPgmBuffer(w, h, radius);
+		expect(actual.subarray(-expected.length).equals(expected)).toBe(true);
 	});
 
 	it("creates an opaque PGM mask for square video corners and a partial mask for radius", () => {

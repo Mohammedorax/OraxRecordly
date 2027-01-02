@@ -256,25 +256,30 @@ function formatFfmpegNumber(value: number): string {
 		: value.toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
 }
 
-function isPointInsidePolygon(x: number, y: number, points: Array<{ x: number; y: number }>) {
-	let inside = false;
-	for (
-		let index = 0, previousIndex = points.length - 1;
-		index < points.length;
-		previousIndex = index++
-	) {
-		const current = points[index];
-		const previous = points[previousIndex];
-		const intersects =
-			current.y > y !== previous.y > y &&
-			x < ((previous.x - current.x) * (y - current.y)) / (previous.y - current.y) + current.x;
-
-		if (intersects) {
-			inside = !inside;
+// Evaluate each polygon edge once per sample row. Pairing sorted crossings
+// preserves the original even-odd test, including sloped edges between corners.
+function addMaskSampleRow(y: number, points: Array<{ x: number; y: number }>, changes: Int8Array) {
+	const crossings: number[] = [];
+	let previous = points[points.length - 1];
+	for (const current of points) {
+		if (current.y > y !== previous.y > y) {
+			crossings.push(
+				((previous.x - current.x) * (y - current.y)) / (previous.y - current.y) + current.x,
+			);
+		}
+		previous = current;
+	}
+	crossings.sort((a, b) => a - b);
+	for (let i = 0; i < crossings.length; i += 2) {
+		// A sample x + offset belongs to [left, right). Record the first
+		// included and first excluded pixel for each horizontal offset.
+		for (const offset of [0.25, 0.75]) {
+			const start = Math.ceil(crossings[i] - offset);
+			const end = Math.ceil(crossings[i + 1] - offset);
+			changes[start]++;
+			changes[end]--;
 		}
 	}
-
-	return inside;
 }
 
 export function createNativeSquircleMaskPgmBuffer(
@@ -299,22 +304,15 @@ export function createNativeSquircleMaskPgmBuffer(
 		height: safeHeight,
 		radius: clampedRadius,
 	});
-	const samples = [
-		[0.25, 0.25],
-		[0.75, 0.25],
-		[0.25, 0.75],
-		[0.75, 0.75],
-	] as const;
-
-	for (let y = 0; y < safeHeight; y += 1) {
-		for (let x = 0; x < safeWidth; x += 1) {
-			let coveredSamples = 0;
-			for (const [sampleX, sampleY] of samples) {
-				if (isPointInsidePolygon(x + sampleX, y + sampleY, points)) {
-					coveredSamples += 1;
-				}
-			}
-			pixels[y * safeWidth + x] = Math.round((coveredSamples / samples.length) * 255);
+	const changes = new Int8Array(safeWidth + 1);
+	for (let y = 0; y < safeHeight; y++) {
+		changes.fill(0);
+		addMaskSampleRow(y + 0.25, points, changes);
+		addMaskSampleRow(y + 0.75, points, changes);
+		let covered = 0;
+		for (let x = 0; x < safeWidth; x++) {
+			covered += changes[x];
+			pixels[y * safeWidth + x] = Math.round((covered / 4) * 255);
 		}
 	}
 
