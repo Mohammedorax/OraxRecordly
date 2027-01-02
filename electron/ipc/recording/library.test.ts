@@ -414,3 +414,49 @@ it("Raw includes sidecar media sources without including metadata or symlinks", 
 	expect((await listRecordings(true)).map((entry) => entry.name).sort()).toEqual(files.sort());
 	expect((await listRecordings()).map((entry) => entry.name)).toEqual(["screen.mp4"]);
 });
+it("checks only selected import paths after recovering a staged recording", async () => {
+	const cache = path.join(state.root, "Cache");
+	const pending = path.join(state.root, ".recordly-removing-aBc123");
+	const added = path.join(cache, "take.mp4");
+	const current = path.join(state.root, "current.mp4");
+	const unrelated = path.join(state.root, "other.mp4");
+	await fs.mkdir(cache);
+	await fs.mkdir(path.join(pending, "Cache"), { recursive: true });
+	await fs.writeFile(path.join(pending, "Cache", "take.mp4"), "pending");
+	await fs.writeFile(current, "current");
+	await fs.writeFile(unrelated, "other");
+	const stat = vi.spyOn(fs, "lstat");
+	try {
+		const entries = await listRecordings(false, new Set([current, added]));
+		expect(entries.map((item) => item.path).sort()).toEqual([current, added].sort());
+		expect(state.approved).toEqual(new Set([current, added]));
+		expect(stat).not.toHaveBeenCalledWith(unrelated);
+		expect(await fs.readFile(added, "utf8")).toBe("pending");
+	} finally {
+		stat.mockRestore();
+	}
+});
+
+it("keeps exact path, export, empty file and junction checks during targeted imports", async () => {
+	const nested = path.join(state.root, "outside");
+	const cache = path.join(state.root, "Cache");
+	await fs.mkdir(nested);
+	await fs.symlink(nested, cache, process.platform === "win32" ? "junction" : "dir");
+	await fs.writeFile(path.join(nested, "video.mp4"), "media");
+	for (const name of ["take.mp4", "export-test.mp4", "take.webcam.mp4", "empty.mp4"]) {
+		await fs.writeFile(path.join(state.root, name), name === "empty.mp4" ? "" : "media");
+	}
+	for (const target of [
+		"TAKE.mp4",
+		"export-test.mp4",
+		"take.webcam.mp4",
+		"empty.mp4",
+		"Cache/video.mp4",
+		"outside/video.mp4",
+	]) {
+		await expect(importRecording("missing", path.join(state.root, target))).rejects.toThrow(
+			"Recording is no longer in Videos",
+		);
+	}
+	expect(state.approved.size).toBe(0);
+});
