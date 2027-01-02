@@ -644,7 +644,7 @@ function ImageEditor({ imagePath, original, dark }: EditorProps) {
 		}
 	}, []);
 
-	const render = useCallback(() => {
+	const paintBase = useCallback(() => {
 		const base = baseCanvasRef.current;
 		const overlay = overlayCanvasRef.current;
 		if (!base || !overlay) return;
@@ -667,13 +667,25 @@ function ImageEditor({ imagePath, original, dark }: EditorProps) {
 		// one image pixel covers several device pixels, so show the blocks.
 		ctx.imageSmoothingEnabled = v.detailScale <= 1;
 		ctx.drawImage(docRef.current.canvas, 0, 0);
-		paintOverlay();
-	}, [paintOverlay]);
+	}, []);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: this effect exists to repaint on these inputs.
+	// Resize both backing stores before painting the overlay. Moving a selection
+	// changes only the overlay, so leave the committed image on its own canvas.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: redraw on document or viewport changes.
+	useEffect(paintBase, [paintBase, doc, viewport]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: repaint after resize or region/tool changes.
+	useEffect(paintOverlay, [paintOverlay, doc, viewport, region, tool]);
+
 	useEffect(() => {
-		render();
-	}, [render, doc, zoom, pan.x, pan.y, viewportSize.width, viewportSize.height, dpr, region]);
+		const base = baseCanvasRef.current;
+		const overlay = overlayCanvasRef.current;
+		base?.addEventListener("contextrestored", paintBase);
+		overlay?.addEventListener("contextrestored", paintOverlay);
+		return () => {
+			base?.removeEventListener("contextrestored", paintBase);
+			overlay?.removeEventListener("contextrestored", paintOverlay);
+		};
+	}, [paintBase, paintOverlay]);
 
 	/* ---------------- history + commits ---------------- */
 
