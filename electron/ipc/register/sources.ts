@@ -14,10 +14,11 @@ import {
 	getNativeMacWindowSources,
 	resolveLinuxWindowBounds,
 	resolveMacWindowBounds,
+	startWindowBoundsCapture,
 	stopWindowBoundsCapture,
 } from "../cursor/bounds";
 import { getDisplayBoundsForSource, getDisplayWorkAreaForSource } from "../recording/ffmpeg";
-import { selectedSource, setSelectedSource } from "../state";
+import { isCursorCaptureActive, selectedSource, setSelectedSource } from "../state";
 import type { SelectedSource, WindowBounds } from "../types";
 import { getScreen, parseWindowId } from "../utils";
 import { bringWindowsWindowForward, resolveWindowsWindowBounds } from "../windowsWindowControl";
@@ -397,9 +398,14 @@ export function registerSourceHandlers({
 		if (source.id?.startsWith("window:")) {
 			await bringSelectedWindowForward(source);
 		}
+		const changed = selectedSource?.id !== source.id;
 		setSelectedSource(source);
+		if (process.platform === "win32" && isCursorCaptureActive) {
+			if (changed) startWindowBoundsCapture();
+		} else {
+			stopWindowBoundsCapture();
+		}
 		broadcastSelectedSourceChange();
-		stopWindowBoundsCapture();
 		const sourceSelectorWin = getSourceSelectorWindow();
 		if (sourceSelectorWin) {
 			sourceSelectorWin.close();
