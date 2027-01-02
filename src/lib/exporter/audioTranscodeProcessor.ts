@@ -9,6 +9,39 @@ import {
 import type { VideoMuxer } from "./muxer";
 import { OfflineAudioProcessor } from "./offlineAudioProcessor";
 
+// Packet timestamps and decoded frames can arrive in different orders. Index
+// only disjoint ranges so each lookup is independent and offsets add in input order.
+function indexTrims(trims: TrimLikeRegion[]) {
+	const offsets = [0];
+	for (const [i, trim] of trims.entries()) {
+		if (
+			!Number.isFinite(trim.startMs) ||
+			!Number.isFinite(trim.endMs) ||
+			trim.startMs >= trim.endMs ||
+			(i > 0 && trims[i - 1].endMs > trim.startMs)
+		)
+			return null;
+		offsets.push(offsets[i] + (trim.endMs - trim.startMs));
+	}
+	function completed(time: number) {
+		let lo = 0;
+		let hi = trims.length;
+		while (lo < hi) {
+			const mid = (lo + hi) >>> 1;
+			if (trims[mid].endMs <= time) lo = mid + 1;
+			else hi = mid;
+		}
+		return lo;
+	}
+	return {
+		contains(time: number) {
+			const next = trims[completed(time)];
+			return next !== undefined && next.startMs <= time;
+		},
+		offset: (time: number) => offsets[completed(time)],
+	};
+}
+
 export class AudioTranscodeProcessor extends OfflineAudioProcessor {
 	protected async processTrimOnlyAudio(
 		demuxer: WebDemuxer,
@@ -35,6 +68,7 @@ export class AudioTranscodeProcessor extends OfflineAudioProcessor {
 				? demuxer.read("audio", 0, readEndSec)
 				: demuxer.read("audio");
 
+		const index = indexTrims(sortedTrims);
 		let sourceTimestampOffsetUs: number | null = null;
 
 		await this.transcodeAudioStream(
@@ -47,10 +81,16 @@ export class AudioTranscodeProcessor extends OfflineAudioProcessor {
 						sourceTimestampOffsetUs = timestampUs;
 					}
 				},
-				shouldSkipChunk: (timestampMs) => this.isInTrimRegion(timestampMs, sortedTrims),
+				shouldSkipChunk: (timestampMs) =>
+					index && Number.isFinite(timestampMs)
+						? index.contains(timestampMs)
+						: this.isInTrimRegion(timestampMs, sortedTrims),
 				transformAudioData: (data) => {
 					const timestampMs = data.timestamp / 1000;
-					const trimOffsetMs = this.computeTrimOffset(timestampMs, sortedTrims);
+					const trimOffsetMs =
+						index && Number.isFinite(timestampMs)
+							? index.offset(timestampMs)
+							: this.computeTrimOffset(timestampMs, sortedTrims);
 					const adjustedTimestampUs =
 						data.timestamp - (sourceTimestampOffsetUs ?? 0) - trimOffsetMs * 1000;
 					return this.cloneWithTimestamp(data, Math.max(0, adjustedTimestampUs));
