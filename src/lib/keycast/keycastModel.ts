@@ -325,6 +325,26 @@ export interface KeycastBadgeState {
 	timeMs: number;
 }
 
+function lastKeycastIndex(events: readonly KeycastKeystroke[], timeMs: number): number {
+	// Last event at or before `timeMs` (binary search keeps this cheap per frame).
+	let low = 0;
+	let high = events.length - 1;
+	if (events.length === 0 || !Number.isFinite(timeMs) || timeMs < events[0].timeMs) {
+		return -1;
+	}
+
+	while (low < high) {
+		const mid = Math.ceil((low + high) / 2);
+		if (events[mid].timeMs <= timeMs) {
+			low = mid;
+		} else {
+			high = mid - 1;
+		}
+	}
+
+	return low;
+}
+
 /**
  * Badge visible at `timeMs`, or `null` when nothing is on screen.
  *
@@ -339,30 +359,15 @@ export function resolveKeycastBadge(
 	timeMs: number,
 	options: { holdMs?: number; fadeMs?: number } = {},
 ): KeycastBadgeState | null {
-	if (events.length === 0 || !Number.isFinite(timeMs)) {
+	const index = lastKeycastIndex(events, timeMs);
+	if (index < 0) {
 		return null;
 	}
 
 	const holdMs = Math.max(0, options.holdMs ?? DEFAULT_KEYCAST_HOLD_MS);
 	const fadeMs = Math.max(0, options.fadeMs ?? KEYCAST_FADE_MS);
 
-	// Last event at or before `timeMs` (binary search keeps this cheap per frame).
-	let low = 0;
-	let high = events.length - 1;
-	if (timeMs < events[0].timeMs) {
-		return null;
-	}
-
-	while (low < high) {
-		const mid = Math.ceil((low + high) / 2);
-		if (events[mid].timeMs <= timeMs) {
-			low = mid;
-		} else {
-			high = mid - 1;
-		}
-	}
-
-	const event = events[low];
+	const event = events[index];
 	const elapsed = timeMs - event.timeMs;
 	if (elapsed > holdMs + fadeMs) {
 		return null;
@@ -387,7 +392,7 @@ export function resolveKeycastHistory(
 	options: { holdMs?: number; fadeMs?: number; max?: number } = {},
 ): string[][] {
 	const max = Math.max(0, options.max ?? MAX_KEYCAST_HISTORY_ENTRIES);
-	if (events.length === 0 || max === 0 || !Number.isFinite(timeMs)) {
+	if (max === 0) {
 		return [];
 	}
 
@@ -396,12 +401,12 @@ export function resolveKeycastHistory(
 	const grace = Math.max(0, window) + Math.max(0, fade);
 	const history: string[][] = [];
 
-	for (let index = events.length - 1; index >= 0 && history.length < max; index -= 1) {
+	for (
+		let index = lastKeycastIndex(events, timeMs);
+		index >= 0 && history.length < max;
+		index -= 1
+	) {
 		const event = events[index];
-		if (event.timeMs > timeMs) {
-			// Seeking backwards: events after "now" are not history yet.
-			continue;
-		}
 		const elapsed = timeMs - event.timeMs;
 		if (elapsed < 1) {
 			// The badge currently on screen.
