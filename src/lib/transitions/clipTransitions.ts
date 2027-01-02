@@ -174,6 +174,46 @@ export function resolveClipTransitionWindows(
 	return windows;
 }
 
+// Only immutable renderer-owned lists can carry a reusable ordering guarantee.
+// The public resolver and arbitrary caller-supplied arrays stay mutable.
+// Short lists are faster to scan directly.
+const MIN_INDEXED_WINDOWS = 64;
+const orderedWindows = new WeakSet<readonly ClipTransitionWindow[]>();
+
+export function prepareClipTransitionWindows(
+	clips: readonly ClipTransitionClipLike[],
+	settings: ClipTransitionSettings,
+): readonly ClipTransitionWindow[] {
+	const windows = resolveClipTransitionWindows(clips, settings);
+	if (
+		windows.length >= MIN_INDEXED_WINDOWS &&
+		windows.every(
+			(window, i) =>
+				Number.isFinite(window.startMs) &&
+				Number.isFinite(window.endMs) &&
+				window.startMs <= window.endMs &&
+				(i === 0 || windows[i - 1].endMs <= window.startMs),
+		)
+	) {
+		for (const window of windows) Object.freeze(window);
+		orderedWindows.add(Object.freeze(windows));
+	}
+	return windows;
+}
+
+function firstCandidate(timeMs: number, windows: readonly ClipTransitionWindow[]) {
+	if (windows.length < MIN_INDEXED_WINDOWS || !orderedWindows.has(windows)) return 0;
+	let low = 0;
+	let high = windows.length;
+	while (low < high) {
+		const mid = Math.floor((low + high) / 2);
+		// Inclusive ends preserve the earlier window when two transitions touch.
+		if (windows[mid].endMs < timeMs) low = mid + 1;
+		else high = mid;
+	}
+	return low < windows.length && timeMs < windows[low].startMs ? windows.length : low;
+}
+
 /**
  * Black coverage at `timeMs`: 0 away from a fade, ramping to 1 at the cut and
  * back to 0 after it. Renderers paint a black rectangle with this alpha.
@@ -182,7 +222,9 @@ export function clipTransitionBlackAlpha(
 	timeMs: number,
 	windows: readonly ClipTransitionWindow[],
 ): number {
-	for (const window of windows) {
+	for (let i = firstCandidate(timeMs, windows); i < windows.length; i++) {
+		const window = windows[i];
+
 		if (timeMs < window.startMs || timeMs > window.endMs) {
 			continue;
 		}
@@ -201,7 +243,9 @@ export function findActiveTransitionWindow(
 	timeMs: number,
 	windows: readonly ClipTransitionWindow[],
 ): ClipTransitionWindow | null {
-	for (const window of windows) {
+	for (let i = firstCandidate(timeMs, windows); i < windows.length; i++) {
+		const window = windows[i];
+
 		if (timeMs >= window.startMs && timeMs <= window.endMs) {
 			return window;
 		}
