@@ -598,6 +598,39 @@ describe("ModernVideoExporter native static-layout eligibility", () => {
 		expect(exporter.getNativeStaticLayoutEffectiveDuration(videoInfo)).toBeCloseTo(59, 3);
 	});
 
+	it("matches the unordered path for disjoint edits spanning fractional trim boundaries", () => {
+		const speedRegions: SpeedRegion[] = [
+			{ id: "a", startMs: -50, endMs: 3000.25, speed: 0.25 },
+			{ id: "b", startMs: 3000.25, endMs: 5000.5, speed: 1.5 },
+			{ id: "tiny", startMs: 6200, endMs: 6200.5, speed: 2 },
+			{ id: "c", startMs: 7000, endMs: 65000, speed: 30 },
+		];
+		const trimRegions = [
+			{ id: "one", startMs: 500.125, endMs: 1200 },
+			{ id: "two", startMs: 2400, endMs: 3000 },
+			{ id: "three", startMs: 5000, endMs: 5500 },
+		];
+		const plan = (speeds: SpeedRegion[]) =>
+			createExporter({
+				speedRegions: speeds,
+				trimRegions,
+			}).buildNativeStaticLayoutVideoTimelineSegments(videoInfo);
+		const result = plan(speedRegions);
+		expect(result.map((segment) => segment.speed)).toEqual([0.25, 0.25, 1.5, 1, 30]);
+		expect(result).toEqual(plan([...speedRegions].reverse()));
+	});
+
+	it("keeps input priority when native speed edits overlap", () => {
+		const speedRegions: SpeedRegion[] = [
+			{ id: "inner", startMs: 1000, endMs: 2000, speed: 2 },
+			{ id: "outer", startMs: 0, endMs: 3000, speed: 0.5 },
+		];
+		const result = createExporter({
+			speedRegions,
+		}).buildNativeStaticLayoutVideoTimelineSegments(videoInfo);
+		expect(result.map((segment) => segment.speed)).toEqual([0.5, 2, 0.5, 1]);
+	});
+
 	it("builds native timeline maps for the editor speed range endpoints", () => {
 		const speedRegions: SpeedRegion[] = [
 			{ id: "speed-1", startMs: 1_000, endMs: 2_000, speed: 0.25 },
