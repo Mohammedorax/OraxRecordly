@@ -13,8 +13,8 @@ import {
 import { useI18n, useScopedT } from "@/contexts/I18nContext";
 import { cn } from "@/lib/utils";
 import { RECORDING_DRAG_TYPE } from "@/types/recordingLibrary";
-import { formatLocaleDateTime } from "@/utils/localeFormatUtils";
 import { RecordingThumbnail } from "./RecordingThumbnail";
+import { createRecordingDateFormatter } from "./recordingDate";
 import type { useRecordingLibrary } from "./useRecordingLibrary";
 
 export function RecordingLibraryPanel({
@@ -32,6 +32,7 @@ export function RecordingLibraryPanel({
 		if (library.open) panelRef.current?.focus();
 	}, [library.open, library.entries.length]);
 	if (!library.open) return null;
+	const formatDate = createRecordingDateFormatter(locale);
 	const entries = library.entries.filter((entry) =>
 		entry.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()),
 	);
@@ -266,18 +267,8 @@ export function RecordingLibraryPanel({
 									{entry.name}
 								</span>
 								<span className="mt-1 block text-[11px] text-muted-foreground">
-									{formatLocaleDateTime(
-										entry.recordedAt ?? entry.createdAt,
-										locale,
-										{
-											year: "numeric",
-											month: "short",
-											day: "numeric",
-											hour: "2-digit",
-											minute: "2-digit",
-										},
-									)}{" "}
-									· {(entry.bytes / 1024 / 1024).toFixed(1)} MB
+									{formatDate(entry.recordedAt ?? entry.createdAt)} ·{" "}
+									{(entry.bytes / 1024 / 1024).toFixed(1)} MB
 								</span>
 							</span>
 						</button>
