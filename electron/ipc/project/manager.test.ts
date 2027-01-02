@@ -222,6 +222,68 @@ describe("local media path policy", () => {
 		).rejects.toThrow("not in the library");
 	});
 
+	it("validates only the selected library preview and leaves recent metadata untouched", async () => {
+		vi.doMock("../../mediaServer", () => ({
+			getMediaServerBaseUrl: () => "http://127.0.0.1:1234",
+			buildMediaUrl: () => "/media",
+		}));
+		const manager = await import("./manager");
+		const dir = await manager.getProjectsDir();
+		const videoPath = path.join(tempRoot, "example.mp4");
+		const data = JSON.stringify({ version: 1, videoPath, editor: {} });
+		const selected = path.join(dir, "selected.recordly");
+		const other = path.join(dir, "other.recordly");
+		const external = path.join(tempRoot, "external.openscreen");
+		const unlisted = path.join(tempRoot, "unlisted.recordly");
+		const invalid = path.join(dir, "other.txt");
+		await fs.writeFile(videoPath, "video");
+		for (const candidate of [selected, other, external, unlisted, invalid])
+			await fs.writeFile(candidate, data);
+		await manager.saveRecentProjectPaths([external]);
+		const open = vi.spyOn(fs, "open");
+		try {
+			await manager.readProjectPreview(selected);
+			await manager.readProjectPreview(external);
+			expect(open).not.toHaveBeenCalledWith(manager.getProjectThumbnailPath(other), "r");
+			expect(await manager.loadRecentProjectPaths()).toEqual([external]);
+			for (const file of [unlisted, invalid, path.join(dir, "SELECTED.recordly")]) {
+				await expect(manager.readProjectPreview(file)).rejects.toThrow(
+					"not in the library",
+				);
+			}
+			await fs.unlink(external);
+			await expect(manager.readProjectPreview(external)).rejects.toThrow(
+				"not in the library",
+			);
+			const externalFolder = path.join(tempRoot, "external-folder");
+			const linkedFolder = path.join(dir, "linked");
+			await fs.mkdir(externalFolder);
+			await fs.writeFile(path.join(externalFolder, "nested.recordly"), data);
+			await fs.symlink(
+				externalFolder,
+				linkedFolder,
+				process.platform === "win32" ? "junction" : "dir",
+			);
+			await expect(
+				manager.readProjectPreview(path.join(linkedFolder, "nested.recordly")),
+			).rejects.toThrow("not in the library");
+			const alias = path.join(dir, "link.recordly");
+			try {
+				await fs.symlink(unlisted, alias);
+			} catch (error) {
+				if (
+					process.platform === "win32" &&
+					(error as NodeJS.ErrnoException).code === "EPERM"
+				)
+					return;
+				throw error;
+			}
+			await expect(manager.readProjectPreview(alias)).rejects.toThrow("not in the library");
+		} finally {
+			open.mockRestore();
+		}
+	});
+
 	it("rejects existing media files outside allowed directories until they are approved", async () => {
 		const downloadsPath = path.join(tempRoot, "Downloads");
 		const exportPath = path.join(downloadsPath, "export-test.mp4");
