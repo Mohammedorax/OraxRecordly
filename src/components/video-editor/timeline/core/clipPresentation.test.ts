@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	createSnapTargetReader,
 	getClipDisplaySpan,
 	getEmbeddedCaptionSpan,
 	getPlayheadDisplayTime,
@@ -145,4 +146,35 @@ it("snaps to other block edges and preserves drag duration", () => {
 		start: 1550,
 		end: 1850,
 	});
+});
+
+it("defers snap targets until interaction and reuses them for both edges", () => {
+	let reads = 0;
+	const regions = [
+		{ id: "a", start: 10, end: 20 },
+		{
+			id: "b",
+			get start() {
+				reads++;
+				return 20;
+			},
+			end: 30,
+		},
+		{ id: "c", start: 30, end: 40 },
+	];
+	const read = createSnapTargetReader(regions, "a");
+	expect(reads).toBe(0);
+	expect(read()).toEqual([20, 30, 40]);
+	expect(snapRegionSpan({ start: 21, end: 34 }, read(), [], 1)).toEqual({ start: 20, end: 33 });
+	expect(snapRegionSpan({ start: 21, end: 34 }, read(), [], 1, "start")).toEqual({
+		start: 20,
+		end: 34,
+	});
+	expect(snapRegionSpan({ start: 21, end: 34 }, read(), [], 1, "end")).toEqual({
+		start: 21,
+		end: 30,
+	});
+	expect(reads).toBe(1);
+	expect(createSnapTargetReader(regions, "b")()).toEqual([10, 20, 30, 40]);
+	expect(createSnapTargetReader(regions.slice(0, 2), "a")()).toEqual([20, 30]);
 });
