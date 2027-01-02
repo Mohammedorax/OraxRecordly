@@ -121,6 +121,7 @@ async function handleMediaRequest(
 			return;
 		}
 
+		let range: { start: number; end: number } | undefined;
 		if (rangeHeader) {
 			if (fileSize === 0) {
 				response.writeHead(416, { ...corsHeaders, "Content-Range": `bytes */0` });
@@ -135,6 +136,7 @@ async function handleMediaRequest(
 				return;
 			}
 
+			range = byteRange;
 			const { start, end } = byteRange;
 
 			const chunkSize = end - start + 1;
@@ -146,20 +148,6 @@ async function handleMediaRequest(
 				"Content-Type": contentType,
 				"Cache-Control": "no-cache",
 			});
-
-			if (request.method === "HEAD") {
-				response.end();
-				return;
-			}
-
-			const stream = createReadStream(resolvedPath, { start, end });
-			stream.pipe(response);
-			stream.on("error", () => {
-				if (!response.headersSent) {
-					response.writeHead(500, { "Content-Type": "text/plain" });
-				}
-				response.end();
-			});
 		} else {
 			response.writeHead(200, {
 				...corsHeaders,
@@ -168,21 +156,26 @@ async function handleMediaRequest(
 				"Content-Type": contentType,
 				"Cache-Control": "no-cache",
 			});
-
-			if (request.method === "HEAD") {
-				response.end();
-				return;
-			}
-
-			const stream = createReadStream(resolvedPath);
-			stream.pipe(response);
-			stream.on("error", () => {
-				if (!response.headersSent) {
-					response.writeHead(500, { "Content-Type": "text/plain" });
-				}
-				response.end();
-			});
 		}
+
+		// A seek can cancel the request while realpath/stat are still pending.
+		if (response.destroyed) return;
+		if (request.method === "HEAD") {
+			response.end();
+			return;
+		}
+
+		const stream = createReadStream(resolvedPath, range);
+		// pipe() unpipes a closed destination but leaves the paused source open.
+		response.once("close", () => stream.destroy());
+		stream.on("error", () => {
+			if (response.destroyed) return;
+			if (!response.headersSent) {
+				response.writeHead(500, { "Content-Type": "text/plain" });
+			}
+			response.end();
+		});
+		stream.pipe(response);
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
 			response.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
