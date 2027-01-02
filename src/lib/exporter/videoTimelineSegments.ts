@@ -6,6 +6,7 @@ import {
 	sortClipRegions,
 	type TrimRegion,
 } from "@/components/video-editor/types";
+import { createSpeedRegionWindow } from "./speedRegionWindow";
 
 export interface VideoSegment {
 	startSec: number;
@@ -83,12 +84,16 @@ export function splitVideoSegmentsBySpeed(
 		return segments.map((s) => ({ ...s, speed: 1 }));
 
 	const result: Array<{ startSec: number; endSec: number; speed: number }> = [];
+	const windowFor = createSpeedRegionWindow(speedRegions, 1000);
 	for (const segment of segments) {
-		const overlapping = speedRegions
-			.filter(
-				(sr) => sr.startMs / 1000 < segment.endSec && sr.endMs / 1000 > segment.startSec,
-			)
-			.sort((a, b) => a.startMs - b.startMs);
+		const overlapping =
+			windowFor?.(segment.startSec, segment.endSec) ??
+			speedRegions
+				.filter(
+					(sr) =>
+						sr.startMs / 1000 < segment.endSec && sr.endMs / 1000 > segment.startSec,
+				)
+				.sort((a, b) => a.startMs - b.startMs);
 
 		if (overlapping.length === 0) {
 			result.push({ ...segment, speed: 1 });
