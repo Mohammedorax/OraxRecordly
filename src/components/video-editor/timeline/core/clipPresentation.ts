@@ -7,9 +7,39 @@ export function getClipDisplaySpan(span: Span, allClips: Span[], msPerPixel: num
 	if (!(msPerPixel > 0)) return span;
 	const hasBefore = allClips.some((other) => other !== span && other.end <= span.start);
 	const hasAfter = allClips.some((other) => other !== span && other.start >= span.end);
+	return insetClip(span, msPerPixel, hasBefore, hasAfter);
+}
+
+function insetClip(span: Span, msPerPixel: number, hasBefore: boolean, hasAfter: boolean): Span {
 	// Keep a visible body even for clips smaller than the normal seam gutter.
 	const inset = Math.min((CLIP_SEAM_GAP_PX / 2) * msPerPixel, (span.end - span.start) / 3);
 	return { start: span.start + (hasBefore ? inset : 0), end: span.end - (hasAfter ? inset : 0) };
+}
+
+export function buildClipPresentations(spans: Span[], msPerPixel: number): ClipPresentation[] {
+	if (!(msPerPixel > 0)) return spans.map((span) => ({ span, displaySpan: span }));
+	let earliestEnd = Infinity;
+	let latestStart = -Infinity;
+	for (const span of spans) {
+		if (!Number.isFinite(span.start) || !Number.isFinite(span.end) || span.start >= span.end) {
+			return spans.map((clip) => ({
+				span: clip,
+				displaySpan: getClipDisplaySpan(clip, spans, msPerPixel),
+			}));
+		}
+		earliestEnd = Math.min(earliestEnd, span.end);
+		latestStart = Math.max(latestStart, span.start);
+	}
+	// A positive-duration span cannot satisfy either comparison against itself.
+	return spans.map((span) => ({
+		span,
+		displaySpan: insetClip(
+			span,
+			msPerPixel,
+			earliestEnd <= span.start,
+			latestStart >= span.end,
+		),
+	}));
 }
 
 export function getEmbeddedCaptionSpan(
