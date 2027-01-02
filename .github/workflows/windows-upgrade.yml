@@ -40,6 +40,6 @@ jobs:
             Start-Sleep -Seconds 20
           }
           gh run download $id -n candidate-windows -D packages
-      - name: Verify 2.1.1 upgrade and rollback
+      - name: Verify 2.1.2 upgrade and rollback
         shell: pwsh
         run: ./scripts/verify-windows-upgrade.ps1
