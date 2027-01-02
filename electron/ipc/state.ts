@@ -83,7 +83,10 @@ export let cursorCaptureInterval: NodeJS.Timeout | null = null;
 export let cursorCaptureStartTimeMs = 0;
 export let cursorCaptureAccumulatedPausedMs = 0;
 export let cursorCapturePauseStartedAtMs: number | null = null;
-export let activeCursorSamples: CursorTelemetryPoint[] = [];
+// The oldest sample moves around the buffer once a long recording fills it.
+// Keep storage private so readers always see chronological insertion order.
+let activeCursorSamples: CursorTelemetryPoint[] = [];
+let oldestCursorSample = 0;
 export let pendingCursorSamples: CursorTelemetryPoint[] = [];
 export let isCursorCaptureActive = false;
 export let interactionCaptureCleanup: (() => void) | null = null;
@@ -267,6 +270,21 @@ export function setCursorCapturePauseStartedAtMs(v: number | null) {
 }
 export function setActiveCursorSamples(v: CursorTelemetryPoint[]) {
 	activeCursorSamples = v;
+	oldestCursorSample = 0;
+}
+export function appendActiveCursorSample(sample: CursorTelemetryPoint, limit: number) {
+	if (activeCursorSamples.length < limit) {
+		activeCursorSamples.push(sample);
+		return;
+	}
+	activeCursorSamples[oldestCursorSample] = sample;
+	oldestCursorSample = (oldestCursorSample + 1) % activeCursorSamples.length;
+}
+export function getActiveCursorSamples(): CursorTelemetryPoint[] {
+	if (oldestCursorSample === 0) return activeCursorSamples.slice();
+	return activeCursorSamples
+		.slice(oldestCursorSample)
+		.concat(activeCursorSamples.slice(0, oldestCursorSample));
 }
 export function setPendingCursorSamples(v: CursorTelemetryPoint[]) {
 	pendingCursorSamples = v;

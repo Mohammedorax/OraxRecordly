@@ -9,12 +9,13 @@ import {
 	MAX_CURSOR_SAMPLES,
 } from "../constants";
 import {
-	activeCursorSamples,
+	appendActiveCursorSample,
 	currentCursorVisualType,
 	cursorCaptureAccumulatedPausedMs,
 	cursorCaptureInterval,
 	cursorCapturePauseStartedAtMs,
 	cursorCaptureStartTimeMs,
+	getActiveCursorSamples,
 	isCursorCaptureActive,
 	linuxCursorScreenPoint,
 	pendingCursorSamples,
@@ -176,7 +177,7 @@ export function pauseCursorCaptureAtBoundary(pausedAtMs: number) {
 
 	const pausedElapsedMs = getCursorCaptureElapsedMs(pausedAtMs);
 	setActiveCursorSamples(
-		activeCursorSamples.filter((sample) => sample.timeMs <= pausedElapsedMs),
+		getActiveCursorSamples().filter((sample) => sample.timeMs <= pausedElapsedMs),
 	);
 	setCursorCapturePauseStartedAtMs(pausedAtMs);
 }
@@ -294,17 +295,16 @@ export function pushCursorSample(
 	interactionType: CursorInteractionType = "move",
 	cursorType?: CursorVisualType,
 ) {
-	activeCursorSamples.push({
-		timeMs: Math.max(0, timeMs),
-		cx,
-		cy,
-		interactionType,
-		cursorType: cursorType ?? currentCursorVisualType,
-	} as CursorTelemetryPoint);
-
-	if (activeCursorSamples.length > MAX_CURSOR_SAMPLES) {
-		activeCursorSamples.shift();
-	}
+	appendActiveCursorSample(
+		{
+			timeMs: Math.max(0, timeMs),
+			cx,
+			cy,
+			interactionType,
+			cursorType: cursorType ?? currentCursorVisualType,
+		},
+		MAX_CURSOR_SAMPLES,
+	);
 }
 
 export function sampleCursorPoint() {
@@ -339,12 +339,13 @@ export function snapshotCursorTelemetryForPersistence() {
 	// already flushes cursor samples flushes keystrokes too.
 	snapshotKeycastTelemetryForPersistence();
 
+	const activeCursorSamples = getActiveCursorSamples();
 	if (activeCursorSamples.length === 0) {
 		return;
 	}
 
 	if (pendingCursorSamples.length === 0) {
-		setPendingCursorSamples([...activeCursorSamples]);
+		setPendingCursorSamples(activeCursorSamples);
 		return;
 	}
 

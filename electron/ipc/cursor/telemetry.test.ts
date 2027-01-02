@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { CURSOR_TELEMETRY_VERSION } from "../constants";
+import { CURSOR_TELEMETRY_VERSION, MAX_CURSOR_SAMPLES } from "../constants";
 
 const { writeFile, rm, readFile } = vi.hoisted(() => ({
 	writeFile: vi.fn(),
@@ -31,15 +31,23 @@ vi.mock("../utils", () => ({
 	})),
 }));
 
-import { activeCursorSamples, setActiveCursorSamples, setCursorCaptureStartTimeMs } from "../state";
+import {
+	getActiveCursorSamples,
+	pendingCursorSamples,
+	setActiveCursorSamples,
+	setCursorCaptureStartTimeMs,
+	setPendingCursorSamples,
+} from "../state";
 import {
 	getCursorCaptureElapsedMs,
 	normalizeCursorTelemetrySamples,
 	pauseCursorCapture,
 	pauseCursorCaptureAtBoundary,
+	persistPendingCursorTelemetry,
 	pushCursorSample,
 	resetCursorCaptureClock,
 	resumeCursorCapture,
+	snapshotCursorTelemetryForPersistence,
 	writeCursorTelemetry,
 } from "./telemetry";
 
@@ -52,6 +60,7 @@ describe("cursor telemetry pause clock", () => {
 		readFile.mockRejectedValue(Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
 		setCursorCaptureStartTimeMs(1_000);
 		setActiveCursorSamples([]);
+		setPendingCursorSamples([]);
 		resetCursorCaptureClock();
 	});
 
@@ -82,10 +91,63 @@ describe("cursor telemetry pause clock", () => {
 		pauseCursorCaptureAtBoundary(1_200);
 
 		expect(getCursorCaptureElapsedMs(1_500)).toBe(200);
-		expect(activeCursorSamples.map((sample) => sample.timeMs)).toEqual([120]);
+		expect(getActiveCursorSamples().map((sample) => sample.timeMs)).toEqual([120]);
 
 		resumeCursorCapture(1_700);
 		expect(getCursorCaptureElapsedMs(1_900)).toBe(400);
+	});
+
+	it("retains the newest full window in insertion order across repeated wraps and resets", () => {
+		const count = MAX_CURSOR_SAMPLES * 2 + 13;
+		for (let i = 0; i < count; i++) {
+			pushCursorSample(0.2, 0.3, Math.floor(i / 2), i % 2 ? "mouseup" : "click");
+		}
+		const samples = getActiveCursorSamples();
+		expect(samples).toHaveLength(MAX_CURSOR_SAMPLES);
+		expect(
+			samples.every((sample, index) => {
+				const original = index + count - MAX_CURSOR_SAMPLES;
+				return (
+					sample.timeMs === Math.floor(original / 2) &&
+					sample.interactionType === (original % 2 ? "mouseup" : "click")
+				);
+			}),
+		).toBe(true);
+		setActiveCursorSamples([]);
+		pushCursorSample(0.8, 0.9, 123);
+		expect(getActiveCursorSamples().map((sample) => sample.timeMs)).toEqual([123]);
+	});
+
+	it("filters a wrapped pause boundary and preserves independent snapshots on resume", async () => {
+		const limit = MAX_CURSOR_SAMPLES;
+		for (let i = 0; i < limit + 5; i++) pushCursorSample(0.1, 0.1, i);
+		pauseCursorCaptureAtBoundary(1000 + limit + 1);
+		const paused = getActiveCursorSamples();
+		expect(paused).toHaveLength(limit - 3);
+		expect(paused.every((sample, index) => sample.timeMs === index + 5)).toBe(true);
+		snapshotCursorTelemetryForPersistence();
+		const first = pendingCursorSamples;
+		resumeCursorCapture(1000 + limit + 101);
+		for (let i = 2; i < 8; i++) pushCursorSample(0.3, 0.7, limit + i, "click");
+		expect(first).toHaveLength(limit - 3);
+		expect(first[0].timeMs).toBe(5);
+		snapshotCursorTelemetryForPersistence();
+		snapshotCursorTelemetryForPersistence();
+		expect(pendingCursorSamples).toHaveLength(limit + 3);
+		expect(pendingCursorSamples.every((sample, i) => sample.timeMs === i + 5)).toBe(true);
+		expect(pendingCursorSamples.slice(-6).every((s) => s.interactionType === "click")).toBe(
+			true,
+		);
+		setActiveCursorSamples([]);
+		await persistPendingCursorTelemetry("/tmp/recording.mp4");
+		const stored = JSON.parse(writeFile.mock.calls[0][1]).samples;
+		expect(stored).toHaveLength(limit + 3);
+		expect(stored[0].timeMs).toBe(5);
+		expect(stored[stored.length - 1]).toMatchObject({
+			timeMs: limit + 7,
+			interactionType: "click",
+		});
+		expect(pendingCursorSamples).toHaveLength(0);
 	});
 
 	it("normalizes cursor telemetry samples before persisting them", async () => {
